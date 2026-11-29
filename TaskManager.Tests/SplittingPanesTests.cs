@@ -127,7 +127,9 @@ public sealed class SplittingPanesTests : IDisposable
         layout.WaitForAssertion(() => Assert.All(PaneElements(layout), p => Assert.NotEmpty(p.QuerySelectorAll("article.card"))));
         await layout.InvokeAsync(() => PanesOf(ctx).Activate(PanesOf(ctx).All[0]));   // the list on the left is the one used
 
-        layout.FireWhenReady("main.panes > .pane article.card", e => e.Click(), all => all[0]);
+        layout.FireWhenReady("main.panes > .pane article.card", e => e.Click(), all => all[0]);   // a plain click selects the card ...
+        layout.WaitForAssertion(() => Assert.Contains("selected", layout.FindAll("main.panes > .pane article.card")[0].ClassName));
+        layout.FireWhenReady("main.panes > .pane article.card", e => e.Click(), all => all[0]);   // ... a click on the selected one opens it
 
         layout.WaitForAssertion(() =>
         {

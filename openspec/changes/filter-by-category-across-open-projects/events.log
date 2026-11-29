@@ -1,0 +1,23 @@
+2026-11-29T10:10:38+10:30 | Claude | created | Filter by category across open projects
+2026-11-29T10:10:38+10:30 | Claude | description-edited | proposal.md
+2026-11-29T10:10:38+10:30 | Claude | label | none -> feature
+2026-11-29T10:10:38+10:30 | Claude | plan-linked | DevResources/plans/filter-by-category-2026-11-29.md
+2026-11-29T10:10:38+10:30 | Claude | subtask-added | 1.1 A: filter model, option field, value lists by name across projects, summary, unit tests
+2026-11-29T10:10:38+10:30 | Claude | subtask-added | 1.2 B: side menu row, category menu, value pills, × and all
+2026-11-29T10:10:38+10:30 | Claude | subtask-added | 1.3 Verify in board, list, calendar, analytics with two projects, light, dark, Ayu Mirage
+2026-11-29T10:14:12+10:30 | Claude | status | Planned -> In Progress
+2026-11-29T10:14:26+10:30 | Claude chunk AB | started | Started. Base commit 53e444e (owner's working changes) on branch agent/f236. Building model (BoardModel Categories filter), tests first, then SideNavOptions UI.
+2026-11-29T10:25:01+10:30 | Claude chunk AB | done | Chunk AB done. Branch agent/f236, base 53e444e, commits 791bcdc (model + tests) and 16308bc (side menu). Filtered run: Passed! Failed 0, Passed 87, Total 87 (FilteringByCategoryTests 8, ArrangingTheBoardTests, RememberingSettingsTests, SavingNamedArrangementsTests, KeepingMyArrangementsTests, ShowingDatesAndColoursOneWayTests). Verified in the hidden app (port 9371, two demo projects f236a/f236b, 5 In Progress items each, 2 high): status In Progress -> board 10 cards, list 10 rows, calendar and analytics show only In Progress; + priority high -> 4 cards; all link restores; x removes; restart keeps it (4 cards, pills restored); light, dark, ayu-mirage looked at. Shots: C:\\Users\\artyo\\Documents\\5-mine\\repo-task-manager\\.claude\\worktrees\\f236\\tests\\out\\shots\\f236-*.png. Deviation: one line in BoardPage.razor.cs (AnalyticsItems passes the project's features to BoardModel.Filtered so a feature filter works there).
+2026-11-29T10:25:40+10:30 | Claude | decision | Integrated agent/f236 into the index; worktree and branch removed. Regression waits for #237 so the full suite runs once.\nKept the agent's choices: stale picks stay shown until clicked; priority pills read high/lower.
+2026-11-29T11:00:54+10:30 | Claude | status | In Progress -> In Review
+2026-11-29T11:00:54+10:30 | Claude | test-linked | FilteringByCategoryTests / Status filter keeps only items in the picked statuses across projects
+2026-11-29T11:00:54+10:30 | Claude | test-linked | FilteringByCategoryTests / Two categories must both match
+2026-11-29T11:00:54+10:30 | Claude | test-linked | FilteringByCategoryTests / Values of one category match any
+2026-11-29T11:00:54+10:30 | Claude | test-linked | FilteringByCategoryTests / A feature filter matches by name across projects
+2026-11-29T11:00:54+10:30 | Claude | test-linked | FilteringByCategoryTests / Unlabeled and Unassigned match items without one
+2026-11-29T11:00:54+10:30 | Claude | test-linked | FilteringByCategoryTests / A category with every value picked filters nothing
+2026-11-29T11:00:54+10:30 | Claude | test-linked | FilteringByCategoryTests / Category filter survives a settings round trip
+2026-11-29T11:00:54+10:30 | Claude | test-linked | FilteringByCategoryTests / Filters summary names the category and its values
+2026-11-29T11:00:54+10:30 | Claude | subtask-done | 1.1 A: filter model, option field, value lists by name across projects, summary, unit tests
+2026-11-29T11:00:54+10:30 | Claude | subtask-done | 1.2 B: side menu row, category menu, value pills, × and all
+2026-11-29T11:00:54+10:30 | Claude | subtask-done | 1.3 Verify in board, list, calendar, analytics with two projects, light, dark, Ayu Mirage

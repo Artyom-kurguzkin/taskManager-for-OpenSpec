@@ -152,9 +152,8 @@
   .is-sel .muted { color: var(--on-fill); opacity: .7; }
   /* selection (Shift-click): one look for a picked card, list row, project or subtask. The item keeps its own surface; a black
      line hugs it and a dotted yellow line runs round that. Rows draw both inside their edge, so neighbours don't cover them. */
-  /* selected: a firm ink ring with a yellow halo outside it; the dotted yellow before was hard to see on paper */
-  .card.selected, .sub.selected, .proj-h.selected, .col-h.selected { outline: 3px solid var(--ink); outline-offset: 0; box-shadow: 0 0 0 7px var(--sun); }
-  .rm-bar.selected, .rm-row.selected { outline: 3px solid var(--ink); outline-offset: 0; box-shadow: 0 0 0 4px var(--sun); }
+  /* selected: a dashed ink line round the item (the look Shift-hover had before a plain click selected) */
+  .card.selected, .sub.selected, .proj-h.selected, .col-h.selected, .rm-bar.selected, .rm-row.selected { outline: 3px dashed var(--ink); outline-offset: 2px; }
   /* a selected list row's ring is written by RowMarks (the grid's rows carry no mark): inset, in this layer */
   .is-group { --fill: var(--sage); color: var(--on-fill); }
 
@@ -334,7 +333,8 @@
 @layer board {
   .board-wrap { overflow-x: auto; }
   .board-wrap:focus { outline: none; }   /* the selected card is the focus indicator */
-  .board-wrap:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .board-wrap:focus-visible { outline: none; }   /* the selected card is the focus indicator; no frame round the board */
+  .rm-bar:focus-visible:not(.selected), .rm-row:focus-visible:not(.selected) { outline: none; }   /* the calendar: only the selection is drawn, never a focus dash */
   .board { display: flex; flex-direction: column; gap: var(--s3); align-items: stretch; width: max-content; padding: 2px; }
   .cats { display: flex; gap: var(--s4); align-items: stretch; }   /* a project's row of categories (sections) */
   /* several projects: each is a block under its heading (chevron folds it, the menu hides it); when their columns are the same
@@ -344,8 +344,6 @@
   .proj-h { display: flex; align-items: center; gap: 8px; padding: 2px 4px; user-select: none; }   /* Shift-click selects the project, not its text */
   .proj-h h2 { font-size: var(--t-md); }
   .proj-h { border-radius: 8px; }
-  body.shift-held .proj-h, body.shift-held .tbl-wrap tr[data-group^="proj:"] td { cursor: cell; }
-  body.shift-held .proj-h:hover, body.shift-held .tbl-wrap tr[data-group^="proj:"]:hover td { background: color-mix(in srgb, var(--sun) 25%, transparent); }
   .proj-h .chev { width: 22px; height: 22px; }
   .board-wrap.multi .col { min-height: 120px; }
   .board-wrap.multi .head-row .col { min-height: 0; gap: 0; }
@@ -383,8 +381,6 @@
   .swim-h:hover .swim-hide, .swim-h .swim-hide:focus-visible { width: 18px; opacity: 1; }
   .swim-h .swim-hide:hover { background: var(--hover); color: var(--on-fill); }
   .swim-h.selected { outline: 3px solid var(--ink); outline-offset: -3px; background: color-mix(in srgb, var(--sun) 35%, transparent); }
-  body.shift-held .swim-h { cursor: cell; }
-  body.shift-held .swim-h:hover { background: color-mix(in srgb, var(--sun) 25%, transparent); }
   .swim-h.swim-drop { box-shadow: 0 -4px 0 var(--ink); }          /* the gap a dragged header would land in: a bar above this row */
   .swim.swim-drop-end { box-shadow: 0 4px 0 var(--ink); }         /* ... or below the last one */
   .board-wrap .swim .col, .board-wrap .swim-cols .col { min-height: 0; }
@@ -407,8 +403,6 @@
   .subcard .band input { margin-top: 3px; accent-color: var(--ink); }
   .subcard.done .band { text-decoration: line-through; opacity: .75; }
   /* select mode: while Shift is held (app.js) cards offer themselves for picking */
-  body.shift-held .lane > .card { cursor: cell; }
-  body.shift-held .lane > .card:hover { outline: 3px dashed var(--ink); outline-offset: 2px; }
 }
 
 /* ───────────────────────────────────────────── list ───────────────────────────────────────────── */
@@ -434,7 +428,7 @@
   /* table: the wrapper is the one scroller (both ways), so the header can stick to its top */
   .tbl-wrap { overflow: auto; }
   .tbl-wrap:focus { outline: none; }
-  .tbl-wrap:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .tbl-wrap:focus-visible, .tbl-wrap .rz-data-grid-data:focus-visible, .tbl-wrap tr[data-id] :focus-visible { outline: none; }   /* the selected row is the focus indicator: no focus dash on the grid, a row or its title */
   .tbl-wrap .rz-data-grid { color: var(--ink); }
   .tbl-wrap .rz-data-grid-data { overflow: visible; }
   .tbl-wrap .rz-grid-table { width: 100%; border-collapse: separate; border-spacing: 0; table-layout: fixed; font-size: 13.5px; }
@@ -491,8 +485,6 @@
   .tbl-wrap thead th:has(.rz-column-resizer:hover), .tbl-wrap thead th[data-resizing] { color: var(--ink-2); background: var(--paper); }
   /* rows */
   .tbl-wrap tr[data-id]:hover td { background: color-mix(in srgb, var(--ink) 6%, transparent); }
-  body.shift-held .tbl-wrap tr[data-id] td { cursor: cell; }
-  body.shift-held .tbl-wrap tr[data-id]:hover td { background: color-mix(in srgb, var(--sun) 30%, transparent); }
   /* a selected row (Shift-click, shown by the row's tint) is dragged by pressing anywhere on it (app.js); an unselected row's press selects
      cells. While dragged the row is lifted: its cells go opaque with a ring round the row, and the cursor is a grabbing hand */
   .tbl-wrap tr.lifted td { box-shadow: inset 0 2px 0 var(--accent), inset 0 -2px 0 var(--accent); }
@@ -771,13 +763,10 @@
   .toast { --fill: var(--card); padding: 10px 16px; font: 600 14px var(--f-body); color: var(--ink); box-shadow: 3px 3px 0 var(--shadow); }
   .toast.success { --fill: var(--sage); color: var(--on-fill); }
   .toast.warning { --fill: var(--peach); color: var(--on-fill); }
-  /* the action bar for a selection, and the "Select mode" hint shown while Shift is held (app.js sets body.shift-held) */
   .actionbar { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(18px + env(safe-area-inset-bottom, 0px)); z-index: 15;
     display: flex; align-items: center; gap: var(--s3); flex-wrap: wrap; justify-content: center; background: var(--card); padding: var(--s3) var(--s4);
     box-shadow: 5px 6px 0 var(--shadow); max-width: calc(100vw - 32px); }
   .actionbar .n { font-size: var(--t-lg); }
-  .actionbar.select-hint { display: none; }
-  body.shift-held .select-hint { display: flex; }
   /* hint mode (F): a letter badge on every clickable element */
   .hint-overlay { position: absolute; inset: 0; z-index: 9999; pointer-events: none; }
   .hint-badge { position: absolute; z-index: 9999; padding: 1px 5px; border-radius: 4px; font: 700 11px/1.3 var(--f-body); background: var(--sun); color: var(--on-fill);
@@ -1185,6 +1174,12 @@ aside.right-panel h2 { margin: 0; font: 600 var(--t-md) var(--f-body); color: va
   .arr-new .arr-name { flex: 1 1 0; width: auto; min-width: 0; min-height: 28px; padding: 3px 8px; font-size: 14px; }
   .nav-filters { display: flex; flex-direction: column; align-items: flex-start; align-self: stretch; gap: 8px; }
   .nav-filters .nav-h { padding: 0; }
+  /* filter by category: a label and its "+ add" menu, then one row per shown category (name and ×) over its value pills, which are the feed's kind pills */
+  .nav-cat-head { display: flex; align-items: center; gap: 6px; align-self: stretch; }
+  .nav-cat-l { font-weight: 500; font-size: 14px; }
+  .nav-cat-head .nav-pill { margin-left: -2px; }
+  .nav-cat { display: flex; flex-direction: column; gap: 2px; align-self: stretch; }
+  .nav-cat .grp-row .ic { font-size: 18px; line-height: 1; }
   /* the feed's day filter: Shift-clicked days are yellow pills; "Show all days" clears them */
   .nav-day { align-items: center; }
   .nav-day.is-sel { background: var(--sun); outline: 2px solid var(--line); outline-offset: -2px; color: var(--on-fill); }

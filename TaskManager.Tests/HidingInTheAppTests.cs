@@ -32,6 +32,7 @@ public sealed class HidingInTheAppTests : IDisposable
         ctx.Services.AddRadzenComponents();
         SettingsStore settings = new(settingsFile);
         foreach (string section in new[] { "organise", "filters", "hidden" }) settings.ToggleMenuSection(section);
+        foreach (TestRepo r in new[] { repo, repo2 }) settings.SaveBoard(r.Root, new BoardOptions(ShowEmpty: true));   // these tests hide columns by hand, and count on the empty ones being drawn
         ctx.Services.AddSingleton(settings);
         ctx.Services.AddSingleton<Workspace>();
         Assert.True(ctx.Services.GetRequiredService<Workspace>().Open(repo.Root).Success);

@@ -90,6 +90,33 @@
                    Changed="r => Set(Saved with { ChangedFrom = r.Start, ChangedTo = r.End, ChangedFromTime = r.Start is null ? null : Saved.ChangedFromTime, ChangedToTime = r.Start is null ? null : Saved.ChangedToTime })"
                    TimesChanged="t => Set(Saved with { ChangedFromTime = t.From, ChangedToTime = t.To })" />
     </div>
+    @* the filter by category: a menu of categories; each one shown is a row of value pills (the feed's kind pills), for every open project at once *@
+    <div class="nav-cat-head" data-filter="category"><span class="nav-cat-l">filter by category:</span>
+        <Menu Label="Filter by category" Class="nav-cat-menu">
+            <Activator><button type="button" class="nav-pill nav-cat-add" aria-haspopup="menu">+ add</button></Activator>
+            <Items>
+                @foreach (string category in BoardModel.FilterCategories)
+                {
+                    string c = category;
+                    <MenuItem Class="@(o.Categories?.ContainsKey(c) == true ? "cur" : "")" OnClick="() => ToggleCategory(c)">@c</MenuItem>
+                }
+            </Items>
+        </Menu>
+    </div>
+    @foreach (string category in BoardModel.FilterCategories.Where(c => o.Categories?.ContainsKey(c) == true))
+    {
+        string c = category;
+        IReadOnlyList<string> values = catValues.GetValueOrDefault(c) ?? [];
+        IReadOnlyList<string> picked = BoardModel.Picked(o, c);
+        bool allOn = picked.Count == 0 || values.All(picked.Contains);
+        <div class="nav-cat" data-cat="@c">
+            <div class="grp-row"><span class="nm">@c</span><button type="button" class="ic" aria-label="Remove the @c filter" title="Remove" @onclick="() => ToggleCategory(c)">×</button></div>
+            <div class="nav-pills">
+                @foreach (string value in values) { string v = value; @Pill(BoardModel.PickLabel(c, v), allOn || picked.Contains(v), _ => ClickPick(c, v)) }
+                @if (!allOn) { <button type="button" class="nav-feed-all" title="Show every @c" @onclick="() => ShowEvery(c)">all</button> }
+            </div>
+        </div>
+    }
     @if (ListView == "board" && o.Unit == "subtasks")
     {
         @* the unit switch lives in the examined item's panel; here only the way back from the subtask cards *@
@@ -101,6 +128,7 @@
     @if (!analytics) { <div class="nav-sep" role="separator"></div> }
     @if (ListView == "list") { @Pill("show subtasks", o.ShowSubtasks, v => Set(Saved with { ShowSubtasks = v }), opt: "subtasks") }
     else if (!analytics) { @Pill("compact cards", o.Compact, v => Set(Saved with { Compact = v }), opt: "compact") }
+    @if (!analytics) { @Pill("show empty", o.ShowEmpty, v => Set(Saved with { ShowEmpty = v }), opt: "empty") }
 </div>
 @* hide from a column header (or a project header) on the board; hidden ones are listed here, to bring back, under the switch that shows them all.
    The block is always there, so the switch can be reached before anything is hidden. *@
@@ -238,7 +266,17 @@
             }
         }
         legend = BoardModel.Legend(items, features, o, today);
-        shownCount = BoardModel.ShownCount(items, o, today);
+        shownCount = BoardModel.ShownCount(items, o, today, features);
+
+        // the filter by category offers the values of every project shown together; read again only when the content or the set of projects moved, and only while a category is shown
+        catValues = [];
+        if (openFilters && o.Categories is { Count: > 0 } categories)
+        {
+            (long, string) stamp = (key.Changes, string.Join('|', Workspace.Projects) + "#" + key.HiddenProjects);
+            if (catProjects is null || catStamp != stamp) { catStamp = stamp; catProjects = ShownProjects(); }
+            foreach (string category in categories.Keys)
+                catValues[category] = [.. BoardModel.CategoryValues(category, catProjects, o.Merges), .. BoardModel.Picked(o, category).Except(BoardModel.CategoryValues(category, catProjects, o.Merges))];   // a pick whose value is gone stays until it is clicked off
+        }
 
         IReadOnlyList<WorkItems.PublicDTOs.WorkItem> counted = key.Folded ? [] : items;
         IReadOnlyDictionary<string, IReadOnlyList<string>> lanes = WorkItemsApi.GetLanes();
@@ -297,6 +335,7 @@
         if (o.Period != "all") parts.Add($"period: {Label(BoardPage.Periods, o.Period)}");
         if (o.ChangedOn) parts.Add(BoardModel.ChangedLabel(o));
         if (BoardModel.CommitLabel(o) is string commit) parts.Add(commit);
+        parts.AddRange(BoardModel.CategoryLabels(o));
         if (view == "board" && o.Unit != "tasks") parts.Add($"unit: {Label(BoardPage.Units, o.Unit)}");
         return parts.Count == 0 ? null : string.Join(" · ", parts);
     }
@@ -356,6 +395,33 @@
     {
         if (e.Key == "Enter") SaveArrangement();
     }
+
+    private Dictionary<string, IReadOnlyList<string>> catValues = [];
+    private IReadOnlyList<(IReadOnlyList<WorkItems.PublicDTOs.WorkItem> Items, IReadOnlyList<Feature> Features, IReadOnlyList<string> Statuses)>? catProjects;
+    private (long, string) catStamp;
+
+    /// <summary>The items, features and statuses of every open project the board shows (one that is still being read is left out).</summary>
+    private IReadOnlyList<(IReadOnlyList<WorkItems.PublicDTOs.WorkItem> Items, IReadOnlyList<Feature> Features, IReadOnlyList<string> Statuses)> ShownProjects() =>
+        [.. Workspace.Projects.Where(r => !Settings.ProjectHidden(r) && !Workspace.IsLoading(r)).Select(r => Workspace.In(r, () => (ItemsCache.All(), FeaturesCache.Get(), WorkItemsApi.GetStatuses())))];
+
+    /// <summary>Shows a category's row (every value on), or takes it away with its picks.</summary>
+    private void ToggleCategory(string category)
+    {
+        BoardOptions s = Saved;
+        Dictionary<string, IReadOnlyList<string>> next = new(s.Categories ?? new Dictionary<string, IReadOnlyList<string>>());
+        if (!next.Remove(category)) next[category] = [];
+        Set(s with { Categories = next.Count == 0 ? null : next });
+    }
+
+    private void SetPicks(string category, IReadOnlyList<string> picks)
+    {
+        BoardOptions s = Saved;
+        Set(s with { Categories = new Dictionary<string, IReadOnlyList<string>>(s.Categories ?? new Dictionary<string, IReadOnlyList<string>>()) { [category] = picks } });
+    }
+
+    private void ClickPick(string category, string value) => SetPicks(category, BoardModel.ClickPick(catValues.GetValueOrDefault(category) ?? [], BoardModel.Picked(Saved, category), value));
+
+    private void ShowEvery(string category) => SetPicks(category, []);
 
     private void Set(BoardOptions options)
     {

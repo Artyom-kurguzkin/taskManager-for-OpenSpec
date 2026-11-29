@@ -1,0 +1,15 @@
+schema: spec-driven
+skip_specs: true
+created: 2026-11-29
+x-rtm:
+  id: 236
+  title: Filter by category across open projects
+  status: In Review
+  contributors: [Claude]
+  label: feature
+  started: 2026-11-29
+  moved: 2026-11-29
+  plan: DevResources/plans/filter-by-category-2026-11-29.md
+  tests: [{suite: FilteringByCategoryTests, test: Status filter keeps only items in the picked statuses across projects}, {suite: FilteringByCategoryTests, test: Two categories must both match}, {suite: FilteringByCategoryTests, test: Values of one category match any}, {suite: FilteringByCategoryTests, test: A feature filter matches by name across projects}, {suite: FilteringByCategoryTests, test: Unlabeled and Unassigned match items without one}, {suite: FilteringByCategoryTests, test: A category with every value picked filters nothing}, {suite: FilteringByCategoryTests, test: Category filter survives a settings round trip}, {suite: FilteringByCategoryTests, test: Filters summary names the category and its values}]
+  agentBy: Claude
+  agentAt: 2026-11-29T11:01:03

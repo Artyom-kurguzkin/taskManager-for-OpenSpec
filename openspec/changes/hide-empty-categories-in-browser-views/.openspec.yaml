@@ -1,0 +1,15 @@
+schema: spec-driven
+skip_specs: true
+created: 2026-11-29
+x-rtm:
+  id: 237
+  title: Hide empty categories in browser views by default
+  status: In Review
+  contributors: [Claude]
+  label: enhancement
+  started: 2026-11-29
+  moved: 2026-11-29
+  plan: DevResources/plans/hide-empty-categories-2026-11-29.md
+  tests: [{suite: HidingEmptyCategoriesTests, test: Empty status columns are not drawn by default}, {suite: HidingEmptyCategoriesTests, test: Show empty draws the empty columns again}, {suite: HidingEmptyCategoriesTests, test: A column empty in one project but not another is kept}, {suite: HidingEmptyCategoriesTests, test: Empty swimlane rows are not drawn}, {suite: HidingEmptyCategoriesTests, test: Empty list groups are not drawn}, {suite: HidingEmptyCategoriesTests, test: Empty columns are not listed as hidden}, {suite: HidingEmptyCategoriesTests, test: A list group empty in its own project is not drawn}, {suite: HidingEmptyCategoriesTests, test: A calendar group empty in its own project is not drawn}, {suite: HidingEmptyCategoriesTests, test: A project with nothing shown is not drawn}, {suite: HidingEmptyCategoriesTests, test: Show empty draws empty projects and groups again}]
+  agentBy: Claude
+  agentAt: 2026-11-29T11:01:05
