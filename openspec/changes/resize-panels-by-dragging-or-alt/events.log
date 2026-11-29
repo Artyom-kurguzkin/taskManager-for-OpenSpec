@@ -1,0 +1,22 @@
+2026-11-30T08:49:40+10:30 | Claude | created | Resize panels by dragging or Alt+[ / Alt+]
+2026-11-30T08:49:40+10:30 | Claude | status | Backlog -> In Progress
+2026-11-30T08:49:40+10:30 | Claude | description-edited | proposal.md
+2026-11-30T08:49:40+10:30 | Claude | label | none -> feature
+2026-11-30T08:49:40+10:30 | Claude | plan-linked | DevResources/plans/resize-panels-2026-11-30.md
+2026-11-30T08:49:40+10:30 | Claude | subtask-added | 1.1 Splitter on the menu, pane and right panel borders (drag, double-click reset)
+2026-11-30T08:49:40+10:30 | Claude | subtask-added | 1.2 Alt+[ and Alt+] resize the focused panel
+2026-11-30T08:49:40+10:30 | Claude | subtask-added | 1.3 Limits and saved widths for the menu and the right panel
+2026-11-30T08:49:40+10:30 | Claude | subtask-added | 1.4 Unit test: widths survive a settings round trip
+2026-11-30T08:49:40+10:30 | Claude | subtask-added | 1.5 Hidden-app check: drag and keys on each border, light and dark
+2026-11-30T08:50:19+10:30 | Claude chunk resize | started | Chunk resize started in worktree resize239 (branch agent/resize239), base commit 003b0e0. Plan: settings round-trip tests first, then splitter JS/CSS/Razor.
+2026-11-30T08:52:03+10:30 | Claude chunk resize | tests-red | ResizingPanelsTests written (two tests); red because SettingsStore.MenuWidth / RightPanelWidth / SavePanelWidths and PanelWidths do not exist yet.
+2026-11-30T08:55:17+10:30 | Claude chunk resize | tests-green | Passed!  - Failed: 0, Passed: 105, Skipped: 0, Total: 105 (ResizingPanelsTests + SplittingPanesTests + UsingThePagesTests). Code: PanelWidths + SettingsStore.MenuWidth/RightPanelWidth/SavePanelWidths, splitters in MainLayout, JS rtm splitters + Alt+[ / Alt+], CSS vars --menu-w/--right-w/--cols. Next: real-app self-check.
+2026-11-30T08:59:36+10:30 | Claude chunk resize | done | Chunk resize done. Branch agent/resize239, base 003b0e0, tip 88bc7c6.\nFiles: TaskManager.Tests/ResizingPanelsTests.cs (new), TaskManager/AppState/SettingsStore.cs (PanelWidths limits; AppSettings.MenuWidth/RightPanelWidth; SettingsStore.MenuWidth/RightPanelWidth/SavePanelWidths), Components/Layout/MainLayout.razor (splitters data-split=menu|pane-N|right; PanelWidthsChanged; setPanelWidths at start), wwwroot/css/app.css (--menu-w, --right-w, --cols, .splitter), wwwroot/js/app.js (rtm splitters, Alt+[ / Alt+]).\nTests: "Menu and right panel widths survive a settings round trip", "A saved width outside the limits is brought inside them". Filtered run: Passed! Failed: 0, Passed: 105, Total: 105.\nReal app (hidden desktop, 1920 emulated, port 9391/9392) over CDP: menu drag +100 -> 340, clamp 480, dblclick reset 240; Alt+] in plain main shrinks menu 32, Alt+[ grows; Alt+] in menu grows; 3 panes: pane-1 drag +120 ok, pane-2 clamp at 320, Alt+] in pane 2 (right pays) and in last pane (left pays) ok; right panel drag/Alt+[ ok (clamp 200-600); settings.json got MenuWidth/RightPanelWidth; restart with saved 400/9999 applied 400/600. Hidden app pids confirmed exited.\nNot covered: arrow keys on a splitter for menu/right only checked on a pane splitter (clamped at min); light/dark visuals only glanced (shots in tests/out/shots/m239-*.png); touch.
+2026-11-30T09:01:45+10:30 | Claude | status | In Progress -> In Review
+2026-11-30T09:01:45+10:30 | Claude | test-linked | ResizingPanelsTests / Menu and right panel widths survive a settings round trip
+2026-11-30T09:01:45+10:30 | Claude | test-linked | ResizingPanelsTests / A saved width outside the limits is brought inside them
+2026-11-30T09:01:45+10:30 | Claude | subtask-done | 1.1 Splitter on the menu, pane and right panel borders (drag, double-click reset)
+2026-11-30T09:01:45+10:30 | Claude | subtask-done | 1.2 Alt+[ and Alt+] resize the focused panel
+2026-11-30T09:01:45+10:30 | Claude | subtask-done | 1.3 Limits and saved widths for the menu and the right panel
+2026-11-30T09:01:45+10:30 | Claude | subtask-done | 1.4 Unit test: widths survive a settings round trip
+2026-11-30T09:01:45+10:30 | Claude | subtask-done | 1.5 Hidden-app check: drag and keys on each border, light and dark

@@ -40,16 +40,32 @@ window.rtm = {
     return q.matches;
   },
 
-  // Returns whether the window is too narrow for panes side by side (same breakpoint as `main.panes` in app.css, where only the active pane shows),
-  // and tells .NET (MainLayout.NarrowChanged) when that changes: a pane the CSS hides is not worth rendering.
+  // Returns whether the window is under the 1399px breakpoint (where app.css hides the right panel),
+  // and tells .NET (MainLayout.NarrowChanged) when that changes: a panel the CSS hides is not worth rendering.
   watchNarrow(dotnet) {
     const q = matchMedia("(max-width: 1399px)");
     q.addEventListener("change", (e) => dotnet.invokeMethodAsync("NarrowChanged", e.matches));
     return q.matches;
   },
 
+  // Returns how many 480px panes fit in the window beside the side menu (at least 1), and tells .NET (MainLayout.FitChanged) when that changes
+  // (the window is resized, or the side menu opens or closes).
+  watchFit(dotnet) {
+    const fit = () => Math.max(1, Math.floor((innerWidth - (document.querySelector("nav.side")?.offsetWidth ?? 0)) / 480));
+    let last = fit();
+    const check = () => { const n = fit(); if (n !== last) { last = n; dotnet.invokeMethodAsync("FitChanged", n); } };
+    const ro = new ResizeObserver(check);
+    ro.observe(document.documentElement);
+    const nav = document.querySelector("nav.side");
+    if (nav) ro.observe(nav);
+    return last;
+  },
+
   // The layout hands itself over once: the pane keys below call it (MainLayout.SplitPane / ClosePane / OpenWindow).
   watchPanes(dotnet) { _panes = dotnet; },
+
+  // The saved widths of the side menu and the right panel (px, or null = the default), put on at start (MainLayout) before the fit count measures the menu.
+  setPanelWidths(menu, right) { _setWidth("menu", menu); _setWidth("right", right); },
 
   // Puts a menu under its activator (flipping above / left when it would leave the window).
   // position: fixed, so scrolling containers such as the board can't clip it.
@@ -83,8 +99,140 @@ addEventListener("keydown", (e) => {
   } else if (e.ctrlKey && e.shiftKey && !e.altKey && !e.metaKey && (e.code === "Comma" || e.code === "Period")) {
     e.preventDefault();   // Ctrl+Shift+< folds / opens the side menu, Ctrl+Shift+> the right panel; matched on the physical key so other layouts work
     _panes.invokeMethodAsync(e.code === "Comma" ? "ToggleMenu" : "ToggleRightPanel");
+  } else if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && (e.code === "BracketRight" || e.code === "BracketLeft")) {
+    e.preventDefault();   // Alt+] grows the panel holding the focus by 32px, Alt+[ shrinks it (see Splitters below); matched on the physical key
+    _resizeFocused(e.code === "BracketRight" ? 1 : -1);
   }
 }, true);
+
+// ── Splitters (#wi239): one mechanism for every border between panels. The elements (data-split="menu" | "pane-1" | "pane-2" ... | "right") are drawn by MainLayout:
+//    role="separator" strips; a drag moves the border with pointer capture, a double click (or Enter) puts both neighbours back to their default, Left / Right move it 32px,
+//    and Alt+[ / Alt+] resize the panel that holds the focus. The menu's and the right panel's widths are CSS variables on <html> (--menu-w, --right-w) and are saved
+//    (MainLayout.PanelWidthsChanged) once a drag ends or the keys paused; the panes' columns are --cols on main.panes and are not saved (the layout drops them when the number of panes changes). ──
+const _LIMITS = { menu: [180, 480, 240], right: [200, 600, 280] }, _PANE_MIN = 320, _STEP = 32;   // [min, max, default] in px
+const _width = { menu: null, right: null };   // as set; null = the default
+let _saveTimer = 0;
+
+function _setWidth(kind, w) {
+  const [min, max] = _LIMITS[kind];
+  _width[kind] = w == null ? null : Math.round(Math.min(max, Math.max(min, w)));
+  const root = document.documentElement, name = kind === "menu" ? "--menu-w" : "--right-w";
+  if (_width[kind] == null) root.style.removeProperty(name); else root.style.setProperty(name, _width[kind] + "px");
+}
+const _paneEls = () => [...document.querySelectorAll("main.panes > section.pane")];
+const _paneWidths = () => _paneEls().map(p => p.getBoundingClientRect().width);
+function _setPanes(ws) {
+  const main = document.querySelector("main.panes");
+  if (!main) return;
+  if (!ws) main.style.removeProperty("--cols");
+  else main.style.setProperty("--cols", ws.map(w => `minmax(${_PANE_MIN}px, ${w.toFixed(1)}fr)`).join(" "));   // fractions weighted by pixels: a window resize keeps the proportions
+}
+/** Moves the border after pane i (0-based) by delta px: pane i grows, pane i + 1 pays; neither goes under the minimum. */
+function _movePane(i, delta, from) {
+  const ws = [...(from ?? _paneWidths())];
+  if (i < 0 || i + 1 >= ws.length) return;
+  const d = Math.max(_PANE_MIN - ws[i], Math.min(ws[i + 1] - _PANE_MIN, delta));
+  ws[i] += d; ws[i + 1] -= d;
+  _setPanes(ws);
+}
+const _menuOpen = () => !!document.querySelector("nav.side.expanded") && !matchMedia("(max-width: 900px)").matches;   // the rail has one width, the top bar none
+const _rightOpen = () => !!document.querySelector("aside.right-panel");
+const _menuNow = () => _width.menu ?? _LIMITS.menu[2], _rightNow = () => _width.right ?? _LIMITS.right[2];
+/** Moves the border of "menu" | "right" | "pane-N" by delta px to the right (from the start widths of a drag, else from what is now). */
+function _moveSplit(kind, delta, start) {
+  if (kind === "menu") _setWidth("menu", (start?.menu ?? _menuNow()) + delta);
+  else if (kind === "right") _setWidth("right", (start?.right ?? _rightNow()) - delta);
+  else _movePane(+kind.slice(5) - 1, delta, start?.panes);
+  _syncSplitters();
+}
+function _saveSoon(now) {
+  clearTimeout(_saveTimer);
+  const send = () => _panes?.invokeMethodAsync("PanelWidthsChanged", _width.menu, _width.right);
+  if (now) send(); else _saveTimer = setTimeout(send, 400);
+}
+function _resetSplit(kind) {
+  if (kind === "menu") _setWidth("menu", null);
+  else if (kind === "right") _setWidth("right", null);
+  else _setPanes(null);
+  _syncSplitters();
+  if (kind === "menu" || kind === "right") _saveSoon(true);
+}
+/** The values a separator announces: where it is, and how far it can go (px of the panel on its left, or the panel's own width for the right one). */
+function _splitValues(kind) {
+  if (kind === "menu") return [_menuNow(), _LIMITS.menu[0], _LIMITS.menu[1]];
+  if (kind === "right") return [_rightNow(), _LIMITS.right[0], _LIMITS.right[1]];
+  const i = +kind.slice(5) - 1, ws = _paneWidths();
+  return [ws[i] ?? 0, _PANE_MIN, (ws[i] ?? 0) + (ws[i + 1] ?? 0) - _PANE_MIN];
+}
+function _syncSplitters() {
+  for (const el of document.querySelectorAll("[data-split]")) {
+    const [now, min, max] = _splitValues(el.dataset.split);
+    el.setAttribute("aria-valuenow", Math.round(now)); el.setAttribute("aria-valuemin", Math.round(min)); el.setAttribute("aria-valuemax", Math.round(Math.max(min, max)));
+  }
+}
+document.addEventListener("pointerover", (e) => { if (e.target.closest?.("[data-split]")) _syncSplitters(); }, true);
+document.addEventListener("focusin", (e) => { if (e.target.closest?.("[data-split]")) _syncSplitters(); }, true);
+
+let _splitDrag = null;
+document.addEventListener("pointerdown", (e) => {
+  const el = e.button === 0 && e.target.closest?.("[data-split]");
+  if (!el) return;
+  e.preventDefault();
+  el.focus();
+  el.setPointerCapture?.(e.pointerId);
+  _splitDrag = { el, kind: el.dataset.split, pointer: e.pointerId, x: e.clientX, start: { menu: _menuNow(), right: _rightNow(), panes: _paneWidths() } };
+  el.classList.add("dragging");
+  document.body.classList.add("is-splitting");
+});
+document.addEventListener("pointermove", (e) => {
+  const d = _splitDrag;
+  if (d && e.pointerId === d.pointer) _moveSplit(d.kind, e.clientX - d.x, d.start);
+});
+function _endSplit(e) {
+  const d = _splitDrag;
+  if (!d || e.pointerId !== d.pointer) return;
+  _splitDrag = null;
+  d.el.classList.remove("dragging");
+  document.body.classList.remove("is-splitting");
+  if (d.kind === "menu" || d.kind === "right") _saveSoon(true);
+}
+document.addEventListener("pointerup", _endSplit);
+document.addEventListener("pointercancel", _endSplit);
+document.addEventListener("dblclick", (e) => { const el = e.target.closest?.("[data-split]"); if (el) _resetSplit(el.dataset.split); });
+// On a focused separator the arrow keys move it (WAI-ARIA window splitter); taken before the board's own arrow handling below.
+addEventListener("keydown", (e) => {
+  const el = e.target.closest?.("[data-split]");
+  if (!el || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+  if (e.key === "Enter") { e.preventDefault(); e.stopImmediatePropagation(); _resetSplit(el.dataset.split); }
+  else if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+    e.preventDefault(); e.stopImmediatePropagation();
+    _moveSplit(el.dataset.split, e.key === "ArrowLeft" ? -_STEP : _STEP);
+    if (el.dataset.split === "menu" || el.dataset.split === "right") _saveSoon();
+  }
+}, true);
+
+/** Alt+] (sign 1) grows the panel that holds the focus by 32px, Alt+[ (sign -1) shrinks it: the menu, the right panel, or a pane (its right neighbour pays; the last pane's left one).
+ *  In a single pane (or plain main) the page growing means the menu giving way: the menu shrinks, and grows when the page shrinks. */
+function _resizeFocused(sign) {
+  const at = document.activeElement, panes = _paneEls();
+  let kind = "main";
+  if (at?.closest?.("nav.side")) kind = "menu";
+  else if (at?.closest?.("aside.right-panel")) kind = "right";
+  else if (panes.length > 1) {
+    const i = panes.indexOf(at?.closest?.("section.pane") ?? document.querySelector("main.panes > section.pane.active"));
+    if (i >= 0) kind = i;
+  }
+  if (kind === "menu") { if (!_menuOpen()) return; _setWidth("menu", _menuNow() + sign * _STEP); }
+  else if (kind === "right") _setWidth("right", _rightNow() + sign * _STEP);
+  else if (kind === "main") {
+    if (_menuOpen()) _setWidth("menu", _menuNow() - sign * _STEP);
+    else if (_rightOpen()) _setWidth("right", _rightNow() - sign * _STEP);
+    else return;
+  } else if (kind + 1 < panes.length) _movePane(kind, sign * _STEP);
+  else _movePane(kind - 1, -sign * _STEP);
+  _syncSplitters();
+  _saveSoon();
+}
 
 document.addEventListener("keydown", (e) => {
   // Arrow keys move between items of an open menu.

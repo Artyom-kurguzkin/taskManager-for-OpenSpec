@@ -1634,19 +1634,23 @@ public sealed class UsingThePagesTests : IDisposable
         Assert.Contains("sheet", ctx.Render<NotePage>(p => p.Add(c => c.Id, 123)).Find("div[data-sk=soft]").ClassList);
     }
 
-    [Fact(DisplayName = "In a window too narrow for panes side by side only the active pane is rendered, and the others come back when the window widens")]
+    [Fact(DisplayName = "In a window that fits one pane only the active pane is rendered, and the others come back when the window widens")]
     public async Task NarrowWindowShowsOnlyTheActivePane()
     {
         await using BunitContext ctx = NewContext();
-        ctx.JSInterop.Setup<bool>("rtm.watchNarrow", _ => true).SetResult(true);   // the window is under the split breakpoint
+        ctx.JSInterop.Setup<int>("rtm.watchFit", _ => true).SetResult(2);   // room for two panes
         ctx.Services.GetRequiredService<Microsoft.AspNetCore.Components.NavigationManager>().NavigateTo("item/123");
         IRenderedComponent<MainLayout> layout = RenderItemLayout(ctx, 123);
         await layout.InvokeAsync(layout.Instance.SplitPane);
+        layout.WaitForAssertion(() => Assert.Equal(2, layout.FindAll("main.panes > .pane").Count));
+
+        await layout.InvokeAsync(() => layout.Instance.FitChanged(1));   // the window narrows: one pane fits
 
         layout.WaitForAssertion(() => Assert.Single(layout.FindAll("main.panes > .pane")));
-        Assert.NotEmpty(layout.FindAll(".pane.active .sheet"));   // the item is there; only the pane the CSS would hide is not built
+        Assert.NotEmpty(layout.FindAll(".pane.active .sheet"));   // the item is there; the pane out of sight is not built
+        Assert.Equal(2, layout.FindAll(".pane-tab").Count);       // but it is listed
 
-        await layout.InvokeAsync(() => layout.Instance.NarrowChanged(false));   // the window widens
+        await layout.InvokeAsync(() => layout.Instance.FitChanged(2));   // the window widens
         layout.WaitForAssertion(() => Assert.Equal(2, layout.FindAll("main.panes > .pane").Count));
         Assert.Equal(2, layout.FindAll(".pane .sheet").Count);
     }

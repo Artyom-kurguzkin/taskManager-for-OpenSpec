@@ -1,0 +1,13 @@
+2026-11-30T09:13:47+10:30 | Claude | created | Hide the field the view already groups or colours by
+2026-11-30T09:13:47+10:30 | Claude | status | Backlog -> In Progress
+2026-11-30T09:13:47+10:30 | Claude | description-edited | proposal.md
+2026-11-30T09:13:47+10:30 | Claude | label | none -> enhancement
+2026-11-30T09:13:47+10:30 | Claude | plan-linked | DevResources/plans/hide-repeated-fields-2026-11-30.md
+2026-11-30T09:13:47+10:30 | Claude | subtask-added | 1.1 Fields the view arranges by, from the options (one function)
+2026-11-30T09:13:47+10:30 | Claude | subtask-added | 1.2 List leaves those columns out
+2026-11-30T09:13:47+10:30 | Claude | subtask-added | 1.3 Board cards leave those chips out (compact and expanded)
+2026-11-30T09:13:47+10:30 | Claude | subtask-added | 1.4 Calendar bars leave them out
+2026-11-30T09:13:47+10:30 | Claude | subtask-added | 1.5 Unit tests HidingRepeatedFieldsTests
+2026-11-30T09:13:47+10:30 | Claude | subtask-added | 1.6 Hidden-app check in list, board, calendar, light and dark
+2026-11-30T09:14:23+10:30 | Claude chunk fields | started | Base commit 68ee3b2 (owner's staged work) in worktree fields240. Reading BoardModel, BoardPage, WorkItemCard; writing HidingRepeatedFieldsTests first.
+2026-11-30T09:16:15+10:30 | Claude chunk fields | tests-red | HidingRepeatedFieldsTests (4 tests) with BoardModel.ArrangedFields added: Failed 2, Passed 2 (list status column still shown, card rows/colour chips still shown). Now wiring list Shown(), card chips.

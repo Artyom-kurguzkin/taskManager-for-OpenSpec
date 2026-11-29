@@ -1,0 +1,13 @@
+schema: spec-driven
+created: 2026-11-30
+x-rtm:
+  id: 240
+  title: Hide the field the view already groups or colours by
+  status: In Progress
+  contributors: [Claude]
+  label: enhancement
+  started: 2026-11-30
+  moved: 2026-11-30
+  plan: DevResources/plans/hide-repeated-fields-2026-11-30.md
+  agentBy: Claude
+  agentAt: 2026-11-30T09:13:47

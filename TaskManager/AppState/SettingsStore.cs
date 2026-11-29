@@ -19,7 +19,17 @@ public sealed record AppSettings(
     Dictionary<string, string>? AttachmentsDirs = null,   // only what this computer had saved before the folder became a project setting (openspec/config.yaml); read until the project has one, cleared when it is saved there
     List<string>? OpenMenuSections = null,
     string? LogsDir = null,   // where the run logs, crash notes and freeze dumps go: an absolute folder; null = the app's own (Paths.Logs). Read before the settings are opened (PeekLogsDir)
-    Dictionary<string, Dictionary<string, BoardOptions>>? Arrangements = null);   // per project (Key): the arrangements saved under a name, each a snapshot of the project's BoardOptions; null = none (also every file written before they existed)
+    Dictionary<string, Dictionary<string, BoardOptions>>? Arrangements = null,   // per project (Key): the arrangements saved under a name, each a snapshot of the project's BoardOptions; null = none (also every file written before they existed)
+    int? MenuWidth = null,         // the expanded side menu's width in px, as dragged; null = the default; read clamped to PanelWidths' limits
+    int? RightPanelWidth = null);  // the right panel's width in px, the same
+
+/// <summary>The widths the user can drag the side menu and the right panel to (#wi239), in px.</summary>
+public static class PanelWidths
+{
+    public const int MenuMin = 180, MenuMax = 480, MenuDefault = 240, RightMin = 200, RightMax = 600, RightDefault = 280;
+    public static int? Menu(int? width) => width is int w ? Math.Clamp(w, MenuMin, MenuMax) : null;
+    public static int? Right(int? width) => width is int w ? Math.Clamp(w, RightMin, RightMax) : null;
+}
 
 /// <summary>
 /// Per-user, per-computer settings in one JSON file (AppData/RepoTaskManager/settings.json by default): the theme, the name, and everything the user arranged for each project
@@ -160,6 +170,20 @@ public sealed class SettingsStore
         try { File.Delete(old); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }   // a copy left behind is harmless: nothing reads it
         Changed?.Invoke();
         return (true, $"Moved to {targetFolder}.");
+    }
+
+    /// <summary>The side menu's saved width, inside the limits; null = the default.</summary>
+    public int? MenuWidth => PanelWidths.Menu(Current.MenuWidth);
+
+    /// <summary>The right panel's saved width, inside the limits; null = the default.</summary>
+    public int? RightPanelWidth => PanelWidths.Right(Current.RightPanelWidth);
+
+    /// <summary>Saves the two widths the user dragged to (null = back to the default); nothing is written when they are what is saved.</summary>
+    public void SavePanelWidths(int? menu, int? right)
+    {
+        menu = PanelWidths.Menu(menu); right = PanelWidths.Right(right);
+        if (menu == MenuWidth && right == RightPanelWidth) return;
+        Update(s => s with { MenuWidth = menu, RightPanelWidth = right });
     }
 
     /// <summary>Saves the folder the logs go to (null or empty = the app's own). It moves no file and does not switch the log: see <see cref="Helpers.AppLog.SwitchFolder"/>.</summary>

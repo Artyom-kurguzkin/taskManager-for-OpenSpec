@@ -1,0 +1,14 @@
+schema: spec-driven
+created: 2026-11-30
+x-rtm:
+  id: 239
+  title: Resize panels by dragging or Alt+[ / Alt+]
+  status: In Review
+  contributors: [Claude]
+  label: feature
+  started: 2026-11-30
+  moved: 2026-11-30
+  plan: DevResources/plans/resize-panels-2026-11-30.md
+  tests: [{suite: ResizingPanelsTests, test: Menu and right panel widths survive a settings round trip}, {suite: ResizingPanelsTests, test: A saved width outside the limits is brought inside them}]
+  agentBy: Claude
+  agentAt: 2026-11-30T09:01:45

@@ -16,6 +16,8 @@
 else
 {
 <SideNav />
+@* A splitter on every border between panels (app.js, rtm splitters): drag it, double-click to reset, Left / Right move it 32px; Alt+[ / Alt+] resize the panel holding the focus. The CSS hides this one while the menu is the icon rail or a bar. *@
+<div class="splitter" data-split="menu" role="separator" aria-orientation="vertical" aria-label="Menu width" tabindex="0" title="Drag to resize the menu; double-click to reset"></div>
 @if (Panes.All.Count == 1)
 {
     <main>@Body</main>
@@ -23,13 +25,28 @@ else
 else
 {
     @* Split: each pane is its own page by its own address (the window's router only follows the active one, so Body is not used). The window keeps one side menu,
-       which acts on the active pane; a pointer-down or focus in a pane makes it the active one before its click runs. In a narrow window only the active pane is built. *@
-    <main class="panes">
-        @foreach (Pane pane in Shown)
+       which acts on the active pane; a pointer-down or focus in a pane makes it the active one before its click runs. Only as many panes as fit the window are built (a run that holds the
+       active one); when some are out of sight a strip of tabs above lists them all. *@
+    IReadOnlyList<Pane> shown = ShownPanes();
+    <main class="panes @(shown.Count < Panes.All.Count ? "tabbed" : "")" style="--shown:@shown.Count">
+        @if (shown.Count < Panes.All.Count)
+        {
+            <div class="pane-tabs" role="tablist">
+                @foreach (Pane pane in Panes.All)
+                {
+                    <button type="button" role="tab" class="pane-tab @(pane == Panes.Active ? "active" : "")" aria-selected="@(pane == Panes.Active ? "true" : "false")" @onclick="() => Panes.Activate(pane)">@Panes.Number(pane) @PaneName(pane)</button>
+                }
+            </div>
+        }
+        @foreach (Pane pane in shown)
         {
             <section @key="pane" class="pane @(pane == Panes.Active ? "active" : "")" data-pane="@Panes.Number(pane)" @onpointerdown="() => Panes.Activate(pane)" @onfocusin="() => Panes.Activate(pane)">
                 <PaneHost Pane="pane" />
             </section>
+        }
+        @for (int i = 1; i < shown.Count; i++)
+        {
+            <div class="splitter" data-split="pane-@i" style="grid-column:@i / span 1" role="separator" aria-orientation="vertical" aria-label="Width of pane @(i) and pane @(i + 1)" tabindex="0" title="Drag to resize the panes; double-click to reset"></div>
         }
     </main>
 }
@@ -37,6 +54,7 @@ else
 {
     @* Ctrl+Shift+>: a column at the window's right edge, empty for now. It pushes the panes (the #app grid gets a third column), it does not cover them. *@
     <aside class="right-panel" aria-label="Panel"><h2>Panel</h2></aside>
+    <div class="splitter" data-split="right" role="separator" aria-orientation="vertical" aria-label="Panel width" tabindex="0" title="Drag to resize the panel; double-click to reset"></div>
 }
 }
 <Overlays />
@@ -58,7 +76,20 @@ else
 
     private Panes Panes => Popups.Panes;
 
-    private IReadOnlyList<Pane> Shown => narrowWindow ? new List<Pane> { Panes.Active } : Panes.All;
+    private int fit = int.MaxValue;   // how many panes fit the window beside the side menu (the script reports it; 0 or unknown: all)
+    private int runStart;             // the first shown pane; kept while the active pane stays inside the run
+
+    /// <summary>At most <see cref="fit"/> panes, side by side: a run that holds the active pane, kept where it was as long as it can be.</summary>
+    private IReadOnlyList<Pane> ShownPanes()
+    {
+        int total = Panes.All.Count, count = Math.Clamp(fit, 1, total), active = Panes.Number(Panes.Active) - 1;
+        if (active < runStart) runStart = active;
+        else if (active >= runStart + count) runStart = active - count + 1;
+        runStart = Math.Clamp(runStart, 0, total - count);
+        return Panes.All.Skip(runStart).Take(count).ToList();
+    }
+
+    private static string PaneName(Pane pane) => pane.Path == "" ? "Board" : pane.Path.StartsWith("item/") ? "#" + pane.Path[5..] : pane.Path;
 
     /// <summary>The window's address, base-relative ("" for the board, item/&lt;n&gt;, settings ...).</summary>
     private string CurrentPath => Nav.ToBaseRelativePath(Nav.Uri);
@@ -90,12 +121,14 @@ else
         StateHasChanged();
     });
 
-    /// <summary>Alt+\: another pane to the right of the active one, showing the same page. Four at most.</summary>
+    /// <summary>Alt+\: another pane to the right of the active one, showing the same page. Four at most, and none the window has no room to show.</summary>
     [JSInvokable]
     public Task SplitPane() => InvokeAsync(() =>
     {
         if (Detached) return;
-        if (Panes.Split() is null) Popups.Toast("Four tabs is the most.", ToastKind.Info);
+        if (Panes.All.Count >= Panes.Max) Popups.Toast("Four panes is the most.", ToastKind.Info);
+        else if (Panes.All.Count >= fit) Popups.Toast("Too narrow for another pane: widen the window.", ToastKind.Info);
+        else Panes.Split();
     });
 
     /// <summary>Ctrl+W: closes the active pane. The last one stays: this never closes the window.</summary>
@@ -135,17 +168,29 @@ else
         if (!firstRender) return;
         if (Workspace.TakeGuideNotice() is string notice) Popups.Toast(notice, ToastKind.Info);   // an agent guide written while the app started
         self = DotNetObjectReference.Create(this);
+        await Js.InvokeVoidAsync("rtm.setPanelWidths", Settings.MenuWidth, Settings.RightPanelWidth);   // the widths the user dragged to, before the fit count measures the menu
         systemDark = await Js.InvokeAsync<bool>("rtm.watchDark", self);   // current OS setting + notify on change
         await Js.InvokeVoidAsync("rtm.watchPanes", self);   // Alt+\, Ctrl+W, Alt+Win+\
         bool narrow = await Js.InvokeAsync<bool>("rtm.watchNarrow", self);
-        if (narrow != narrowWindow) { narrowWindow = narrow; Popups.SetNarrowWindow(narrow); StateHasChanged(); }
+        if (narrow != narrowWindow) { narrowWindow = narrow; Popups.SetNarrowWindow(narrow); }
+        int reported = await Js.InvokeAsync<int>("rtm.watchFit", self);
+        fit = reported > 0 ? reported : int.MaxValue;
+        StateHasChanged();
         await ApplyTheme();
     }
 
-    private bool narrowWindow;   // too narrow for panes side by side: only the active one is built
+    /// <summary>A drag of a splitter ended or an Alt+[ / Alt+] settled: the side menu's and the right panel's widths (null = the default) are saved. Pane widths are not.</summary>
+    [JSInvokable]
+    public Task PanelWidthsChanged(int? menu, int? right) => InvokeAsync(() => { if (!Detached) Settings.SavePanelWidths(menu, right); });
+
+    private bool narrowWindow;   // under the 1399px breakpoint: the right panel is hidden by the CSS, so it is not built
 
     [JSInvokable]
     public Task NarrowChanged(bool narrow) => InvokeAsync(() => { narrowWindow = narrow; Popups.SetNarrowWindow(narrow); StateHasChanged(); });
+
+    /// <summary>The window was resized: how many 480px panes fit beside the side menu (at least 1).</summary>
+    [JSInvokable]
+    public Task FitChanged(int panes) => InvokeAsync(() => { fit = panes > 0 ? panes : int.MaxValue; StateHasChanged(); });
 
     [JSInvokable]
     public Task SystemDarkChanged(bool isDark)

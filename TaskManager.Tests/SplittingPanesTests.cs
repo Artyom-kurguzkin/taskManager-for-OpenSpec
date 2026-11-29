@@ -358,6 +358,108 @@ public sealed class SplittingPanesTests : IDisposable
         });
     }
 
+    private static IEnumerable<Toast> PaneToasts(UiService ui) => ui.Toasts.Where(t => t.Text.Contains("pane"));   // the guide notice may be there too
+
+    /// <summary>The window reports how many panes fit (the script calls this on resize).</summary>
+    private static Task Fit(IRenderedComponent<MainLayout> layout, int panes) => layout.InvokeAsync(() => layout.Instance.FitChanged(panes));
+
+    [Fact(DisplayName = "A split is refused with a message when the window fits no further pane")]
+    public async Task SplitRefusedWhenNoRoom()
+    {
+        await using BunitContext ctx = NewContext();
+        IRenderedComponent<MainLayout> layout = RenderLayout(ctx);
+        UiService ui = ctx.Services.GetRequiredService<UiService>();
+        await Fit(layout, 2);
+
+        await Split(layout);
+        layout.WaitForAssertion(() => Assert.Equal(2, PaneElements(layout).Count));
+        Assert.Empty(PaneToasts(ui));
+
+        await Split(layout);   // no room for a third
+        await Split(layout);
+
+        Assert.Equal(2, PanesOf(ctx).All.Count);
+        Assert.Equal(2, PaneElements(layout).Count);
+        Assert.All(PaneToasts(ui), t => { Assert.Equal(ToastKind.Info, t.Kind); Assert.Equal("Too narrow for another pane: widen the window.", t.Text); });
+        Assert.NotEmpty(PaneToasts(ui));
+
+        await Fit(layout, 1);   // one pane fits: not even a second
+        await layout.InvokeAsync(() => PanesOf(ctx).Close(PanesOf(ctx).Active));
+        await Split(layout);
+        Assert.Single(PanesOf(ctx).All);
+    }
+
+    [Fact(DisplayName = "The panes shown are a run that holds the active pane when not all fit")]
+    public async Task ShownPanesHoldTheActiveOne()
+    {
+        await using BunitContext ctx = NewContext();
+        IRenderedComponent<MainLayout> layout = RenderLayout(ctx);
+        for (int i = 0; i < 3; i++) await Split(layout);
+        layout.WaitForAssertion(() => Assert.Equal(4, PaneElements(layout).Count));
+        Panes panes = PanesOf(ctx);
+
+        await Fit(layout, 2);   // 4 panes, room for 2; the 4th is active
+        layout.WaitForAssertion(() => Assert.Equal(["3", "4"], PaneElements(layout).Select(p => p.GetAttribute("data-pane")!)));
+
+        await layout.InvokeAsync(() => panes.Activate(panes.All[0]));   // the first: the run moves to it
+        layout.WaitForAssertion(() => Assert.Equal(["1", "2"], PaneElements(layout).Select(p => p.GetAttribute("data-pane")!)));
+
+        await layout.InvokeAsync(() => panes.Activate(panes.All[1]));   // still inside the run: it stays
+        layout.WaitForAssertion(() => Assert.Equal("2", layout.Find("main.panes > .pane.active").GetAttribute("data-pane")));
+        Assert.Equal(["1", "2"], PaneElements(layout).Select(p => p.GetAttribute("data-pane")!));
+
+        await Fit(layout, 3);
+        layout.WaitForAssertion(() => Assert.Equal(["1", "2", "3"], PaneElements(layout).Select(p => p.GetAttribute("data-pane")!)));
+
+        await Fit(layout, 4);   // all fit: no strip
+        layout.WaitForAssertion(() => Assert.Equal(4, PaneElements(layout).Count));
+        Assert.Empty(layout.FindAll(".pane-tabs"));
+    }
+
+    [Fact(DisplayName = "Panes out of sight are listed as tabs and a click on one shows it")]
+    public async Task HiddenPanesAreTabs()
+    {
+        await using BunitContext ctx = NewContext();
+        IRenderedComponent<MainLayout> layout = RenderLayout(ctx);
+        Panes panes = PanesOf(ctx);
+        await Split(layout);
+        await Split(layout);
+        layout.WaitForAssertion(() => Assert.Equal(3, PaneElements(layout).Count));
+        await layout.InvokeAsync(() => { panes.Navigate(panes.All[1], "item/123"); panes.Navigate(panes.All[2], "settings"); });
+        Assert.Empty(layout.FindAll(".pane-tabs"));   // all shown: no strip
+
+        await Fit(layout, 1);
+        layout.WaitForAssertion(() => Assert.Single(PaneElements(layout)));   // the active (3rd) one
+        IReadOnlyList<IElement> tabs = layout.FindAll(".pane-tabs button.pane-tab");
+        Assert.Equal(["1 Board", "2 #123", "3 settings"], tabs.Select(t => t.TextContent.Trim()));
+        Assert.Equal(["3 settings"], tabs.Where(t => t.ClassList.Contains("active")).Select(t => t.TextContent.Trim()));
+
+        layout.FireWhenReady(".pane-tabs button.pane-tab", e => e.Click(), all => all[1]);
+
+        layout.WaitForAssertion(() =>
+        {
+            Assert.Equal(panes.All[1], panes.Active);
+            Assert.Equal("2", layout.Find("main.panes > .pane").GetAttribute("data-pane"));
+            Assert.Single(PaneElements(layout));
+            Assert.NotEmpty(PaneElements(layout)[0].QuerySelectorAll("input.title-in"));   // the item pane came back into sight
+            Assert.Equal(["2 #123"], layout.FindAll(".pane-tab.active").Select(t => t.TextContent.Trim()));
+        });
+    }
+
+    [Fact(DisplayName = "The cap's message speaks of panes")]
+    public async Task CapMessageSpeaksOfPanes()
+    {
+        await using BunitContext ctx = NewContext();
+        IRenderedComponent<MainLayout> layout = RenderLayout(ctx);
+        UiService ui = ctx.Services.GetRequiredService<UiService>();
+        for (int i = 0; i < 4; i++) await Split(layout);   // the fourth press is refused
+
+        Assert.Equal(4, PanesOf(ctx).All.Count);
+        Toast toast = Assert.Single(PaneToasts(ui));
+        Assert.Equal("Four panes is the most.", toast.Text);
+        Assert.Equal(ToastKind.Info, toast.Kind);
+    }
+
     public void Dispose()
     {
         repo.Dispose();

@@ -234,7 +234,7 @@
 
 /* ───────────────────────────────────────────── layout ───────────────────────────────────────────── */
 @layer layout {
-  #app { display: grid; grid-template-columns: auto minmax(0, 1fr); height: 100vh; overflow: hidden; }
+  #app { position: relative; display: grid; grid-template-columns: auto minmax(0, 1fr); height: 100vh; overflow: hidden; }   /* relative: the splitters sit on the borders of its columns (#wi239) */
   main { min-width: 0; padding: 4px 12px 0; overflow-y: auto; display: flex; flex-direction: column; }
   /* a scroll area with edge fades only while content continues past that edge (app.js sets .more-right / .more-bottom) */
   .scx { position: relative; flex: 1; min-height: 0; overflow: hidden; }
@@ -270,7 +270,7 @@
   /* wide windows: an icon rail; ☰ expands it to labels, the view options and the hidden columns */
   nav.side { position: sticky; top: 0; z-index: 20; display: flex; flex-direction: column; gap: 2px; width: 44px; height: 100vh;
     padding: 6px 4px; overflow: hidden auto; background: var(--paper); border-right: 2px solid var(--line-soft); }
-  nav.side.expanded { width: 240px; }
+  nav.side.expanded { width: var(--menu-w, 240px); }   /* --menu-w: the width dragged to or set with Alt+[ / Alt+] (app.js, 180-480) */
   .nav-btn { display: flex; align-items: center; gap: 10px; flex: none; min-height: 34px; padding: 0 8px; border: 2px solid transparent;
     border-radius: 10px; background: none; color: var(--ink); font: 500 14px var(--f-body); text-align: left; white-space: nowrap; cursor: pointer; }
   .nav-btn svg { width: 16px; height: 16px; flex: none; }
@@ -878,7 +878,7 @@
 }
 
 /* ───────── panes: the window split side by side (MainLayout, PaneHost), Alt+\ splits and Ctrl+W closes ───────── */
-main.panes { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); min-height: 0; padding: 0; overflow: hidden; gap: 0; }
+main.panes { position: relative; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); grid-template-columns: var(--cols, repeat(var(--shown, 1), minmax(0, 1fr))); grid-template-rows: minmax(0, 1fr); min-height: 0; padding: 0; overflow: hidden; gap: 0; }   /* --cols: the widths dragged to (app.js), as fractions weighted by pixels; the default is equal columns */
 .pane { min-width: 0; min-height: 0; overflow: auto; display: flex; flex-direction: column; padding: 2px 12px 0; border-top: 2px solid transparent; }
 .pane + .pane { border-left: 2px solid var(--line-soft); }
 .pane.active { border-top-color: var(--accent); }   /* the one the side menu acts on: a thin line on top, no frame */
@@ -886,17 +886,32 @@ main.panes { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0,
 /* the tab the side menu acts on, while split: plain text; the rail has room for the number only */
 .nav-tab { padding: 2px 8px; font: 600 var(--t-xs) var(--f-body); color: var(--ink-2); white-space: nowrap; }
 nav.side:not(.expanded) .nav-tab { padding-inline: 0; text-align: center; }
-@media (max-width: 1399px) {
-  main.panes { grid-auto-flow: row; }   /* only the active pane is built */
-}
+/* when some panes are out of sight: a strip of plain text tabs lists them all above the shown ones; the active one carries the accent line */
+main.panes.tabbed { grid-template-rows: auto minmax(0, 1fr); }
+main.panes.tabbed > .pane { grid-row: 2; }
+.pane-tabs { grid-row: 1; grid-column: 1 / span var(--shown, 1); display: flex; flex-wrap: wrap; gap: 0 var(--s3, 12px); padding: 0 12px; border-bottom: 2px solid var(--line-soft); }
+.pane-tab { padding: 4px 2px 2px; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--ink-2); font: 600 var(--t-xs) var(--f-body); white-space: nowrap; cursor: pointer; }
+.pane-tab:hover { color: var(--ink); }
+.pane-tab.active { color: var(--ink); border-bottom-color: var(--accent); }
 
 /* ───────── right panel: Ctrl+Shift+> (MainLayout), empty for now; the surface of the side menu, in a third column of the window ───────── */
-#app:has(> aside.right-panel) { grid-template-columns: auto minmax(0, 1fr) 280px; }
+#app:has(> aside.right-panel) { grid-template-columns: auto minmax(0, 1fr) var(--right-w, 280px); }   /* --right-w: dragged to (app.js, 200-600) */
 aside.right-panel { position: sticky; top: 0; height: 100vh; overflow: hidden auto; padding: 6px 12px; background: var(--paper); border-left: 2px solid var(--line-soft); }
 aside.right-panel h2 { margin: 0; font: 600 var(--t-md) var(--f-body); color: var(--ink-2); }
 @media (max-width: 1399px) {
   aside.right-panel { display: none; }
 }
+
+/* ───────── splitters (#wi239): a thin strip on a border between panels; only a 2px accent line shows, on hover, focus and drag (app.js, rtm splitters) ───────── */
+.splitter { position: absolute; top: 0; bottom: 0; z-index: 21; width: 8px; cursor: col-resize; touch-action: none; outline: none; }
+.splitter::after { content: ""; position: absolute; top: 0; bottom: 0; left: 3px; width: 2px; background: transparent; }
+.splitter:hover::after, .splitter:focus-visible::after, .splitter.dragging::after { background: var(--accent); }   /* a grid line of an absolutely placed item needs both ends: "auto" is the container edge */
+#app > .splitter[data-split="menu"] { grid-column: 2 / 3; grid-row: 1 / 2; left: -4px; }
+#app > .splitter[data-split="right"] { grid-column: 3 / 4; grid-row: 1 / 2; left: -4px; }
+main.panes > .splitter { grid-row: 1 / -1; right: -4px; }
+nav.side:not(.expanded) ~ .splitter[data-split="menu"] { display: none; }   /* the icon rail has one width */
+body.is-splitting { cursor: col-resize; user-select: none; }
+@media (max-width: 900px) { #app > .splitter[data-split="menu"] { display: none; } }   /* the menu is a bar on top */
 
 @layer page {
   /* merged items: a task group / a merged source's notes as a collapsible header with its count */

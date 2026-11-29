@@ -1,0 +1,15 @@
+schema: spec-driven
+created: 2026-11-30
+x-rtm:
+  id: 238
+  title: Split panes are never hidden
+  status: In Review
+  priority: high
+  contributors: [Claude]
+  label: bug
+  started: 2026-11-30
+  moved: 2026-11-30
+  plan: DevResources/plans/split-panes-never-hidden-2026-11-30.md
+  tests: [{suite: SplittingPanesTests, test: A split is refused with a message when the window fits no further pane}, {suite: SplittingPanesTests, test: The panes shown are a run that holds the active pane when not all fit}, {suite: SplittingPanesTests, test: Panes out of sight are listed as tabs and a click on one shows it}, {suite: SplittingPanesTests, test: The cap's message speaks of panes}, {suite: UsingThePagesTests, test: 'In a window that fits one pane only the active pane is rendered, and the others come back when the window widens'}]
+  agentBy: Claude
+  agentAt: 2026-11-30T08:31:55
