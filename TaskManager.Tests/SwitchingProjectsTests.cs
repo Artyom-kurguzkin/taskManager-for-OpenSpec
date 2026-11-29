@@ -27,7 +27,9 @@ public sealed class SwitchingProjectsTests : IDisposable
         ctx.JSInterop.Mode = JSRuntimeMode.Loose;
         ctx.Services.AddSingleton<UiService>();
         ctx.Services.AddRadzenComponents();   // the list view is a Radzen data grid
-        ctx.Services.AddSingleton(new SettingsStore(settingsFile));
+        SettingsStore settings = new(settingsFile);
+        foreach (TestRepo r in new[] { repo1, repo2 }) settings.SaveBoard(r.Root, new BoardOptions(ShowEmpty: true));   // these tests need the empty status columns: a drop on one, the shared header row
+        ctx.Services.AddSingleton(settings);
         ctx.Services.AddSingleton<Workspace>();
         if (opener is not null) ctx.Services.AddSingleton(opener);
         Workspace workspace = ctx.Services.GetRequiredService<Workspace>();

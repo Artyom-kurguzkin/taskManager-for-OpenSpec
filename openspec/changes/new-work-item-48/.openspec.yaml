@@ -4,7 +4,7 @@ created: 2026-11-21
 x-rtm:
   id: 217
   title: MCP should not allow to mark real users as authors
-  status: Planned
+  status: Planning
   priority: high
   contributors: [Artyom-kurguzkin]
   features: [integration-with-agents]

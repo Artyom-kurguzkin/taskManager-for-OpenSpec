@@ -23,7 +23,8 @@ public partial class BoardPage
         IReadOnlyDictionary<string, string> Names, IReadOnlyList<BoardSection> Sections, IReadOnlyDictionary<string, string> Colours, IReadOnlyList<string> Statuses,
         IReadOnlySet<int> Dirty,   // the items with uncommitted changes (the card's marker; empty while a commit is chosen)
         IReadOnlySet<int> Failing,   // the items a linked test of which failed in the newest results (the card's marker)
-        IReadOnlyDictionary<int, int> Bugs)   // each item's unresolved bugs: open subtasks too (SubtaskTally)
+        IReadOnlyDictionary<int, int> Bugs,   // each item's unresolved bugs: open subtasks too (SubtaskTally)
+        bool Drawn = true)   // false: nothing of it is shown (every group empty after the filters), so it has no heading, rows or groups (BoardModel.DrawnProjects)
     {
         public IEnumerable<(string? Category, BoardColumn Column)> Flat => Sections.SelectMany(s => s.Columns.Select(c => (s.Category, c)));
     }
@@ -294,11 +295,23 @@ public partial class BoardPage
     /// <summary>Builds the columns, rows and cards from what was read, for the current options; no repository read. Stamps the cards and the grid, which draw again for it.</summary>
     private void Reproject()
     {
+        // a category pick whose value is gone (a status renamed, a label no longer used) is dropped from the filter, so it neither hides everything nor shows as a pill.
+        // Not while a project is still being read or a commit filter narrows what was read: its values would only look gone.
+        if (O.Categories is { } picks && !loading && reads.Count > 0 && O.Commit == "any")
+        {
+            List<(IReadOnlyList<WorkItem>, IReadOnlyList<Feature>, IReadOnlyList<string>)> shown = [.. reads.Select(x => (x.Items, x.Features, x.Statuses))];
+            Dictionary<string, IReadOnlyList<string>> live = picks.ToDictionary(c => c.Key, c => (IReadOnlyList<string>)[.. c.Value.Intersect(BoardModel.CategoryValues(c.Key, shown, O.Merges))]);
+            if (live.Any(c => c.Value.Count != picks[c.Key].Count)) Remember(O with { Categories = live });
+        }
         // the status columns: each project's own list, or with several projects the union of their lists with the user's merges folded in
         IReadOnlyList<FieldValue> statusColumns = BoardModel.StatusColumns(reads.Select(x => x.Statuses), reads.Count > 1 ? O.Merges : null);
         // Build reads the project's own git history and files (the commit filter, which waits for git at the start), so it runs inside it
         projects = reads.Select(x => new Project(x.Root, Path.GetFileName(x.Root), x.Items, x.Features, x.Names,
-            Workspace.In(x.Root, () => BoardModel.Build(x.Items, x.Features, x.Lanes, Workspace.IsGitReady(x.Root) ? Opt : Opt with { Commit = "any" }, Today, statusColumns)), BoardModel.ColourMap(O.ColorBy, x.Items, x.Features), x.Statuses, x.Dirty, x.Failing, x.Bugs)).ToList();
+            Workspace.In(x.Root, () => BoardModel.Build(x.Items, x.Features, x.Lanes, (Workspace.IsGitReady(x.Root) ? Opt : Opt with { Commit = "any" }) with { ShowEmpty = true }, Today, statusColumns)), BoardModel.ColourMap(O.ColorBy, x.Items, x.Features), x.Statuses, x.Dirty, x.Failing, x.Bugs)).ToList();
+        // empty categories go once every project is built: a column is dropped only when it is empty in all of them
+        IReadOnlyList<IReadOnlyList<BoardSection>> kept = BoardModel.DropEmpty([.. projects.Select(p => p.Sections)], Opt);
+        IReadOnlyList<bool> drawn = BoardModel.DrawnProjects(kept, Opt);
+        projects = [.. projects.Select((p, n) => p with { Sections = kept[n], Drawn = drawn[n] })];
         // statuses are per project: a column its project lacks stays (empty, unavailable) only under a shared header row, else it is left out
         bool aligned = Aligned;
         projects = [.. projects.Select(p => p with { Sections = BoardModel.MarkAbsent(p.Sections, Opt, p.Statuses, aligned) })];
@@ -314,7 +327,7 @@ public partial class BoardPage
         // a row that is what it was (same item, place and column content) keeps its instance, so the grid has nothing new to build for it
         Dictionary<string, GridRow> was = [];
         foreach (GridRow r in rows) was.TryAdd(r.Key, r);
-        rows = [.. projects.SelectMany((p, n) => BoardModel.Rows(p.Sections, p.Names, p.Root, p.Name, n * 1000, p.Bugs))
+        rows = [.. projects.SelectMany((p, n) => !p.Drawn ? [] : BoardModel.Rows(p.Sections, p.Names, p.Root, p.Name, n * 1000, p.Bugs))
             .Select(r => was.TryGetValue(r.Key, out GridRow? old) && old with { Column = r.Column } == r && old.Column.Key == r.Column.Key && old.Column.Label == r.Column.Label
                 && old.Column.Items.SequenceEqual(r.Column.Items) ? old : r)];
         groups = rows.GroupBy(r => r.Group).ToDictionary(g => g.Key, g => (g.First().Column, g.First().Category, g.First().Root));
@@ -388,7 +401,7 @@ public partial class BoardPage
     }
 
     // ── Calendar view: the Roadmap component draws the board's columns as groups, or the rows with the columns inside them ──
-    private IReadOnlyList<RoadmapSource> RoadmapProjects => projects.Select(p => new RoadmapSource(p.Root, p.Name, p.Sections, p.Colours)).ToList();
+    private IReadOnlyList<RoadmapSource> RoadmapProjects => projects.Where(p => p.Drawn).Select(p => new RoadmapSource(p.Root, p.Name, p.Sections, p.Colours)).ToList();
     /// <summary>A click on a calendar bar or row: a modifier click toggles it in the selection, a plain one selects it alone or opens it (ItemClick).</summary>
     private void PickFrom((string Root, int Id, MouseEventArgs E) at)
     {
@@ -407,7 +420,7 @@ public partial class BoardPage
     private Action CalendarBackgroundHandler => calendarBackground ??= EventUtil.AsNonRenderingEventHandler(CalendarBackground);
 
     // ── Analytics view: the Analytics component charts the active project's items (after the contributor, agent and period filters) ──
-    private IReadOnlyList<WorkItem> AnalyticsItems => Active is { } p ? BoardModel.Filtered(p.Items, O, Today) : [];
+    private IReadOnlyList<WorkItem> AnalyticsItems => Active is { } p ? BoardModel.Filtered(p.Items, O, Today, p.Features) : [];
     private IReadOnlyList<WorkItemEvent> AnalyticsEvents(int id) => Active is { } p ? Workspace.In(p.Root, () => ItemsCache.Events(id)) : [];
     private void SetCharts(IReadOnlyList<ChartSpec> charts) => Set(O with { Charts = charts });
 

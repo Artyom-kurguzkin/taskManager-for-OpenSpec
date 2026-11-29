@@ -554,10 +554,6 @@ document.addEventListener("touchmove", (e) => { if (_drag) e.preventDefault(); }
 document.addEventListener("contextmenu", (e) => { if (_drag) e.preventDefault(); });
 document.addEventListener("click", (e) => { if (_swallowClick) { e.stopPropagation(); e.preventDefault(); } }, true);
 
-// Holding Shift is select mode: the board shows its hint bar and cards show they can be picked (css: body.shift-held).
-document.addEventListener("keydown", (e) => { if (e.key === "Shift") document.body.classList.add("shift-held"); });
-document.addEventListener("keyup", (e) => { if (e.key === "Shift") document.body.classList.remove("shift-held"); });
-addEventListener("blur", () => document.body.classList.remove("shift-held"));
 
 // Capture phase: the list's grid handles arrow keys itself when it has the focus, so the app takes them first.
 addEventListener("keydown", (e) => {
@@ -602,7 +598,7 @@ function _reveal(key) {
   // what sticks to the top: the list's header cells (the thead itself scrolls away), the board's shared header row, or the column's own header
   const stuck = el.matches("tr") ? box.querySelector("thead th") : box.querySelector(".head-row") ?? el.closest("section.col")?.querySelector(":scope > .menu-wrap");
   const head = stuck && getComputedStyle(stuck).position === "sticky" ? stuck.getBoundingClientRect() : null;
-  const bar = document.querySelector(".actionbar:not(.select-hint)")?.getBoundingClientRect();
+  const bar = document.querySelector(".actionbar")?.getBoundingClientRect();
   const top = Math.max(b.top, head?.bottom ?? 0) + 8, bottom = Math.min(b.bottom, bar?.top ?? b.bottom) - 8;
   const was = [box.scrollTop, box.scrollLeft];
   if (r.top < top) box.scrollTop -= top - r.top; else if (r.bottom > bottom) box.scrollTop += r.bottom - bottom;
@@ -683,7 +679,7 @@ document.addEventListener("pointerdown", (e) => {
   if (_rowSelected(e.target.closest("tr")) || _groupSelected(e.target.closest("tr"))) { _clearCells(); return; }   // a selected row: that press is its drag's, and it ends a selection
   _cells.anchor = _cells.focus = cell;
   _cells.dragging = true;
-  if (!e.target.closest("button, .dd, .menu-wrap")) _paintCells();   // a press on a control paints nothing until it moves
+  // nothing is painted until the press moves to another cell: a plain click selects the row (BoardPage), not a cell
 });
 document.addEventListener("pointermove", (e) => {
   if (_hdDown && !(e.buttons & 1)) _hdDown = null;   // a press that ended is no longer a drag candidate: hovering after a click on the header must not look like dragging

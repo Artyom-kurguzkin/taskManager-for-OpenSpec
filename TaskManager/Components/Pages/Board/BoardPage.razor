@@ -198,7 +198,7 @@ else
                     @if (Opt.GroupBy == "status") { <button class="add add-col" @onclick="() => AddStatus(null)">+ status</button> }   @* one row for every project: asks which *@
                 </div>
             }
-            @foreach (Project p in projects)
+            @foreach (Project p in projects.Where(x => x.Drawn))
             {
                 <section class="proj" data-proj="@p.Name">
                     @if (Multi)
@@ -261,11 +261,6 @@ else
         <button class="btn ghost hide-sel" data-sk @onclick="HideSelected">Delete (hide)</button>
         <button class="btn ghost" @onclick="() => selected.Clear()">Clear</button>
     </div>
-}
-else if (View != "analytics" && (View == "list" || O.Unit == "tasks"))
-{
-    @* shown by the drag script while Shift is held (body.shift-held), so select mode announces itself before the first click *@
-    <div class="actionbar select-hint"><span class="n">Select mode</span><span class="muted">@(View == "list" ? "Shift-click rows to select them" : "Shift-click cards to select them")</span></div>
 }
 
 @code {

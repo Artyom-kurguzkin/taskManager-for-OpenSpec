@@ -22,6 +22,7 @@ public sealed record BoardOptions(
     string Unit = "tasks",         // tasks | subtasks
     string View = "board",         // board | list
     bool Compact = false,          // the board: cards show only their title band
+    bool ShowEmpty = false,        // columns, rows and groups with no shown items are drawn (off: they are left out)
     bool ShowSubtasks = false,     // the list: every row shows its subtasks (otherwise only rows opened by their chevron)
     IReadOnlyList<string>? Hidden = null,   // ColumnKey of columns taken off the board
     IReadOnlyList<string>? Order = null,    // column and card (item:<id>) keys in the user's order; anything not listed keeps its usual place after them
@@ -34,7 +35,8 @@ public sealed record BoardOptions(
     string? ListGroupBy = null,             // the list's groups: none or any column field; null = never chosen, which the list shows as none (SettingsStore.Board fills it in)
     string? ListSwimlane = null,            // the list's subgroups, the same
     IReadOnlyList<StatusMerge>? Merges = null,   // status columns the user said mean the same thing, shown as one column when several projects are open (never written into a project)
-    string Commit = "any")                       // the filter: any | uncommitted | a commit's short hash: only the work items whose files that commit (or the work tree) changed
+    string Commit = "any",                       // the filter: any | uncommitted | a commit's short hash: only the work items whose files that commit (or the work tree) changed
+    IReadOnlyDictionary<string, IReadOnlyList<string>>? Categories = null)   // the filter by category: status | priority | label | feature to the values picked (an item needs one of them for each category); a missing or empty category filters nothing
 {
     /// <summary>The options as the list view reads them: its groups and subgroups in place of the board's columns and rows (none until chosen).</summary>
     public BoardOptions ForList() => this with { GroupBy = ListGroupBy ?? BoardModel.NoSwimlane, Swimlane = ListSwimlane ?? BoardModel.NoSwimlane };
@@ -107,7 +109,7 @@ public static class BoardModel
         IReadOnlyList<FieldValue>? statusColumns = null)
     {
         DateOnly now = today ?? Ui.Today();
-        List<WorkItem> visible = Visible(items, o, now);
+        List<WorkItem> visible = Visible(items, o, now, features);
         BoardColumn Col(FieldValue v) =>
             new(v.Key, v.Label, visible.Where(v.Match).ToList(), lanes.TryGetValue(v.Key, out IReadOnlyList<string>? l) ? l : []);
 
@@ -125,16 +127,126 @@ public static class BoardModel
             .. Arrange(Values(o.Swimlane, items, visible, features, now, statusColumns), v => RowKey(o.Swimlane, v.Key == Unassigned ? NoRow : v.Key), o).Select(v =>
                 new SwimRow(v.Key == Unassigned ? NoRow : v.Key, v.Label, [.. columns.Select(c => c with { Items = [.. c.Items.Where(v.Match)] })])),
         ];
-        return [new(null, columns, rows)];
+        IReadOnlyList<BoardSection> built = [new(null, columns, rows)];
+        return o.ShowEmpty ? built : DropEmpty([built], o)[0];
+    }
+
+    /// <summary>
+    /// The projects' sections without their empty categories: a row that holds no shown item in its project, and a column that holds none. On the board the columns of one
+    /// grouping stay the same in every project (a shared header row serves them all), so a column goes only when it is empty in all of them; in the list and the calendar every
+    /// project has its own groups, so a group goes when it is empty in its own project. Left as they are when the options ask for empty ones, when the grouping is "none"
+    /// (one unnamed column, not a category) or when nothing is shown at all (an empty board keeps its columns to drop a first card into).
+    /// </summary>
+    public static IReadOnlyList<IReadOnlyList<BoardSection>> DropEmpty(IReadOnlyList<IReadOnlyList<BoardSection>> projects, BoardOptions o)
+    {
+        if (o.ShowEmpty) return projects;
+        HashSet<string> Used(IEnumerable<IReadOnlyList<BoardSection>> of) => [.. of.SelectMany(p => p).SelectMany(s => s.Columns).Where(c => c.Items.Count > 0).Select(c => c.Key)];
+        HashSet<string> used = Used(projects);
+        if (used.Count == 0) return projects;
+        bool grouped = o.GroupBy != NoSwimlane;
+        bool perProject = o.View is "list" or "calendar";   // each project draws its own groups there
+        return [.. projects.Select(p =>
+        {
+            HashSet<string> own = perProject ? Used([p]) : used;
+            IReadOnlyList<BoardColumn> Kept(IReadOnlyList<BoardColumn> columns) => grouped ? [.. columns.Where(c => own.Contains(c.Key))] : columns;
+            return (IReadOnlyList<BoardSection>)[.. p.Select(s => s with
+            {
+                Columns = Kept(s.Columns),
+                Rows = s.Rows?.Where(r => r.Items.Count > 0).Select(r => r with { Columns = Kept(r.Columns) }).ToList(),
+            })];
+        })];
+    }
+
+    /// <summary>
+    /// Which projects are drawn: all of them when the options ask for empty ones or when none has a shown item (the board stays to add a first card), else only the ones
+    /// with at least one shown item. A project with nothing shown has no heading, rows or groups of its own.
+    /// </summary>
+    public static IReadOnlyList<bool> DrawnProjects(IReadOnlyList<IReadOnlyList<BoardSection>> projects, BoardOptions o)
+    {
+        bool[] has = [.. projects.Select(p => p.Any(s => s.Columns.Any(c => c.Items.Count > 0)))];
+        return o.ShowEmpty || !has.Any(h => h) ? [.. has.Select(_ => true)] : has;
     }
 
     /// <summary>The items the options let through (contributor, due period and changed period), in the sort order.</summary>
-    private static List<WorkItem> Visible(IReadOnlyList<WorkItem> items, BoardOptions o, DateOnly now)
+    private static List<WorkItem> Visible(IReadOnlyList<WorkItem> items, BoardOptions o, DateOnly now, IReadOnlyList<Feature>? features = null)
     {
         IReadOnlySet<int>? changed = Changed(items, o);   // null: no changed period, nothing is left out for it
         IReadOnlySet<int>? touched = Touched(items, o);   // null: no commit chosen
-        return Sort(items.Where(i => (o.Who == "all" || i.Contributors.Contains(o.Who)) && InPeriod(i.Due, o.Period, now) && (changed is null || changed.Contains(i.Id)) && (touched is null || touched.Contains(i.Id))), o).ToList();
+        Func<WorkItem, bool> categories = CategoryFilter(o, features);
+        return Sort(items.Where(i => (o.Who == "all" || i.Contributors.Contains(o.Who)) && InPeriod(i.Due, o.Period, now) && (changed is null || changed.Contains(i.Id)) && (touched is null || touched.Contains(i.Id)) && categories(i)), o).ToList();
     }
+
+    // ── The category filter: the side menu's "filter by category", one set of picks for every open project ──
+    /// <summary>The categories the filter offers, in the menu's order.</summary>
+    public static readonly IReadOnlyList<string> FilterCategories = ["status", "priority", "label", "feature"];
+
+    /// <summary>The pick that stands for an item with no label, and the one for an item with no feature.</summary>
+    public const string NoLabelPick = "Unlabeled", NoFeaturePick = "Unassigned";
+
+    /// <summary>The values picked in a category (empty: the category filters nothing).</summary>
+    public static IReadOnlyList<string> Picked(BoardOptions o, string category) =>
+        o.Categories is { } c && c.TryGetValue(category, out IReadOnlyList<string>? picked) ? picked : [];
+
+    /// <summary>
+    /// Whether an item passes every category that has picks: for each, it has any picked value (status by name, merged names included; priority "high" or "low", low being
+    /// not high; label, "Unlabeled" for none; feature by name, "Unassigned" for none). <paramref name="features"/> turns the item's feature paths into names.
+    /// </summary>
+    private static Func<WorkItem, bool> CategoryFilter(BoardOptions o, IReadOnlyList<Feature>? features)
+    {
+        List<Func<WorkItem, bool>> tests = [];
+        foreach (string category in FilterCategories)
+        {
+            HashSet<string> picked = [.. Picked(o, category)];
+            if (picked.Count == 0) continue;
+            tests.Add(category switch
+            {
+                "status" => i => picked.Contains(i.Status) || (o.Merges ?? []).Any(m => picked.Contains(m.Name) && m.Statuses.Contains(i.Status)),
+                "priority" => i => picked.Contains(i.Priority == "high" ? "high" : "low"),
+                "label" => i => picked.Contains(string.IsNullOrEmpty(i.Label) ? NoLabelPick : i.Label),
+                _ => i => i.Features.Count == 0 ? picked.Contains(NoFeaturePick) : i.Features.Any(f => picked.Contains(FeatureName(f.Path, features))),
+            });
+        }
+        return tests.Count == 0 ? _ => true : i => tests.All(t => t(i));
+    }
+
+    private static string FeatureName(string path, IReadOnlyList<Feature>? features) => features?.FirstOrDefault(f => f.Path == path)?.Name ?? path;
+
+    /// <summary>
+    /// The values a category's pills offer, for the projects shown together: statuses in the board's merged column order (<paramref name="merges"/> folded in when several
+    /// projects are shown), priority "high" and "low", the built-in labels, those typed by hand and "Unlabeled", feature names merged by name and "Unassigned".
+    /// </summary>
+    public static IReadOnlyList<string> CategoryValues(string category, IReadOnlyList<(IReadOnlyList<WorkItem> Items, IReadOnlyList<Feature> Features, IReadOnlyList<string> Statuses)> projects, IReadOnlyList<StatusMerge>? merges = null)
+    {
+        switch (category)
+        {
+            case "status":
+                return [.. StatusColumns(projects.Select(p => p.Statuses), projects.Count > 1 ? merges : null).Select(v => v.Label)];
+            case "priority":
+                return ["high", "low"];
+            case "label":
+                return [.. WorkItemsApi.Labels, .. projects.SelectMany(p => p.Items).Select(i => i.Label).Where(l => !string.IsNullOrEmpty(l)).Select(l => l!).Except(WorkItemsApi.Labels).Distinct().Order(), NoLabelPick];
+            default:
+                return [.. projects.SelectMany(p => p.Features.Select(f => f.Name)).Distinct(), NoFeaturePick];
+        }
+    }
+
+    /// <summary>What a pick shows as: priority values read "high" and "lower", the rest as they are.</summary>
+    public static string PickLabel(string category, string value) => category == "priority" ? (value == "high" ? "high" : "lower") : value;
+
+    /// <summary>
+    /// A click on a value's pill, as the feed's kind pills take it: with every value on (no picks, or all of them) it keeps only that one; then a click adds or removes it.
+    /// Taking out the last one, or putting the last one in, is every value on again, which is the empty list (no picks: the category filters nothing).
+    /// </summary>
+    public static IReadOnlyList<string> ClickPick(IReadOnlyList<string> values, IReadOnlyList<string> picked, string value)
+    {
+        List<string> on = [.. values.Where(picked.Contains)];
+        List<string> next = on.Count == 0 || on.Count == values.Count ? [value] : on.Contains(value) ? [.. on.Where(v => v != value)] : [.. values.Where(v => v == value || on.Contains(v))];
+        return next.Count == 0 || next.Count == values.Count ? [] : next;
+    }
+
+    /// <summary>The category filters that are set, as the Filters heading says them: "status: In Progress, Blocked".</summary>
+    public static IReadOnlyList<string> CategoryLabels(BoardOptions o) =>
+        [.. FilterCategories.Where(c => Picked(o, c).Count > 0).Select(c => $"{c}: {string.Join(", ", Picked(o, c).Select(v => PickLabel(c, v)))}")];
 
     // ── The commit filter: the side menu's selector for one commit, or the work not committed yet ──
     /// <summary>The commit selector's value for the work tree: the items whose files are changed or new.</summary>
@@ -164,7 +276,7 @@ public static class BoardModel
     public static string? CommitLabel(BoardOptions o) => string.IsNullOrEmpty(o.Commit) || o.Commit == "any" ? null : "commit: " + o.Commit;
 
     /// <summary>The items the options' contributor, due period and changed period let through (the Analytics view charts these).</summary>
-    public static IReadOnlyList<WorkItem> Filtered(IReadOnlyList<WorkItem> items, BoardOptions o, DateOnly? today = null) => Visible(items, o, today ?? Ui.Today());
+    public static IReadOnlyList<WorkItem> Filtered(IReadOnlyList<WorkItem> items, BoardOptions o, DateOnly? today = null, IReadOnlyList<Feature>? features = null) => Visible(items, o, today ?? Ui.Today(), features);
 
     /// <summary>
     /// The values of a field, as columns and rows both show them: the items without a value first (only when some visible item has none),
@@ -403,7 +515,7 @@ public static class BoardModel
     {
         if (!Fields.Contains(o.ColorBy)) return [];
         DateOnly now = today ?? Ui.Today();
-        List<WorkItem> visible = Visible(items, o, now);
+        List<WorkItem> visible = Visible(items, o, now, features);
         // an item's colour comes from its first feature or contributor, so only those count for the legend
         string? Primary(WorkItem i) => o.ColorBy switch { "feature" => i.Features.FirstOrDefault()?.Path, "contributor" => i.Contributors.FirstOrDefault(), _ => null };
         bool Has(FieldValue v, WorkItem i) => o.ColorBy is "feature" or "contributor" ? (Primary(i) ?? Unassigned) == v.Key : v.Match(i);
@@ -440,11 +552,11 @@ public static class BoardModel
     }
 
     /// <summary>How many items the board shows with the changed period, and how many the other filters leave without it: the legend's "3 of 36 shown". Null while no period is set.</summary>
-    public static (int InPeriod, int Others)? ShownCount(IReadOnlyList<WorkItem> items, BoardOptions o, DateOnly? today = null)
+    public static (int InPeriod, int Others)? ShownCount(IReadOnlyList<WorkItem> items, BoardOptions o, DateOnly? today = null, IReadOnlyList<Feature>? features = null)
     {
         if (!o.ChangedOn) return null;
         DateOnly now = today ?? Ui.Today();
-        return (Visible(items, o, now).Count, Visible(items, o with { ChangedFrom = null, ChangedTo = null }, now).Count);
+        return (Visible(items, o, now, features).Count, Visible(items, o with { ChangedFrom = null, ChangedTo = null }, now, features).Count);
     }
 
     // ── Time periods (due and start dates) ──
@@ -509,7 +621,7 @@ public static class BoardModel
         IReadOnlyList<WorkItem> items, IReadOnlyList<Feature> features, IReadOnlyDictionary<string, IReadOnlyList<string>> lanes, BoardOptions o, DateOnly? today = null)
     {
         if (o.Swimlane == NoSwimlane) return [];
-        BoardOptions all = o with { Hidden = o.Hidden?.Where(k => !k.StartsWith($"row:{o.Swimlane}:")).ToList() };   // every row, but still without the hidden columns
+        BoardOptions all = o with { ShowEmpty = true, Hidden = o.Hidden?.Where(k => !k.StartsWith($"row:{o.Swimlane}:")).ToList() };   // every row, but still without the hidden columns
         return [.. Build(items, features, lanes, all, today).SelectMany(Swimlanes)
             .Select(r => (Key: RowKey(o.Swimlane, r.Key), r.Label, Count: Count(r.Items, o.Unit)))
             .Where(r => IsHidden(o, r.Key))];
@@ -531,7 +643,7 @@ public static class BoardModel
         IReadOnlyList<WorkItem> items, IReadOnlyList<Feature> features, IReadOnlyDictionary<string, IReadOnlyList<string>> lanes, BoardOptions o, DateOnly? today = null)
     {
         Dictionary<string, int> counts = [];
-        foreach (BoardColumn col in Build(items, features, lanes, o with { Hidden = null }, today).SelectMany(s => s.Columns))
+        foreach (BoardColumn col in Build(items, features, lanes, o with { Hidden = null, ShowEmpty = true }, today).SelectMany(s => s.Columns))
             if (IsHidden(o, ColumnKey(o, col.Key))) counts[ColumnKey(o, col.Key)] = Count(col.Items, o.Unit);
         return counts;
     }

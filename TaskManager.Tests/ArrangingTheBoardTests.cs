@@ -31,7 +31,12 @@ public sealed class ArrangingTheBoardTests
 
     private static readonly Dictionary<string, IReadOnlyList<string>> Lanes = new() { ["In Progress"] = ["High priority", "Lower priority"] };
 
-    private static IReadOnlyList<BoardSection> Build(BoardOptions o) => BoardModel.Build(Items, Features, Lanes, o);
+    private static IReadOnlyList<BoardSection> Build(BoardOptions o) => Full(Items, Features, Lanes, o);
+
+    /// <summary>The board as these tests mean it: with the empty columns and rows drawn (hiding them is the business of HidingEmptyCategoriesTests).</summary>
+    private static IReadOnlyList<BoardSection> Full(IReadOnlyList<WorkItem> items, IReadOnlyList<Feature> features, IReadOnlyDictionary<string, IReadOnlyList<string>> lanes, BoardOptions o,
+        DateOnly? today = null, IReadOnlyList<FieldValue>? statusColumns = null) =>
+        BoardModel.Build(items, features, lanes, o with { ShowEmpty = true }, today, statusColumns);
 
     [Fact(DisplayName = "Grouped by none the board model has one unnamed column holding every shown item once, in sort order, and the list rows are those items without a group per status")]
     public void GroupedByNoneIsOneColumn()
@@ -69,12 +74,12 @@ public sealed class ArrangingTheBoardTests
     public void ByPeriod()
     {
         DateOnly today = new(2026, 11, 4);   // a Wednesday
-        BoardSection due = Assert.Single(BoardModel.Build(Items, Features, Lanes, new BoardOptions(GroupBy: "due"), today));
+        BoardSection due = Assert.Single(Full(Items, Features, Lanes, new BoardOptions(GroupBy: "due"), today));
         Assert.Equal(["Overdue", "Today", "This week", "Next week", "Later", "No due date"], due.Columns.Select(c => c.Label));
         Assert.Equal(["due:overdue", "due:today", "due:week", "due:next", "due:later", "due:none"], due.Columns.Select(c => BoardModel.ColumnKey(new BoardOptions(GroupBy: "due"), c.Key)));
         Assert.Equal([[1], [2], [3], [4], [], []], due.Columns.Select(c => c.Items.Select(i => i.Id).ToArray()).ToArray());
 
-        BoardSection started = Assert.Single(BoardModel.Build(Items, Features, Lanes, new BoardOptions(GroupBy: "started"), today));
+        BoardSection started = Assert.Single(Full(Items, Features, Lanes, new BoardOptions(GroupBy: "started"), today));
         Assert.Equal(["Earlier", "This week", "Next week", "Later", "Not started"], started.Columns.Select(c => c.Label));
         Assert.Equal([[3], [2], [], [], [1, 4]], started.Columns.Select(c => c.Items.Select(i => i.Id).ToArray()).ToArray());
         Assert.Equal("Due", BoardModel.GroupedColumn(new BoardOptions(GroupBy: "due")));
@@ -85,7 +90,7 @@ public sealed class ArrangingTheBoardTests
     public void PeriodFilter()
     {
         DateOnly today = new(2026, 11, 4);
-        int[] Ids(string period) => BoardModel.Build(Items, Features, Lanes, new BoardOptions(Period: period), today).SelectMany(s => s.Columns).SelectMany(c => c.Items).Select(i => i.Id).Order().ToArray();
+        int[] Ids(string period) => Full(Items, Features, Lanes, new BoardOptions(Period: period), today).SelectMany(s => s.Columns).SelectMany(c => c.Items).Select(i => i.Id).Order().ToArray();
         Assert.Equal([1, 2, 3, 4], Ids("all"));
         Assert.Equal([1], Ids("overdue"));
         Assert.Equal([2], Ids("today"));
@@ -218,7 +223,7 @@ public sealed class ArrangingTheBoardTests
     {
         WorkItem loose = W(5, "Backlog", [], ["Tom"]);
 
-        BoardSection s = Assert.Single(BoardModel.Build([.. Items, loose], Features, Lanes, new BoardOptions(GroupBy: "feature")));
+        BoardSection s = Assert.Single(Full([.. Items, loose], Features, Lanes, new BoardOptions(GroupBy: "feature")));
 
         Assert.Equal("Unassigned", s.Columns[0].Label);
         Assert.Equal([5], s.Columns[0].Items.Select(i => i.Id));
@@ -230,7 +235,7 @@ public sealed class ArrangingTheBoardTests
     {
         WorkItem loose = W(5, "Backlog", [], []);
 
-        BoardSection s = Assert.Single(BoardModel.Build([.. Items, loose], Features, Lanes, new BoardOptions(GroupBy: "contributor")));
+        BoardSection s = Assert.Single(Full([.. Items, loose], Features, Lanes, new BoardOptions(GroupBy: "contributor")));
 
         Assert.Equal("No contributors", s.Columns[0].Label);
         Assert.Equal([5], s.Columns[0].Items.Select(i => i.Id));
@@ -367,7 +372,7 @@ public sealed class ArrangingTheBoardTests
     {
         DateOnly today = new(2026, 11, 4);   // a Wednesday
         IReadOnlyList<SwimRow> Rows(string field, string columns = "status") =>
-            BoardModel.Swimlanes(Assert.Single(BoardModel.Build(Items, Features, Lanes, new BoardOptions(GroupBy: columns, Swimlane: field), today)));
+            BoardModel.Swimlanes(Assert.Single(Full(Items, Features, Lanes, new BoardOptions(GroupBy: columns, Swimlane: field), today)));
         int[] Ids(SwimRow r) => [.. r.Items.Select(i => i.Id).Order()];
 
         // feature: a row per feature, an item with two features in both rows; the cells span every column
@@ -387,7 +392,7 @@ public sealed class ArrangingTheBoardTests
         Assert.Equal(["Backlog", "Planned", "Confirmed", "In Progress", "Blocked", "In Review", "Completed"], Rows("status").Select(r => r.Key));
 
         // rows and columns may be different fields; priority is a column field too
-        BoardSection byPriority = Assert.Single(BoardModel.Build(Items, Features, Lanes, new BoardOptions(GroupBy: "priority", Swimlane: "feature"), today));
+        BoardSection byPriority = Assert.Single(Full(Items, Features, Lanes, new BoardOptions(GroupBy: "priority", Swimlane: "feature"), today));
         Assert.Equal([("high", "High priority"), ("low", "Lower priority")], byPriority.Columns.Select(c => (c.Key, c.Label)));
         Assert.Equal("priority:high", BoardModel.ColumnKey(new BoardOptions(GroupBy: "priority"), "high"));
         Assert.Equal([2], BoardModel.Swimlanes(byPriority)[2].Columns[0].Items.Select(i => i.Id));   // Availability, high priority
@@ -396,7 +401,7 @@ public sealed class ArrangingTheBoardTests
         Assert.Null(BoardModel.FieldColumn(BoardModel.NoSwimlane));
 
         // the list's rows follow the columns then the rows (a group per column), and carry their row's key and label
-        IReadOnlyList<GridRow> grid = BoardModel.Rows(BoardModel.Build(Items, Features, Lanes, new BoardOptions(Swimlane: "contributor"), today), new Dictionary<string, string>());
+        IReadOnlyList<GridRow> grid = BoardModel.Rows(Full(Items, Features, Lanes, new BoardOptions(Swimlane: "contributor"), today), new Dictionary<string, string>());
         Assert.Equal(["Artyom", "Mira", "Tom"], grid.Select(r => r.SwimLabel).Where(l => l.Length > 0).Distinct().Order());
         Assert.Equal(grid.Select(r => r.Column.Key).Distinct(), grid.Select(r => r.Group).Distinct().Select(g => grid.First(r => r.Group == g).Column.Key));   // one group per column
         Assert.Equal(grid.Count, grid.Select(r => r.Key).Distinct().Count());   // every row has its own key, even an item in two row values of one column
@@ -560,8 +565,8 @@ public sealed class ArrangingTheBoardTests
         int[] Ids(IEnumerable<WorkItem> items) => [.. items.Select(i => i.Id).Order()];
 
         // board columns, with their counts, and the shared filter the Analytics view charts
-        Assert.Equal([1, 2, 3, 4], Ids(BoardModel.Build(Items, Features, Lanes, all, today).SelectMany(s => s.Columns).SelectMany(c => c.Items)));
-        BoardSection board = Assert.Single(BoardModel.Build(Items, Features, Lanes, period, today));
+        Assert.Equal([1, 2, 3, 4], Ids(Full(Items, Features, Lanes, all, today).SelectMany(s => s.Columns).SelectMany(c => c.Items)));
+        BoardSection board = Assert.Single(Full(Items, Features, Lanes, period, today));
         Assert.Equal(["In Progress"], board.Columns.Where(c => c.Items.Count > 0).Select(c => c.Label));   // the columns stay, only In Progress holds items
         Assert.Equal([2, 3], Ids(board.Columns.Single(c => c.Label == "In Progress").Items));
         Assert.Equal([2, 3], Ids(BoardModel.Filtered(Items, period, today)));
@@ -700,7 +705,7 @@ public sealed class ArrangingTheBoardTests
         string[] mine = ["Backlog", "Planned", "Research", "Completed"], other = ["Backlog", "Planned", "Completed"];
         IReadOnlyList<FieldValue> union = BoardModel.StatusColumns([mine, other]);
         static List<string> Keys(IReadOnlyList<BoardSection> s) => [.. s.Single().Columns.Select(c => c.Key)];
-        IReadOnlyList<BoardSection> Shown(BoardOptions o, IReadOnlyList<FieldValue> columns) => BoardModel.Build([], Features, Lanes, o, statusColumns: columns);
+        IReadOnlyList<BoardSection> Shown(BoardOptions o, IReadOnlyList<FieldValue> columns) => Full([], Features, Lanes, o, statusColumns: columns);
 
         Assert.Equal(["Backlog", "Planned", "Research", "Completed"], Keys(Shown(new BoardOptions(), union)));
         BoardOptions dragged = BoardModel.Insert(new BoardOptions(), Keys(Shown(new BoardOptions(), union)).Select(k => "status:" + k).ToList(), ["status:Research"], "status:Planned");
@@ -725,7 +730,7 @@ public sealed class ArrangingTheBoardTests
         Assert.Equal(["Backlog", "Todo", "Planned", "In Progress", "Completed"], columns.Select(c => c.Key));
 
         WorkItem[] items = [W(1, "completed", [], []), W(2, "Completed", [], []), W(3, "Completed ", [], []), W(4, "Todo", [], [])];
-        BoardColumn merged = BoardModel.Build(items, Features, Lanes, new BoardOptions(), statusColumns: columns).Single().Columns.Single(c => c.Key == "Completed");
+        BoardColumn merged = Full(items, Features, Lanes, new BoardOptions(), statusColumns: columns).Single().Columns.Single(c => c.Key == "Completed");
         Assert.Equal([1, 2], merged.Items.Select(i => i.Id).Order());   // "Completed " (a trailing space) is another status and is in no column
         Assert.Equal("Completed", merged.Label);
 
@@ -781,7 +786,7 @@ public sealed class ArrangingTheBoardTests
     public void DefaultStatusColumnsKeepTheirItems()
     {
         WorkItem[] items = [W(1, "Review ready", [], []), W(2, "Backlog", [], [])];
-        Assert.Equal(["Backlog", "Planned", "Confirmed", "In Progress", "Blocked", "In Review", "Completed", "Review ready"], BoardModel.Build(items, Features, Lanes, new BoardOptions()).Single().Columns.Select(c => c.Key));
+        Assert.Equal(["Backlog", "Planned", "Confirmed", "In Progress", "Blocked", "In Review", "Completed", "Review ready"], Full(items, Features, Lanes, new BoardOptions()).Single().Columns.Select(c => c.Key));
         Assert.Equal([2, 1], BoardModel.Sort(items, new BoardOptions(SortBy: "status")).Select(i => i.Id));
     }
 
@@ -837,11 +842,11 @@ public sealed class ArrangingTheBoardTests
         Assert.Equal([2], Ids(BoardModel.Filtered(Items, c1 with { Who = "Artyom" }, today)));          // the other filters still apply with it
 
         // board columns, list rows and the calendar's groups are built from the same filtered sections
-        BoardSection board = Assert.Single(BoardModel.Build(Items, Features, Lanes, c2, today));
+        BoardSection board = Assert.Single(Full(Items, Features, Lanes, c2, today));
         Assert.Equal([2, 3], Ids(board.Columns.SelectMany(c => c.Items)));
         Assert.Equal([2, 3], Ids(BoardModel.Rows([board], new Dictionary<string, string>()).Where(r => r.Item is not null).Select(r => r.Item!)));
         Assert.Equal([2, 3], Ids(RoadmapModel.Groups([new RoadmapSource("/repo", "repo", [board])], false).SelectMany(g => g.Rows).Select(r => r.Item)));
-        Assert.Equal([1, 2, 3, 4], Ids(BoardModel.Build(Items, Features, Lanes, any, today).SelectMany(s => s.Columns).SelectMany(c => c.Items)));
+        Assert.Equal([1, 2, 3, 4], Ids(Full(Items, Features, Lanes, any, today).SelectMany(s => s.Columns).SelectMany(c => c.Items)));
 
         // the menu's words: nothing for any, the short hash for a commit, "uncommitted" for the work in progress; saved with the board's options
         Assert.Null(BoardModel.CommitLabel(any));
@@ -866,7 +871,7 @@ public sealed class ArrangingTheBoardTests
     {
         // Backlog: 1 high, 2 and 3 lower; Planned: 4 lower only; Confirmed: none; In Progress: 6 high, 7 lower
         WorkItem[] items = [W(1, "Backlog", [], [], "high"), W(2, "Backlog", [], []), W(3, "Backlog", [], []), W(4, "Planned", [], []), W(6, "In Progress", [], [], "high"), W(7, "In Progress", [], [])];
-        BoardSection section = BoardModel.Build(items, Features, Lanes, new BoardOptions(GroupBy: "status", Swimlane: "priority", SortBy: "id")).Single();
+        BoardSection section = Full(items, Features, Lanes, new BoardOptions(GroupBy: "status", Swimlane: "priority", SortBy: "id")).Single();
         return (section, BoardModel.Cells(section));
     }
 

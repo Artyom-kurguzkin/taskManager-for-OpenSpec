@@ -40,6 +40,7 @@ public sealed class UsingTheBoardTests : IDisposable
         ctx.Services.AddRadzenComponents();   // Radzen components ask for its services (the markdown editor wants DialogService)
         SettingsStore settings = new(settingsFile);
         if (sectionsOpen) foreach (string section in new[] { "organise", "filters", "hidden" }) settings.ToggleMenuSection(section);
+        settings.SaveBoard(repo.Root, new BoardOptions(ShowEmpty: true));   // these tests drop cards on, and step between, columns that hold none
         ctx.Services.AddSingleton(settings);
         ctx.Services.AddSingleton<Workspace>();
         Assert.True(ctx.Services.GetRequiredService<Workspace>().Open(repo.Root).Success);
@@ -576,7 +577,6 @@ public sealed class UsingTheBoardTests : IDisposable
         Assert.Contains("1 selected", board.Find(".actionbar:not(.select-hint)").TextContent);
         Assert.Empty(board.FindAll("tr[data-id] input[type=checkbox]"));   // no tick boxes, as on the board
         board.Eventually(() => board.FindAll("tr[data-id]").First(r => r.TextContent.Contains("#wi123")).QuerySelector("td.num")!.Click(new MouseEventArgs { CtrlKey = true }));
-        board.Eventually(() => Assert.Contains("Shift-click rows", board.Find(".select-hint").TextContent));   // the Shift hint is there in the list too
 
         board.Eventually(() => board.FindAll("tr[data-id]").First(r => r.TextContent.Contains("#wi123")).QuerySelector(".row-title")!.Click(new MouseEventArgs { ShiftKey = true }));
         board.Eventually(() => Assert.True(RowMarkProbe.Selected(board, board.FindAll("tr[data-id]").First(r => r.TextContent.Contains("#wi123")))));   // the title button leaves a modifier click to the row, which selects it again (the one before had let go): not opened
@@ -1036,12 +1036,16 @@ public sealed class UsingTheBoardTests : IDisposable
         NavigationManager nav = ctx.Services.GetRequiredService<NavigationManager>();
         string home = nav.Uri;
 
-        board.FireWhenReady("article.card", e => e.Click(new MouseEventArgs { ShiftKey = true }), all => all[0]);
-        Assert.Single(board.FindAll("article.card.selected"));
+        board.FireWhenReady("article.card", e => e.Click(), all => all[0]);   // a plain click selects that card alone
+        board.Eventually(() => Assert.Single(board.FindAll("article.card.selected")));
         Assert.Equal(home, nav.Uri);
         Assert.Empty(board.FindAll("article.card input"));   // no tick boxes
 
-        board.FireWhenReady("article.card", e => e.Click(), all => all[1]);   // a plain click opens, even while something is selected
+        board.FireWhenReady("article.card", e => e.Click(), all => all[1]);   // another card: the selection moves to it, nothing opens
+        board.Eventually(() => Assert.Equal([1], Selected(board)));
+        Assert.Equal(home, nav.Uri);
+
+        board.FireWhenReady("article.card", e => e.Click(), all => all[1]);   // the one selected card: a click opens it
         Assert.Matches(@"/item/\d+$", nav.Uri);
     }
 
@@ -1106,20 +1110,6 @@ public sealed class UsingTheBoardTests : IDisposable
         board.Eventually(() => Col(board, "Planned").QuerySelectorAll("article.card")[2].Click(new MouseEventArgs { CtrlKey = true }));
         board.KeyDownWhenReady(".board-wrap", "ArrowDown");
         Assert.Equal([before[1], before[0], before[2]], CardsIn(board, "Planned"));   // gathered at the bottom card
-    }
-
-    [Fact(DisplayName = "With nothing selected the board carries a select-mode hint bar for the Shift key; a selection replaces it")]
-    public async Task SelectModeHint()
-    {
-        await using BunitContext ctx = NewContext();
-        IRenderedComponent<BoardPage> board = ctx.Render<BoardPage>();
-
-        Assert.Contains("Select mode", board.Find(".actionbar.select-hint").TextContent);
-        Assert.Contains("body.shift-held .select-hint", File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "wwwroot", "css", "app.css")));   // shown only while Shift is held
-
-        board.FireWhenReady("article.card", e => e.Click(new MouseEventArgs { ShiftKey = true }), all => all[0]);
-        Assert.Empty(board.FindAll(".select-hint"));
-        Assert.Contains("1 selected", board.Find(".actionbar").TextContent);
     }
 
     private static List<int> Selected(IRenderedComponent<BoardPage> board) =>
@@ -1649,14 +1639,16 @@ public sealed class UsingTheBoardTests : IDisposable
         board.Eventually(() => Assert.False(ProjSelected()));
     }
 
-    [Fact(DisplayName = "Selection has one look everywhere: a solid line in the text colour round the item and a yellow halo outside it, never a fill")]
+    [Fact(DisplayName = "Selection has one look everywhere: a dashed line in the text colour round the item, never a fill and no halo")]
     public void OneSelectionLook()
     {
         string css = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "wwwroot", "css", "app.css"));
-        Assert.Matches(@"\.card\.selected[^{]*\.proj-h\.selected[^{]*\{[^}]*outline: 3px solid var\(--ink\)[^}]*box-shadow: 0 0 0 7px var\(--sun\)", css);
+        Assert.Matches(@"\.card\.selected[^{]*\.proj-h\.selected[^{]*\{[^}]*outline: 3px dashed var\(--ink\)", css);
+        Assert.DoesNotMatch(@"\.card\.selected[^{]*\{[^}]*(box-shadow|background)", css);
         using BunitContext ctx = new();
-        string rule = ctx.Render<RowMarks>(p => p.Add(m => m.Marks, [new RowMarks.RowMark("data-row", "1:0:5", RowMarks.Mark.Selected)])).Find("style").InnerHtml;   // a list row's ring: the same line and halo, inset, written by RowMarks
-        Assert.Matches(@"outline:3px solid var\(--ink\);[^}]*box-shadow:inset 0 0 0 1px var\(--ink\),inset 0 0 0 8px var\(--sun\)", rule);
+        string rule = ctx.Render<RowMarks>(p => p.Add(m => m.Marks, [new RowMarks.RowMark("data-row", "1:0:5", RowMarks.Mark.Selected)])).Find("style").InnerHtml;   // a list row's ring: the same dashed line, inset, written by RowMarks
+        Assert.Matches(@"outline:3px dashed var\(--ink\);outline-offset:-4px", rule);
+        Assert.DoesNotContain("box-shadow", rule);
         Assert.DoesNotContain("background", rule);
     }
 
@@ -1766,7 +1758,10 @@ public sealed class UsingTheBoardTests : IDisposable
         AngleSharp.Dom.IElement card = board.FindAll(".proj")[1].QuerySelector("article.card")!;
         string id = card.GetAttribute("data-id")!;
 
-        board.Eventually(() => card.Click());
+        board.Eventually(() => card.Click());   // a click selects it
+        board.Eventually(() => Assert.Single(board.FindAll("article.card.selected")));
+        Assert.DoesNotContain("/item/", ctx.Services.GetRequiredService<NavigationManager>().Uri);
+        board.Eventually(() => board.FindAll(".proj")[1].QuerySelector("article.card")!.Click());   // a click on the one selected card opens it
 
         Assert.EndsWith($"/item/{id}", ctx.Services.GetRequiredService<NavigationManager>().Uri);
         Assert.Equal(repo2.Root, ctx.Services.GetRequiredService<Workspace>().Root);
@@ -2088,7 +2083,8 @@ public sealed class UsingTheBoardTests : IDisposable
 
         board.ClickWhenReady(".rm-zoom [data-zoom=quarter]");
         RoadmapWindow quarter = RoadmapModel.Window(today, "quarter");
-        board.Eventually(() => Assert.Contains($"--col:{quarter.ColumnOf(today)}; --span:1;", board.Find(".rm-bar[data-id='123']").GetAttribute("style")));   // week columns now
+        int weeks = quarter.ColumnOf(today.AddDays(1)) - quarter.ColumnOf(today) + 1;   // one week column, or two when the due day falls in the next week (today is a Sunday)
+        board.Eventually(() => Assert.Contains($"--col:{quarter.ColumnOf(today)}; --span:{weeks};", board.Find(".rm-bar[data-id='123']").GetAttribute("style")));   // week columns now
 
         AngleSharp.Dom.IElement chevron = board.FindAll(".rm-lgroup").First(g => g.QuerySelector(".rm-row[data-id='123']") is not null).QuerySelector(".rm-chev")!;
         board.Eventually(() => chevron.Click());   // collapsing a group hides its rows and bars
@@ -2097,7 +2093,10 @@ public sealed class UsingTheBoardTests : IDisposable
         board.ClickWhenReady(".rm-chev[aria-expanded=false]");
 
         board.Eventually(() => Assert.NotEmpty(board.FindAll(".rm-bar[data-id='123']")));
-        board.ClickWhenReady(".rm-bar[data-id='123']");
+        board.ClickWhenReady(".rm-bar[data-id='123']");   // a plain click selects the bar ...
+        board.Eventually(() => Assert.Contains("selected", board.Find(".rm-bar[data-id='123']").ClassName));
+        board.ClickWhenReady(".rm-bar[data-id='123']");   // ... a click on the selected one opens it
+        board.Eventually(() => Assert.EndsWith("/item/123", ctx.Services.GetRequiredService<NavigationManager>().Uri));
         Assert.EndsWith("/item/123", ctx.Services.GetRequiredService<NavigationManager>().Uri);
     }
 
@@ -3505,13 +3504,18 @@ public sealed class UsingTheBoardTests : IDisposable
         Assert.DoesNotContain("/item/", NavUri(ctx));
     }
 
-    [Fact(DisplayName = "With the menu collapsed one click opens the item as before")]
+    [Fact(DisplayName = "With the menu collapsed a click selects the item and a second click opens it")]
     public async Task CollapsedMenuOpensOnOneClick()
     {
         await using BunitContext ctx = NewContext();
         IRenderedComponent<BoardPage> board = ctx.Render<BoardPage>();
 
-        board.Eventually(() => CardOf(board, 123).Click());
+        board.Eventually(() => CardOf(board, 123).Click());   // a click selects it; with the menu collapsed there is nothing to examine it in
+        board.Eventually(() => Assert.Single(board.FindAll("article.card.selected")));
+        Assert.DoesNotContain("/item/", NavUri(ctx));
+        Assert.Empty(nav!.FindAll(".examine"));
+
+        board.Eventually(() => CardOf(board, 123).Click());   // a click on the one selected card opens it
 
         Assert.EndsWith("/item/123", NavUri(ctx));
         Assert.Empty(nav!.FindAll(".examine"));

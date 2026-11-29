@@ -26,7 +26,9 @@ public sealed class KeepingMyArrangementsTests : IDisposable
         ctx.JSInterop.Mode = JSRuntimeMode.Loose;
         ctx.Services.AddSingleton<UiService>();
         ctx.Services.AddRadzenComponents();
-        ctx.Services.AddSingleton(new SettingsStore(settingsFile));
+        SettingsStore settings = new(settingsFile);
+        foreach (TestRepo r in new[] { repo, repo2 }) settings.SaveBoard(r.Root, new BoardOptions(ShowEmpty: true));   // these tests arrange columns that hold no items
+        ctx.Services.AddSingleton(settings);
         ctx.Services.AddSingleton<Workspace>();
         Assert.True(ctx.Services.GetRequiredService<Workspace>().Open(repo.Root).Success);
         ctx.Render<Overlays>();
