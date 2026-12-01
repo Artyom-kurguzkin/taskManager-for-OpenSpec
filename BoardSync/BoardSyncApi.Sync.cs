@@ -14,7 +14,7 @@ public static partial class BoardSyncApi
 
     /// <summary>
     /// The files under <paramref name="localRoot"/> that a sync run at <paramref name="utcNow"/> with this <paramref name="window"/> would leave settling: written less than the window ago (the scan's own rule),
-    /// as paths relative to the root. A stat walk, nothing is read or written; links and the files a sync never takes (editor temp files) are not listed. A file dated after <paramref name="utcNow"/> (a skewed clock) is not
+    /// as paths relative to the root (never an event log: the scan takes those at once). A stat walk, nothing is read or written; links and the files a sync never takes (editor temp files) are not listed. A file dated after <paramref name="utcNow"/> (a skewed clock) is not
     /// listed: waiting for it would never end. Empty when the window is zero or the folder is missing.
     /// </summary>
     public static IReadOnlyList<string> RecentlyWritten(string localRoot, DateTime utcNow, TimeSpan window)
@@ -26,6 +26,7 @@ public static partial class BoardSyncApi
             foreach ((string full, string relative, FileInfo info) in LocalTree.Walk(localRoot, []))
             {
                 if (full.EndsWith(LocalTree.TempSuffix, StringComparison.Ordinal)) continue;
+                if (LocalTree.IsEventLog(relative)) continue;   // the scan never leaves an event log settling (it is only appended to), so neither does this view of it
                 TimeSpan age = utcNow - info.LastWriteTimeUtc;
                 if (age >= TimeSpan.Zero && age < window) recent.Add(relative);
             }

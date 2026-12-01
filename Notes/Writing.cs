@@ -32,6 +32,15 @@ internal static class Writing
     /// <summary>Writes the draft as a note of the item by <paramref name="who"/>, signs the note and the item. <paramref name="knownCommits"/> says which of the draft's commit hashes the repository's history has.</summary>
     internal static WrittenNote Write(int id, string who, NoteDraft d, Func<IReadOnlyList<string>, IReadOnlyList<string>>? knownCommits)
     {
+        WrittenNote written;
+        using (Events.Quiet()) written = WriteSteps(id, who, d, knownCommits);   // the steps write the file piece by piece; the note's one event is written from the file they left
+        if (written.NoteId != 0 && NotesApi.Get(written.NoteId) is Note note) Events.Added(id, note.Id, note.Path, who);
+        // the note-added line changed the item's folder after the steps read its revision: the revision handed back is the one after the event
+        return written.Success && WorkItemsApi.Get(id) is { } item ? written with { Revision = item.Revision } : written;
+    }
+
+    private static WrittenNote WriteSteps(int id, string who, NoteDraft d, Func<IReadOnlyList<string>, IReadOnlyList<string>>? knownCommits)
+    {
         WrittenNote Fail(string message, int noteId = 0) => new(false, message, noteId, id, "", [], [], "", null);
         if (Check(d) is string problem) return Fail(problem);
         if (WorkItemsApi.Get(id) is null) return Fail($"There is no work item #wi{id}. Use board_list to find the id.");
@@ -74,7 +83,7 @@ internal static class Writing
     /// </summary>
     internal static ResolvedItem Resolve(int id, Resolution resolution, string? why, string who)
     {
-        (bool hidden, string message) = WorkItemsApi.Hide(id);
+        (bool hidden, string message) = WorkItemsApi.Hide(id, resolution.Event);
         if (!hidden) return new(false, message, null);
         WorkItemsApi.LogEvent(id, "resolution", resolution.Event);
         return new(true, "", Write(id, who, new NoteDraft(string.IsNullOrWhiteSpace(why) ? $"{resolution.Title}." : why, resolution.Title, Kind: NoteKinds.Decision), null));

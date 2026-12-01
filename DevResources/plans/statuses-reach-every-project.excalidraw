@@ -1,0 +1,406 @@
+{
+ "type": "excalidraw",
+ "version": 2,
+ "source": "repo-tasks",
+ "elements": [
+  {
+   "type": "text",
+   "id": "t1",
+   "x": 20,
+   "y": 10,
+   "text": "Before: a rename reaches ONE project (the one it was done in)",
+   "fontSize": 20,
+   "strokeColor": "#c92a2a",
+   "width": 671,
+   "height": 25
+  },
+  {
+   "type": "rectangle",
+   "id": "b1",
+   "x": 20,
+   "y": 60,
+   "width": 230,
+   "height": 70,
+   "backgroundColor": "#a5d8ff",
+   "roundness": {
+    "type": 3
+   },
+   "boundElements": [
+    {
+     "type": "text",
+     "id": "b1-label"
+    }
+   ]
+  },
+  {
+   "type": "text",
+   "id": "b1-label",
+   "containerId": "b1",
+   "text": "Rename Planned -> Planning\n(in repo-task-manager)",
+   "originalText": "Rename Planned -> Planning\n(in repo-task-manager)",
+   "fontSize": 16,
+   "x": 20.599999999999994,
+   "y": 75,
+   "width": 228.8,
+   "height": 40,
+   "textAlign": "center",
+   "verticalAlign": "middle",
+   "strokeColor": "#1e1e1e"
+  },
+  {
+   "type": "arrow",
+   "id": "a1",
+   "x": 250,
+   "y": 85,
+   "width": 80,
+   "height": -5,
+   "points": [
+    [
+     0,
+     0
+    ],
+    [
+     80,
+     -5
+    ]
+   ],
+   "endArrowhead": "arrow"
+  },
+  {
+   "type": "rectangle",
+   "id": "b2",
+   "x": 340,
+   "y": 40,
+   "width": 300,
+   "height": 60,
+   "backgroundColor": "#b2f2bb",
+   "roundness": {
+    "type": 3
+   },
+   "boundElements": [
+    {
+     "type": "text",
+     "id": "b2-label"
+    }
+   ]
+  },
+  {
+   "type": "text",
+   "id": "b2-label",
+   "containerId": "b2",
+   "text": "repo-task-manager: Planning",
+   "originalText": "repo-task-manager: Planning",
+   "fontSize": 16,
+   "x": 371.2,
+   "y": 60,
+   "width": 237.60000000000002,
+   "height": 20,
+   "textAlign": "center",
+   "verticalAlign": "middle",
+   "strokeColor": "#1e1e1e"
+  },
+  {
+   "type": "rectangle",
+   "id": "b3",
+   "x": 340,
+   "y": 120,
+   "width": 300,
+   "height": 60,
+   "backgroundColor": "#ffc9c9",
+   "roundness": {
+    "type": 3
+   },
+   "boundElements": [
+    {
+     "type": "text",
+     "id": "b3-label"
+    }
+   ]
+  },
+  {
+   "type": "text",
+   "id": "b3-label",
+   "containerId": "b3",
+   "text": "ak-logger: still Planned (no arrow)",
+   "originalText": "ak-logger: still Planned (no arrow)",
+   "fontSize": 16,
+   "x": 336,
+   "y": 140,
+   "width": 308,
+   "height": 20,
+   "textAlign": "center",
+   "verticalAlign": "middle",
+   "strokeColor": "#1e1e1e"
+  },
+  {
+   "type": "rectangle",
+   "id": "b4",
+   "x": 340,
+   "y": 200,
+   "width": 300,
+   "height": 60,
+   "backgroundColor": "#ffc9c9",
+   "roundness": {
+    "type": 3
+   },
+   "boundElements": [
+    {
+     "type": "text",
+     "id": "b4-label"
+    }
+   ]
+  },
+  {
+   "type": "text",
+   "id": "b4-label",
+   "containerId": "b4",
+   "text": "variable-stiffness: still Planned (no arrow)",
+   "originalText": "variable-stiffness: still Planned (no arrow)",
+   "fontSize": 16,
+   "x": 296.4,
+   "y": 220,
+   "width": 387.20000000000005,
+   "height": 20,
+   "textAlign": "center",
+   "verticalAlign": "middle",
+   "strokeColor": "#1e1e1e"
+  },
+  {
+   "type": "text",
+   "id": "t2",
+   "x": 20,
+   "y": 310,
+   "text": "After: the rename dialog also offers \"All projects\"",
+   "fontSize": 20,
+   "strokeColor": "#2b8a3e",
+   "width": 561,
+   "height": 25
+  },
+  {
+   "type": "rectangle",
+   "id": "c1",
+   "x": 20,
+   "y": 370,
+   "width": 230,
+   "height": 70,
+   "backgroundColor": "#a5d8ff",
+   "roundness": {
+    "type": 3
+   },
+   "boundElements": [
+    {
+     "type": "text",
+     "id": "c1-label"
+    }
+   ]
+  },
+  {
+   "type": "text",
+   "id": "c1-label",
+   "containerId": "c1",
+   "text": "Rename Planned -> Planning\n+ choice: All projects",
+   "originalText": "Rename Planned -> Planning\n+ choice: All projects",
+   "fontSize": 16,
+   "x": 20.599999999999994,
+   "y": 385,
+   "width": 228.8,
+   "height": 40,
+   "textAlign": "center",
+   "verticalAlign": "middle",
+   "strokeColor": "#1e1e1e"
+  },
+  {
+   "type": "arrow",
+   "id": "d1",
+   "x": 250,
+   "y": 390,
+   "width": 80,
+   "height": -20,
+   "points": [
+    [
+     0,
+     0
+    ],
+    [
+     80,
+     -20
+    ]
+   ],
+   "endArrowhead": "arrow"
+  },
+  {
+   "type": "arrow",
+   "id": "d2",
+   "x": 250,
+   "y": 405,
+   "width": 80,
+   "height": 25,
+   "points": [
+    [
+     0,
+     0
+    ],
+    [
+     80,
+     25
+    ]
+   ],
+   "endArrowhead": "arrow"
+  },
+  {
+   "type": "arrow",
+   "id": "d3",
+   "x": 250,
+   "y": 420,
+   "width": 80,
+   "height": 110,
+   "points": [
+    [
+     0,
+     0
+    ],
+    [
+     80,
+     110
+    ]
+   ],
+   "endArrowhead": "arrow"
+  },
+  {
+   "type": "rectangle",
+   "id": "c2",
+   "x": 340,
+   "y": 340,
+   "width": 300,
+   "height": 60,
+   "backgroundColor": "#b2f2bb",
+   "roundness": {
+    "type": 3
+   },
+   "boundElements": [
+    {
+     "type": "text",
+     "id": "c2-label"
+    }
+   ]
+  },
+  {
+   "type": "text",
+   "id": "c2-label",
+   "containerId": "c2",
+   "text": "repo-task-manager: Planning",
+   "originalText": "repo-task-manager: Planning",
+   "fontSize": 16,
+   "x": 371.2,
+   "y": 360,
+   "width": 237.60000000000002,
+   "height": 20,
+   "textAlign": "center",
+   "verticalAlign": "middle",
+   "strokeColor": "#1e1e1e"
+  },
+  {
+   "type": "rectangle",
+   "id": "c3",
+   "x": 340,
+   "y": 420,
+   "width": 300,
+   "height": 60,
+   "backgroundColor": "#b2f2bb",
+   "roundness": {
+    "type": 3
+   },
+   "boundElements": [
+    {
+     "type": "text",
+     "id": "c3-label"
+    }
+   ]
+  },
+  {
+   "type": "text",
+   "id": "c3-label",
+   "containerId": "c3",
+   "text": "ak-logger: Planning, items moved",
+   "originalText": "ak-logger: Planning, items moved",
+   "fontSize": 16,
+   "x": 349.2,
+   "y": 440,
+   "width": 281.6,
+   "height": 20,
+   "textAlign": "center",
+   "verticalAlign": "middle",
+   "strokeColor": "#1e1e1e"
+  },
+  {
+   "type": "rectangle",
+   "id": "c4",
+   "x": 340,
+   "y": 500,
+   "width": 300,
+   "height": 60,
+   "backgroundColor": "#b2f2bb",
+   "roundness": {
+    "type": 3
+   },
+   "boundElements": [
+    {
+     "type": "text",
+     "id": "c4-label"
+    }
+   ]
+  },
+  {
+   "type": "text",
+   "id": "c4-label",
+   "containerId": "c4",
+   "text": "variable-stiffness: Planning, items moved",
+   "originalText": "variable-stiffness: Planning, items moved",
+   "fontSize": 16,
+   "x": 309.6,
+   "y": 520,
+   "width": 360.8,
+   "height": 20,
+   "textAlign": "center",
+   "verticalAlign": "middle",
+   "strokeColor": "#1e1e1e"
+  },
+  {
+   "type": "rectangle",
+   "id": "n",
+   "x": 20,
+   "y": 590,
+   "width": 620,
+   "height": 50,
+   "backgroundColor": "#ffec99",
+   "roundness": {
+    "type": 3
+   },
+   "boundElements": [
+    {
+     "type": "text",
+     "id": "n-label"
+    }
+   ]
+  },
+  {
+   "type": "text",
+   "id": "n-label",
+   "containerId": "n",
+   "text": "A project that already has the new name is skipped and named in a message",
+   "originalText": "A project that already has the new name is skipped and named in a message",
+   "fontSize": 16,
+   "x": 8.799999999999955,
+   "y": 605,
+   "width": 642.4000000000001,
+   "height": 20,
+   "textAlign": "center",
+   "verticalAlign": "middle",
+   "strokeColor": "#1e1e1e"
+  }
+ ],
+ "appState": {
+  "viewBackgroundColor": "#ffffff"
+ },
+ "files": {}
+}

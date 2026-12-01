@@ -1,0 +1,458 @@
+{
+ "type": "excalidraw",
+ "version": 2,
+ "source": "repo-tasks",
+ "elements": [
+  {
+   "type": "rectangle",
+   "id": "c",
+   "x": 40,
+   "y": 50,
+   "width": 200,
+   "height": 50,
+   "backgroundColor": "#fff3bf",
+   "roundness": {
+    "type": 3
+   },
+   "boundElements": [
+    {
+     "type": "text",
+     "id": "c-label"
+    }
+   ]
+  },
+  {
+   "type": "text",
+   "id": "c-label",
+   "containerId": "c",
+   "text": "Client = Repo Tasks app",
+   "originalText": "Client = Repo Tasks app",
+   "fontSize": 14,
+   "x": 51.44999999999999,
+   "y": 66.25,
+   "width": 177.10000000000002,
+   "height": 17.5,
+   "textAlign": "center",
+   "verticalAlign": "middle",
+   "strokeColor": "#1e1e1e"
+  },
+  {
+   "type": "rectangle",
+   "id": "g",
+   "x": 560,
+   "y": 50,
+   "width": 200,
+   "height": 50,
+   "backgroundColor": "#e7f5ff",
+   "roundness": {
+    "type": 3
+   },
+   "boundElements": [
+    {
+     "type": "text",
+     "id": "g-label"
+    }
+   ]
+  },
+  {
+   "type": "text",
+   "id": "g-label",
+   "containerId": "g",
+   "text": "Agent (subprocess)",
+   "originalText": "Agent (subprocess)",
+   "fontSize": 14,
+   "x": 590.7,
+   "y": 66.25,
+   "width": 138.60000000000002,
+   "height": 17.5,
+   "textAlign": "center",
+   "verticalAlign": "middle",
+   "strokeColor": "#1e1e1e"
+  },
+  {
+   "type": "text",
+   "id": "t0",
+   "x": 20,
+   "y": 10,
+   "text": "One ACP session (v1): the app starts the agent, sends a prompt, shows updates, answers permissions",
+   "fontSize": 18,
+   "strokeColor": "#1e1e1e",
+   "width": 970.2,
+   "height": 23.400000000000002
+  },
+  {
+   "type": "line",
+   "id": "l1",
+   "x": 140,
+   "y": 100,
+   "width": 0,
+   "height": 480,
+   "points": [
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     480
+    ]
+   ],
+   "strokeColor": "#868e96",
+   "strokeStyle": "dashed"
+  },
+  {
+   "type": "line",
+   "id": "l2",
+   "x": 660,
+   "y": 100,
+   "width": 0,
+   "height": 480,
+   "points": [
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     480
+    ]
+   ],
+   "strokeColor": "#868e96",
+   "strokeStyle": "dashed"
+  },
+  {
+   "type": "arrow",
+   "id": "r0",
+   "x": 140,
+   "y": 140,
+   "width": 520,
+   "height": 0,
+   "points": [
+    [
+     0,
+     0
+    ],
+    [
+     520,
+     0
+    ]
+   ],
+   "endArrowhead": "arrow",
+   "strokeColor": "#1e1e1e",
+   "boundElements": [
+    {
+     "type": "text",
+     "id": "r0-label"
+    }
+   ]
+  },
+  {
+   "type": "text",
+   "id": "r0-label",
+   "containerId": "r0",
+   "text": "initialize / authenticate (capabilities)",
+   "originalText": "initialize / authenticate (capabilities)",
+   "fontSize": 12,
+   "x": 268,
+   "y": 132.5,
+   "width": 264,
+   "height": 15,
+   "textAlign": "center",
+   "verticalAlign": "middle",
+   "strokeColor": "#1e1e1e"
+  },
+  {
+   "type": "arrow",
+   "id": "r1",
+   "x": 140,
+   "y": 195,
+   "width": 520,
+   "height": 0,
+   "points": [
+    [
+     0,
+     0
+    ],
+    [
+     520,
+     0
+    ]
+   ],
+   "endArrowhead": "arrow",
+   "strokeColor": "#1e1e1e",
+   "boundElements": [
+    {
+     "type": "text",
+     "id": "r1-label"
+    }
+   ]
+  },
+  {
+   "type": "text",
+   "id": "r1-label",
+   "containerId": "r1",
+   "text": "session/new  (cwd, mcpServers = board_* tools)",
+   "originalText": "session/new  (cwd, mcpServers = board_* tools)",
+   "fontSize": 12,
+   "x": 248.2,
+   "y": 187.5,
+   "width": 303.6,
+   "height": 15,
+   "textAlign": "center",
+   "verticalAlign": "middle",
+   "strokeColor": "#1e1e1e"
+  },
+  {
+   "type": "arrow",
+   "id": "r2",
+   "x": 140,
+   "y": 250,
+   "width": 520,
+   "height": 0,
+   "points": [
+    [
+     0,
+     0
+    ],
+    [
+     520,
+     0
+    ]
+   ],
+   "endArrowhead": "arrow",
+   "strokeColor": "#1e1e1e",
+   "boundElements": [
+    {
+     "type": "text",
+     "id": "r2-label"
+    }
+   ]
+  },
+  {
+   "type": "text",
+   "id": "r2-label",
+   "containerId": "r2",
+   "text": "session/prompt  \"work on #wi246\"",
+   "originalText": "session/prompt  \"work on #wi246\"",
+   "fontSize": 12,
+   "x": 294.4,
+   "y": 242.5,
+   "width": 211.20000000000002,
+   "height": 15,
+   "textAlign": "center",
+   "verticalAlign": "middle",
+   "strokeColor": "#1e1e1e"
+  },
+  {
+   "type": "arrow",
+   "id": "r3",
+   "x": 660,
+   "y": 305,
+   "width": 520,
+   "height": 0,
+   "points": [
+    [
+     0,
+     0
+    ],
+    [
+     -520,
+     0
+    ]
+   ],
+   "endArrowhead": "arrow",
+   "strokeColor": "#1e1e1e",
+   "strokeStyle": "dashed",
+   "boundElements": [
+    {
+     "type": "text",
+     "id": "r3-label"
+    }
+   ]
+  },
+  {
+   "type": "text",
+   "id": "r3-label",
+   "containerId": "r3",
+   "text": "session/update: plan, message chunks, tool_call, tool_call_update",
+   "originalText": "session/update: plan, message chunks, tool_call, tool_call_update",
+   "fontSize": 12,
+   "x": 185.49999999999997,
+   "y": 297.5,
+   "width": 429.00000000000006,
+   "height": 15,
+   "textAlign": "center",
+   "verticalAlign": "middle",
+   "strokeColor": "#1e1e1e"
+  },
+  {
+   "type": "arrow",
+   "id": "r4",
+   "x": 660,
+   "y": 360,
+   "width": 520,
+   "height": 0,
+   "points": [
+    [
+     0,
+     0
+    ],
+    [
+     -520,
+     0
+    ]
+   ],
+   "endArrowhead": "arrow",
+   "strokeColor": "#1e1e1e",
+   "boundElements": [
+    {
+     "type": "text",
+     "id": "r4-label"
+    }
+   ]
+  },
+  {
+   "type": "text",
+   "id": "r4-label",
+   "containerId": "r4",
+   "text": "session/request_permission  (allow_once / reject_once ...)",
+   "originalText": "session/request_permission  (allow_once / reject_once ...)",
+   "fontSize": 12,
+   "x": 208.6,
+   "y": 352.5,
+   "width": 382.8,
+   "height": 15,
+   "textAlign": "center",
+   "verticalAlign": "middle",
+   "strokeColor": "#1e1e1e"
+  },
+  {
+   "type": "arrow",
+   "id": "r5",
+   "x": 140,
+   "y": 415,
+   "width": 520,
+   "height": 0,
+   "points": [
+    [
+     0,
+     0
+    ],
+    [
+     520,
+     0
+    ]
+   ],
+   "endArrowhead": "arrow",
+   "strokeColor": "#1e1e1e",
+   "boundElements": [
+    {
+     "type": "text",
+     "id": "r5-label"
+    }
+   ]
+  },
+  {
+   "type": "text",
+   "id": "r5-label",
+   "containerId": "r5",
+   "text": "answer: selected(optionId) or cancelled",
+   "originalText": "answer: selected(optionId) or cancelled",
+   "fontSize": 12,
+   "x": 271.29999999999995,
+   "y": 407.5,
+   "width": 257.40000000000003,
+   "height": 15,
+   "textAlign": "center",
+   "verticalAlign": "middle",
+   "strokeColor": "#1e1e1e"
+  },
+  {
+   "type": "arrow",
+   "id": "r6",
+   "x": 140,
+   "y": 470,
+   "width": 520,
+   "height": 0,
+   "points": [
+    [
+     0,
+     0
+    ],
+    [
+     520,
+     0
+    ]
+   ],
+   "endArrowhead": "arrow",
+   "strokeColor": "#1e1e1e",
+   "strokeStyle": "dashed",
+   "boundElements": [
+    {
+     "type": "text",
+     "id": "r6-label"
+    }
+   ]
+  },
+  {
+   "type": "text",
+   "id": "r6-label",
+   "containerId": "r6",
+   "text": "session/cancel (any time)",
+   "originalText": "session/cancel (any time)",
+   "fontSize": 12,
+   "x": 317.5,
+   "y": 462.5,
+   "width": 165,
+   "height": 15,
+   "textAlign": "center",
+   "verticalAlign": "middle",
+   "strokeColor": "#1e1e1e"
+  },
+  {
+   "type": "arrow",
+   "id": "r7",
+   "x": 660,
+   "y": 525,
+   "width": 520,
+   "height": 0,
+   "points": [
+    [
+     0,
+     0
+    ],
+    [
+     -520,
+     0
+    ]
+   ],
+   "endArrowhead": "arrow",
+   "strokeColor": "#1e1e1e",
+   "boundElements": [
+    {
+     "type": "text",
+     "id": "r7-label"
+    }
+   ]
+  },
+  {
+   "type": "text",
+   "id": "r7-label",
+   "containerId": "r7",
+   "text": "response to session/prompt: stopReason",
+   "originalText": "response to session/prompt: stopReason",
+   "fontSize": 12,
+   "x": 274.6,
+   "y": 517.5,
+   "width": 250.8,
+   "height": 15,
+   "textAlign": "center",
+   "verticalAlign": "middle",
+   "strokeColor": "#1e1e1e"
+  }
+ ],
+ "appState": {
+  "viewBackgroundColor": "#ffffff"
+ },
+ "files": {}
+}

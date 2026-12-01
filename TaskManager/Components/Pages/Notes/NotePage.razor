@@ -38,7 +38,7 @@
             }
             else
             {
-                <div class="desc edit hov note-view" data-sk tabindex="0" @onclick="Edit" @onkeydown="OpenKey">
+                <div class="desc edit hov note-view" data-outline data-sk tabindex="0" @onclick="Edit" @onkeydown="OpenKey">
                     @if (string.IsNullOrWhiteSpace(previewBody)) { <span class="muted">Click to add text</span> }
                     else { @Preview }
                 </div>
@@ -134,13 +134,14 @@
     protected override void Load()
     {
         note = NotesCache.Get(Id);
-        if (note is null) return;
+        if (note is null) { Popups.ClearOutline(this); return; }
         imageSrcs = Workspace.Root is string root
             ? note.Attachments.Where(a => !IsUrl(a) && IsImage(a)).Distinct().ToDictionary(a => a, a => Ui.ImageSrc(root, a))
             : [];
         body = previewBody = note.Body;
         modified = note.Modified;
         links = NotesApi.ResolveLinks(body);
+        ShowOutline();
         commits = [.. GitCache.Mentioning(OpenSpecStoreApi.MentionsItem(note.WorkItemId)).Concat(GitCache.Commits(note.Commits)).DistinctBy(c => c.Hash)];
     }
 
@@ -153,7 +154,7 @@
         _ = Task.Delay(TimeSpan.FromMilliseconds(250), Time, preview.Token).ContinueWith(t =>
         {
             if (t.IsCanceled) return;
-            InvokeAsync(() => { previewBody = body; links = NotesApi.ResolveLinks(previewBody); StateHasChanged(); });
+            InvokeAsync(() => { previewBody = body; links = NotesApi.ResolveLinks(previewBody); ShowOutline(); StateHasChanged(); });
         }, TaskScheduler.Default);
         saving = true;
         pendingSave?.Cancel();
@@ -186,6 +187,7 @@
         editing = false;
         previewBody = body;
         links = NotesApi.ResolveLinks(previewBody);
+        ShowOutline();
         Save();
         PromoteCheckboxes();
     }
@@ -200,6 +202,12 @@
         LogAction("PromoteSubtasks");
         Run((true, ""));   // the pages (this one too) read the note and the item again
     }
+
+    /// <summary>The headings of the text the page shows go to the side menu's Outline, in this page's pane.</summary>
+    private void ShowOutline() => Popups.SetOutline(this, Pane, MarkdownOutline.Of(previewBody));
+
+    /// <summary>The pane this page sits in (null with one pane).</summary>
+    [CascadingParameter] public Pane? Pane { get; set; }
 
     private void Edit() => editing = focusEditor = true;
 
@@ -296,6 +304,7 @@
 
     public override void Dispose()
     {
+        Popups.ClearOutline(this);
         pendingSave?.Cancel();
         pendingPreview?.Cancel();
         if (self is not null)

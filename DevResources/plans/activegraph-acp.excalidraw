@@ -1,0 +1,514 @@
+{
+ "type": "excalidraw",
+ "version": 2,
+ "source": "repo-tasks",
+ "elements": [
+  {
+   "type": "text",
+   "id": "t0",
+   "x": 20,
+   "y": 10,
+   "text": "Where ACP and ActiveGraph would sit: ACP is the missing door for agents, ActiveGraph is a Python runtime we only borrow ideas from",
+   "fontSize": 18,
+   "strokeColor": "#1e1e1e",
+   "width": 1287,
+   "height": 23.400000000000002
+  },
+  {
+   "type": "rectangle",
+   "id": "ag",
+   "x": 20,
+   "y": 110,
+   "width": 200,
+   "height": 370,
+   "backgroundColor": "#e7f5ff",
+   "roundness": {
+    "type": 3
+   },
+   "boundElements": [
+    {
+     "type": "text",
+     "id": "ag-label"
+    }
+   ]
+  },
+  {
+   "type": "text",
+   "id": "ag-label",
+   "containerId": "ag",
+   "text": "Coding agents\nClaude Code, Codex,\nGemini CLI, Copilot ...\n(through their ACP adapters)",
+   "originalText": "Coding agents\nClaude Code, Codex,\nGemini CLI, Copilot ...\n(through their ACP adapters)",
+   "fontSize": 14,
+   "x": 12.199999999999989,
+   "y": 260,
+   "width": 215.60000000000002,
+   "height": 70,
+   "textAlign": "center",
+   "verticalAlign": "middle",
+   "strokeColor": "#1e1e1e"
+  },
+  {
+   "type": "rectangle",
+   "id": "app",
+   "x": 400,
+   "y": 70,
+   "width": 360,
+   "height": 430,
+   "backgroundColor": "transparent",
+   "strokeColor": "#1971c2",
+   "roundness": {
+    "type": 3
+   }
+  },
+  {
+   "type": "text",
+   "id": "apt",
+   "x": 415,
+   "y": 78,
+   "text": "Repo Tasks app (.NET, Photino)",
+   "fontSize": 16,
+   "strokeColor": "#1971c2",
+   "width": 264,
+   "height": 20.8
+  },
+  {
+   "type": "rectangle",
+   "id": "acp",
+   "x": 420,
+   "y": 115,
+   "width": 320,
+   "height": 70,
+   "backgroundColor": "#fff3bf",
+   "roundness": {
+    "type": 3
+   },
+   "boundElements": [
+    {
+     "type": "text",
+     "id": "acp-label"
+    }
+   ]
+  },
+  {
+   "type": "text",
+   "id": "acp-label",
+   "containerId": "acp",
+   "text": "ACP client (NEW, later)\nstarts an agent on a work item\nasks permission, shows the session",
+   "originalText": "ACP client (NEW, later)\nstarts an agent on a work item\nasks permission, shows the session",
+   "fontSize": 14,
+   "x": 449.1,
+   "y": 123.75,
+   "width": 261.8,
+   "height": 52.5,
+   "textAlign": "center",
+   "verticalAlign": "middle",
+   "strokeColor": "#1e1e1e"
+  },
+  {
+   "type": "rectangle",
+   "id": "feed",
+   "x": 420,
+   "y": 215,
+   "width": 320,
+   "height": 60,
+   "backgroundColor": "#d3f9d8",
+   "roundness": {
+    "type": 3
+   },
+   "boundElements": [
+    {
+     "type": "text",
+     "id": "feed-label"
+    }
+   ]
+  },
+  {
+   "type": "text",
+   "id": "feed-label",
+   "containerId": "feed",
+   "text": "Work item feed (worklog)\nreads the event log, shows the session",
+   "originalText": "Work item feed (worklog)\nreads the event log, shows the session",
+   "fontSize": 14,
+   "x": 433.7,
+   "y": 227.5,
+   "width": 292.6,
+   "height": 35,
+   "textAlign": "center",
+   "verticalAlign": "middle",
+   "strokeColor": "#1e1e1e"
+  },
+  {
+   "type": "rectangle",
+   "id": "log",
+   "x": 420,
+   "y": 305,
+   "width": 320,
+   "height": 95,
+   "backgroundColor": "#d3f9d8",
+   "roundness": {
+    "type": 3
+   },
+   "boundElements": [
+    {
+     "type": "text",
+     "id": "log-label"
+    }
+   ]
+  },
+  {
+   "type": "text",
+   "id": "log-label",
+   "containerId": "log",
+   "text": "Event log (planned, #wi246)\nevents.log lines, hybrid clock,\nper-field last writer wins, files stay readable",
+   "originalText": "Event log (planned, #wi246)\nevents.log lines, hybrid clock,\nper-field last writer wins, files stay readable",
+   "fontSize": 14,
+   "x": 399.04999999999995,
+   "y": 326.25,
+   "width": 361.90000000000003,
+   "height": 52.5,
+   "textAlign": "center",
+   "verticalAlign": "middle",
+   "strokeColor": "#1e1e1e"
+  },
+  {
+   "type": "rectangle",
+   "id": "mcp",
+   "x": 420,
+   "y": 425,
+   "width": 320,
+   "height": 60,
+   "backgroundColor": "#d3f9d8",
+   "roundness": {
+    "type": 3
+   },
+   "boundElements": [
+    {
+     "type": "text",
+     "id": "mcp-label"
+    }
+   ]
+  },
+  {
+   "type": "text",
+   "id": "mcp-label",
+   "containerId": "mcp",
+   "text": "MCP server: board_* tools (today)\nagents read and write the board",
+   "originalText": "MCP server: board_* tools (today)\nagents read and write the board",
+   "fontSize": 14,
+   "x": 452.95,
+   "y": 437.5,
+   "width": 254.10000000000002,
+   "height": 35,
+   "textAlign": "center",
+   "verticalAlign": "middle",
+   "strokeColor": "#1e1e1e"
+  },
+  {
+   "type": "rectangle",
+   "id": "sto",
+   "x": 860,
+   "y": 330,
+   "width": 230,
+   "height": 85,
+   "backgroundColor": "#f1f3f5",
+   "roundness": {
+    "type": 3
+   },
+   "boundElements": [
+    {
+     "type": "text",
+     "id": "sto-label"
+    }
+   ]
+  },
+  {
+   "type": "text",
+   "id": "sto-label",
+   "containerId": "sto",
+   "text": "Storage: folder or S3/R2\n+ git, carries the logs\nbetween computers",
+   "originalText": "Storage: folder or S3/R2\n+ git, carries the logs\nbetween computers",
+   "fontSize": 14,
+   "x": 882.6,
+   "y": 346.25,
+   "width": 184.8,
+   "height": 52.5,
+   "textAlign": "center",
+   "verticalAlign": "middle",
+   "strokeColor": "#1e1e1e"
+  },
+  {
+   "type": "rectangle",
+   "id": "ag2",
+   "x": 860,
+   "y": 90,
+   "width": 300,
+   "height": 190,
+   "backgroundColor": "#ffe3e3",
+   "roundness": {
+    "type": 3
+   },
+   "strokeStyle": "dashed",
+   "boundElements": [
+    {
+     "type": "text",
+     "id": "ag2-label"
+    }
+   ]
+  },
+  {
+   "type": "text",
+   "id": "ag2-label",
+   "containerId": "ag2",
+   "text": "ActiveGraph (Python runtime)\nSKIP as a dependency\n- Python 3.11+, no .NET\n- one writer per run\n- no merge of two computers\n- logs agent runs, not a board\nBORROW: caused_by link, strict\nreplay check, fork to test",
+   "originalText": "ActiveGraph (Python runtime)\nSKIP as a dependency\n- Python 3.11+, no .NET\n- one writer per run\n- no merge of two computers\n- logs agent runs, not a board\nBORROW: caused_by link, strict\nreplay check, fork to test",
+   "fontSize": 14,
+   "x": 894.5,
+   "y": 115,
+   "width": 231.00000000000003,
+   "height": 140,
+   "textAlign": "center",
+   "verticalAlign": "middle",
+   "strokeColor": "#1e1e1e"
+  },
+  {
+   "type": "arrow",
+   "id": "a1",
+   "x": 220,
+   "y": 150,
+   "width": 200,
+   "height": 0,
+   "points": [
+    [
+     0,
+     0
+    ],
+    [
+     200,
+     0
+    ]
+   ],
+   "endArrowhead": "arrow",
+   "strokeColor": "#1e1e1e",
+   "startArrowhead": "arrow",
+   "boundElements": [
+    {
+     "type": "text",
+     "id": "a1-label"
+    }
+   ]
+  },
+  {
+   "type": "text",
+   "id": "a1-label",
+   "containerId": "a1",
+   "text": "ACP: JSON-RPC over stdio",
+   "originalText": "ACP: JSON-RPC over stdio",
+   "fontSize": 12,
+   "x": 240.8,
+   "y": 142.5,
+   "width": 158.4,
+   "height": 15,
+   "textAlign": "center",
+   "verticalAlign": "middle",
+   "strokeColor": "#1e1e1e"
+  },
+  {
+   "type": "arrow",
+   "id": "a2",
+   "x": 220,
+   "y": 455,
+   "width": 200,
+   "height": 0,
+   "points": [
+    [
+     0,
+     0
+    ],
+    [
+     200,
+     0
+    ]
+   ],
+   "endArrowhead": "arrow",
+   "strokeColor": "#1e1e1e",
+   "startArrowhead": "arrow",
+   "boundElements": [
+    {
+     "type": "text",
+     "id": "a2-label"
+    }
+   ]
+  },
+  {
+   "type": "text",
+   "id": "a2-label",
+   "containerId": "a2",
+   "text": "MCP: board_* tools",
+   "originalText": "MCP: board_* tools",
+   "fontSize": 12,
+   "x": 260.6,
+   "y": 447.5,
+   "width": 118.80000000000001,
+   "height": 15,
+   "textAlign": "center",
+   "verticalAlign": "middle",
+   "strokeColor": "#1e1e1e"
+  },
+  {
+   "type": "arrow",
+   "id": "a3",
+   "x": 420,
+   "y": 150,
+   "width": 0,
+   "height": 200,
+   "points": [
+    [
+     0,
+     0
+    ],
+    [
+     -12,
+     0
+    ],
+    [
+     -12,
+     200
+    ],
+    [
+     0,
+     200
+    ]
+   ],
+   "endArrowhead": "arrow",
+   "strokeColor": "#1e1e1e"
+  },
+  {
+   "type": "arrow",
+   "id": "a4",
+   "x": 580,
+   "y": 305,
+   "width": 0,
+   "height": 30,
+   "points": [
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     -30
+    ]
+   ],
+   "endArrowhead": "arrow",
+   "strokeColor": "#1e1e1e"
+  },
+  {
+   "type": "arrow",
+   "id": "a5",
+   "x": 580,
+   "y": 425,
+   "width": 0,
+   "height": 25,
+   "points": [
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     -25
+    ]
+   ],
+   "endArrowhead": "arrow",
+   "strokeColor": "#1e1e1e"
+  },
+  {
+   "type": "arrow",
+   "id": "a6",
+   "x": 740,
+   "y": 370,
+   "width": 120,
+   "height": 0,
+   "points": [
+    [
+     0,
+     0
+    ],
+    [
+     120,
+     0
+    ]
+   ],
+   "endArrowhead": "arrow",
+   "strokeColor": "#1e1e1e",
+   "startArrowhead": "arrow",
+   "boundElements": [
+    {
+     "type": "text",
+     "id": "a6-label"
+    }
+   ]
+  },
+  {
+   "type": "text",
+   "id": "a6-label",
+   "containerId": "a6",
+   "text": "carried",
+   "originalText": "carried",
+   "fontSize": 12,
+   "x": 776.9,
+   "y": 362.5,
+   "width": 46.2,
+   "height": 15,
+   "textAlign": "center",
+   "verticalAlign": "middle",
+   "strokeColor": "#1e1e1e"
+  },
+  {
+   "type": "arrow",
+   "id": "a7",
+   "x": 860,
+   "y": 250,
+   "width": 120,
+   "height": 70,
+   "points": [
+    [
+     0,
+     0
+    ],
+    [
+     -120,
+     70
+    ]
+   ],
+   "endArrowhead": "arrow",
+   "strokeColor": "#e03131",
+   "strokeStyle": "dashed",
+   "boundElements": [
+    {
+     "type": "text",
+     "id": "a7-label"
+    }
+   ]
+  },
+  {
+   "type": "text",
+   "id": "a7-label",
+   "containerId": "a7",
+   "text": "ideas only, no link",
+   "originalText": "ideas only, no link",
+   "fontSize": 12,
+   "x": 737.3,
+   "y": 277.5,
+   "width": 125.4,
+   "height": 15,
+   "textAlign": "center",
+   "verticalAlign": "middle",
+   "strokeColor": "#1e1e1e"
+  }
+ ],
+ "appState": {
+  "viewBackgroundColor": "#ffffff"
+ },
+ "files": {}
+}

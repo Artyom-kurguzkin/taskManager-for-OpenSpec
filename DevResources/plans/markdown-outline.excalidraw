@@ -1,0 +1,295 @@
+{
+ "type": "excalidraw",
+ "version": 2,
+ "source": "repo-tasks",
+ "elements": [
+  {
+   "type": "rectangle",
+   "id": "page",
+   "x": 20,
+   "y": 40,
+   "width": 250,
+   "height": 190,
+   "backgroundColor": "#dbe4ff",
+   "strokeColor": "#4a9eed",
+   "strokeWidth": 1,
+   "roundness": {
+    "type": 3
+   },
+   "boundElements": [
+    {
+     "type": "text",
+     "id": "page-label"
+    }
+   ]
+  },
+  {
+   "type": "text",
+   "id": "page-label",
+   "containerId": "page",
+   "text": "Page: note, document or description\nrenders markdown;\nheadings carry ids (Markdig)",
+   "originalText": "Page: note, document or description\nrenders markdown;\nheadings carry ids (Markdig)",
+   "fontSize": 16,
+   "x": 30,
+   "y": 100,
+   "width": 230,
+   "height": 72,
+   "textAlign": "center",
+   "verticalAlign": "middle",
+   "strokeColor": "#1e1e1e"
+  },
+  {
+   "type": "rectangle",
+   "id": "fn",
+   "x": 20,
+   "y": 290,
+   "width": 250,
+   "height": 100,
+   "backgroundColor": "#d3f9d8",
+   "strokeColor": "#22a559",
+   "strokeWidth": 1,
+   "roundness": {
+    "type": 3
+   },
+   "boundElements": [
+    {
+     "type": "text",
+     "id": "fn-label"
+    }
+   ]
+  },
+  {
+   "type": "text",
+   "id": "fn-label",
+   "containerId": "fn",
+   "text": "MarkdownOutline.Of(text)\nlevel, text, id\n(same pipeline as the page)",
+   "originalText": "MarkdownOutline.Of(text)\nlevel, text, id\n(same pipeline as the page)",
+   "fontSize": 16,
+   "x": 30,
+   "y": 313,
+   "width": 230,
+   "height": 54,
+   "textAlign": "center",
+   "verticalAlign": "middle",
+   "strokeColor": "#1e1e1e"
+  },
+  {
+   "type": "arrow",
+   "id": "a1",
+   "x": 145,
+   "y": 232,
+   "width": 0,
+   "height": 56,
+   "points": [
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     56
+    ]
+   ],
+   "strokeColor": "#1e1e1e",
+   "endArrowhead": "arrow"
+  },
+  {
+   "type": "text",
+   "id": "a1t",
+   "x": 155,
+   "y": 250,
+   "text": "text",
+   "fontSize": 14,
+   "strokeColor": "#555555",
+   "width": 30,
+   "height": 18
+  },
+  {
+   "type": "rectangle",
+   "id": "ui",
+   "x": 440,
+   "y": 290,
+   "width": 250,
+   "height": 100,
+   "backgroundColor": "#fff3bf",
+   "strokeColor": "#d9a400",
+   "strokeWidth": 1,
+   "roundness": {
+    "type": 3
+   },
+   "boundElements": [
+    {
+     "type": "text",
+     "id": "ui-label"
+    }
+   ]
+  },
+  {
+   "type": "text",
+   "id": "ui-label",
+   "containerId": "ui",
+   "text": "UiService.SetOutline\nper pane, with the page as owner\n(Outline: 2 headings or more)",
+   "originalText": "UiService.SetOutline\nper pane, with the page as owner\n(Outline: 2 headings or more)",
+   "fontSize": 16,
+   "x": 450,
+   "y": 313,
+   "width": 230,
+   "height": 54,
+   "textAlign": "center",
+   "verticalAlign": "middle",
+   "strokeColor": "#1e1e1e"
+  },
+  {
+   "type": "arrow",
+   "id": "a2",
+   "x": 272,
+   "y": 340,
+   "width": 166,
+   "height": 0,
+   "points": [
+    [
+     0,
+     0
+    ],
+    [
+     166,
+     0
+    ]
+   ],
+   "strokeColor": "#1e1e1e",
+   "endArrowhead": "arrow"
+  },
+  {
+   "type": "rectangle",
+   "id": "nav",
+   "x": 440,
+   "y": 40,
+   "width": 250,
+   "height": 190,
+   "backgroundColor": "#e5dbff",
+   "strokeColor": "#8b5cf6",
+   "strokeWidth": 1,
+   "roundness": {
+    "type": 3
+   },
+   "boundElements": [
+    {
+     "type": "text",
+     "id": "nav-label"
+    }
+   ]
+  },
+  {
+   "type": "text",
+   "id": "nav-label",
+   "containerId": "nav",
+   "text": "Side menu, expanded\nOUTLINE\n  Plan\n    Design  (in view: accent)\n    Details\nactive pane only",
+   "originalText": "Side menu, expanded\nOUTLINE\n  Plan\n    Design  (in view: accent)\n    Details\nactive pane only",
+   "fontSize": 16,
+   "x": 450,
+   "y": 70,
+   "width": 230,
+   "height": 130,
+   "textAlign": "center",
+   "verticalAlign": "middle",
+   "strokeColor": "#1e1e1e"
+  },
+  {
+   "type": "arrow",
+   "id": "a3",
+   "x": 565,
+   "y": 288,
+   "width": 0,
+   "height": -56,
+   "points": [
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     -56
+    ]
+   ],
+   "strokeColor": "#1e1e1e",
+   "endArrowhead": "arrow"
+  },
+  {
+   "type": "text",
+   "id": "a3t",
+   "x": 575,
+   "y": 250,
+   "text": "rows",
+   "fontSize": 14,
+   "strokeColor": "#555555",
+   "width": 36,
+   "height": 18
+  },
+  {
+   "type": "arrow",
+   "id": "a4",
+   "x": 438,
+   "y": 120,
+   "width": -166,
+   "height": 0,
+   "points": [
+    [
+     0,
+     0
+    ],
+    [
+     -166,
+     0
+    ]
+   ],
+   "strokeColor": "#c92a2a",
+   "endArrowhead": "arrow"
+  },
+  {
+   "type": "text",
+   "id": "a4t",
+   "x": 300,
+   "y": 84,
+   "text": "click: scrollIntoView\n(rtm.jumpToHeading)",
+   "fontSize": 14,
+   "strokeColor": "#c92a2a",
+   "width": 130,
+   "height": 36
+  },
+  {
+   "type": "arrow",
+   "id": "a5",
+   "x": 272,
+   "y": 180,
+   "width": 166,
+   "height": 0,
+   "points": [
+    [
+     0,
+     0
+    ],
+    [
+     166,
+     0
+    ]
+   ],
+   "strokeColor": "#22a559",
+   "endArrowhead": "arrow"
+  },
+  {
+   "type": "text",
+   "id": "a5t",
+   "x": 300,
+   "y": 186,
+   "text": "scroll: heading in view\n(IntersectionObserver)",
+   "fontSize": 14,
+   "strokeColor": "#22a559",
+   "width": 130,
+   "height": 36
+  }
+ ],
+ "appState": {
+  "viewBackgroundColor": "#ffffff"
+ },
+ "files": {}
+}

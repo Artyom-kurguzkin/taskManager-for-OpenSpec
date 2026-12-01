@@ -1,0 +1,15 @@
+schema: spec-driven
+skip_specs: true
+created: 2026-12-01
+x-rtm:
+  id: 243
+  title: Outline of headings in the side menu for markdown pages
+  status: In Review
+  contributors: [Claude]
+  label: feature
+  started: 2026-12-01
+  moved: 2026-12-01
+  plan: DevResources/plans/markdown-outline-2026-12-01.md
+  tests: [{suite: ReadingWithAnOutlineTests, test: The outline lists a markdown text's headings with their level and id}, {suite: ReadingWithAnOutlineTests, test: Heading ids in the rendered page match the outline's}, {suite: ReadingWithAnOutlineTests, test: A note with headings shows an Outline section in the side menu}, {suite: ReadingWithAnOutlineTests, test: A text with fewer than two headings shows no outline}]
+  agentBy: Claude
+  agentAt: 2026-12-01T10:09:01

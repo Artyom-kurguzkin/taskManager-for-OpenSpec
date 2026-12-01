@@ -33,6 +33,12 @@ public sealed record SyncReport(
     /// <summary>Change folders in the storage that are incomplete (no live .openspec.yaml, or a merged item whose sources are still live there) and not yet on this computer: not downloaded and not counted; the computer that made them uploads the rest, and they flow normally after.</summary>
     public IReadOnlyList<string> IncompleteFolders { get; init; } = [];
 
+    /// <summary>
+    /// Files of a projected kind (<see cref="SyncOptions.Projected"/>) this sync wrote here from a copy uploaded by a computer that rebuilds them from the event logs (#wi246). Their content is that
+    /// computer's, not an edit made here: the host's replay writes what the logs say over them and never adopts them as edits. Also in <see cref="Downloaded"/> or <see cref="Merged"/>.
+    /// </summary>
+    public IReadOnlyList<string> ArrivedProjected { get; init; } = [];
+
     /// <summary>Why the sync was <see cref="SyncOutcome.Blocked"/> (<see cref="SyncBlock.None"/> for every other outcome).</summary>
     public SyncBlock Blocked { get; init; } = blocked;
 

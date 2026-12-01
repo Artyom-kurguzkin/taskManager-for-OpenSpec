@@ -1,0 +1,13 @@
+schema: spec-driven
+skip_specs: true
+created: 2026-12-01
+x-rtm:
+  id: 247
+  title: Agent chat panel over ACP
+  status: Planning
+  contributors: [Claude]
+  label: feature
+  moved: 2026-12-01
+  plan: DevResources/plans/agent-chat-panel-acp-2026-12-01.md
+  agentBy: Claude
+  agentAt: 2026-12-01T22:52:48

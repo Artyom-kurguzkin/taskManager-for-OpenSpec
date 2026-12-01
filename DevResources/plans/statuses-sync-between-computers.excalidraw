@@ -1,0 +1,474 @@
+{
+ "type": "excalidraw",
+ "version": 2,
+ "source": "repo-tasks",
+ "elements": [
+  {
+   "type": "text",
+   "id": "t0",
+   "x": 20,
+   "y": 10,
+   "text": "Before: the status list is in config.yaml, outside the folder the sync carries",
+   "fontSize": 20,
+   "strokeColor": "#c92a2a",
+   "width": 858.0000000000001,
+   "height": 26
+  },
+  {
+   "type": "rectangle",
+   "id": "a0",
+   "x": 20,
+   "y": 60,
+   "width": 240,
+   "height": 70,
+   "backgroundColor": "#ffc9c9",
+   "roundness": {
+    "type": 3
+   },
+   "boundElements": [
+    {
+     "type": "text",
+     "id": "a0-label"
+    }
+   ]
+  },
+  {
+   "type": "text",
+   "id": "a0-label",
+   "containerId": "a0",
+   "text": "Computer A\nconfig.yaml: + Research",
+   "originalText": "Computer A\nconfig.yaml: + Research",
+   "fontSize": 15,
+   "x": 24,
+   "y": 68,
+   "width": 232,
+   "height": 54,
+   "textAlign": "center",
+   "verticalAlign": "middle",
+   "strokeColor": "#1e1e1e"
+  },
+  {
+   "type": "rectangle",
+   "id": "s0",
+   "x": 330,
+   "y": 60,
+   "width": 260,
+   "height": 70,
+   "backgroundColor": "#e9ecef",
+   "roundness": {
+    "type": 3
+   },
+   "boundElements": [
+    {
+     "type": "text",
+     "id": "s0-label"
+    }
+   ]
+  },
+  {
+   "type": "text",
+   "id": "s0-label",
+   "containerId": "s0",
+   "text": "Storage: the changes folder only\n(items, notes, logs)",
+   "originalText": "Storage: the changes folder only\n(items, notes, logs)",
+   "fontSize": 15,
+   "x": 334,
+   "y": 68,
+   "width": 252,
+   "height": 54,
+   "textAlign": "center",
+   "verticalAlign": "middle",
+   "strokeColor": "#1e1e1e"
+  },
+  {
+   "type": "rectangle",
+   "id": "b0",
+   "x": 660,
+   "y": 60,
+   "width": 240,
+   "height": 70,
+   "backgroundColor": "#ffc9c9",
+   "roundness": {
+    "type": 3
+   },
+   "boundElements": [
+    {
+     "type": "text",
+     "id": "b0-label"
+    }
+   ]
+  },
+  {
+   "type": "text",
+   "id": "b0-label",
+   "containerId": "b0",
+   "text": "Computer B\nconfig.yaml: no Research",
+   "originalText": "Computer B\nconfig.yaml: no Research",
+   "fontSize": 15,
+   "x": 664,
+   "y": 68,
+   "width": 232,
+   "height": 54,
+   "textAlign": "center",
+   "verticalAlign": "middle",
+   "strokeColor": "#1e1e1e"
+  },
+  {
+   "type": "arrow",
+   "id": "x0",
+   "x": 260,
+   "y": 95,
+   "width": 70,
+   "height": 0,
+   "points": [
+    [
+     0,
+     0
+    ],
+    [
+     70,
+     0
+    ]
+   ],
+   "endArrowhead": "arrow"
+  },
+  {
+   "type": "arrow",
+   "id": "x1",
+   "x": 590,
+   "y": 95,
+   "width": 70,
+   "height": 0,
+   "points": [
+    [
+     0,
+     0
+    ],
+    [
+     70,
+     0
+    ]
+   ],
+   "endArrowhead": "arrow"
+  },
+  {
+   "type": "text",
+   "id": "n0",
+   "x": 300,
+   "y": 138,
+   "text": "nothing about statuses crosses",
+   "fontSize": 15,
+   "strokeColor": "#c92a2a",
+   "width": 247.50000000000003,
+   "height": 19.5
+  },
+  {
+   "type": "text",
+   "id": "t1",
+   "x": 20,
+   "y": 200,
+   "text": "After: every status edit is an event in events.log, which the sync already carries",
+   "fontSize": 20,
+   "strokeColor": "#2b8a3e",
+   "width": 902.0000000000001,
+   "height": 26
+  },
+  {
+   "type": "rectangle",
+   "id": "a1",
+   "x": 20,
+   "y": 250,
+   "width": 240,
+   "height": 100,
+   "backgroundColor": "#a5d8ff",
+   "roundness": {
+    "type": 3
+   },
+   "boundElements": [
+    {
+     "type": "text",
+     "id": "a1-label"
+    }
+   ]
+  },
+  {
+   "type": "text",
+   "id": "a1-label",
+   "containerId": "a1",
+   "text": "Computer A\nadds Research, renames Planned,\nmerges two columns:\nappends status-* events",
+   "originalText": "Computer A\nadds Research, renames Planned,\nmerges two columns:\nappends status-* events",
+   "fontSize": 15,
+   "x": 24,
+   "y": 258,
+   "width": 232,
+   "height": 84,
+   "textAlign": "center",
+   "verticalAlign": "middle",
+   "strokeColor": "#1e1e1e"
+  },
+  {
+   "type": "rectangle",
+   "id": "s1",
+   "x": 330,
+   "y": 250,
+   "width": 260,
+   "height": 100,
+   "backgroundColor": "#d0bfff",
+   "roundness": {
+    "type": 3
+   },
+   "boundElements": [
+    {
+     "type": "text",
+     "id": "s1-label"
+    }
+   ]
+  },
+  {
+   "type": "text",
+   "id": "s1-label",
+   "containerId": "s1",
+   "text": "Storage\nthe changes folder's events.log\n(union of lines, each id once)\nlike every item's events.log",
+   "originalText": "Storage\nthe changes folder's events.log\n(union of lines, each id once)\nlike every item's events.log",
+   "fontSize": 15,
+   "x": 334,
+   "y": 258,
+   "width": 252,
+   "height": 84,
+   "textAlign": "center",
+   "verticalAlign": "middle",
+   "strokeColor": "#1e1e1e"
+  },
+  {
+   "type": "rectangle",
+   "id": "b1",
+   "x": 660,
+   "y": 250,
+   "width": 240,
+   "height": 100,
+   "backgroundColor": "#a5d8ff",
+   "roundness": {
+    "type": 3
+   },
+   "boundElements": [
+    {
+     "type": "text",
+     "id": "b1-label"
+    }
+   ]
+  },
+  {
+   "type": "text",
+   "id": "b1-label",
+   "containerId": "b1",
+   "text": "Computer B\nreads A's new events",
+   "originalText": "Computer B\nreads A's new events",
+   "fontSize": 15,
+   "x": 664,
+   "y": 258,
+   "width": 232,
+   "height": 84,
+   "textAlign": "center",
+   "verticalAlign": "middle",
+   "strokeColor": "#1e1e1e"
+  },
+  {
+   "type": "arrow",
+   "id": "y0",
+   "x": 260,
+   "y": 300,
+   "width": 70,
+   "height": 0,
+   "points": [
+    [
+     0,
+     0
+    ],
+    [
+     70,
+     0
+    ]
+   ],
+   "endArrowhead": "arrow"
+  },
+  {
+   "type": "arrow",
+   "id": "y1",
+   "x": 590,
+   "y": 300,
+   "width": 70,
+   "height": 0,
+   "points": [
+    [
+     0,
+     0
+    ],
+    [
+     70,
+     0
+    ]
+   ],
+   "endArrowhead": "arrow"
+  },
+  {
+   "type": "rectangle",
+   "id": "r1",
+   "x": 660,
+   "y": 390,
+   "width": 240,
+   "height": 120,
+   "backgroundColor": "#b2f2bb",
+   "roundness": {
+    "type": 3
+   },
+   "boundElements": [
+    {
+     "type": "text",
+     "id": "r1-label"
+    }
+   ]
+  },
+  {
+   "type": "text",
+   "id": "r1-label",
+   "containerId": "r1",
+   "text": "Replay once per event id:\nadded -> list\nrenamed -> items move too\nremoved -> items to first status\nmerged -> board columns",
+   "originalText": "Replay once per event id:\nadded -> list\nrenamed -> items move too\nremoved -> items to first status\nmerged -> board columns",
+   "fontSize": 15,
+   "x": 664,
+   "y": 398,
+   "width": 232,
+   "height": 104,
+   "textAlign": "center",
+   "verticalAlign": "middle",
+   "strokeColor": "#1e1e1e"
+  },
+  {
+   "type": "arrow",
+   "id": "y2",
+   "x": 780,
+   "y": 350,
+   "width": 0,
+   "height": 40,
+   "points": [
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     40
+    ]
+   ],
+   "endArrowhead": "arrow"
+  },
+  {
+   "type": "rectangle",
+   "id": "r2",
+   "x": 330,
+   "y": 390,
+   "width": 260,
+   "height": 120,
+   "backgroundColor": "#fff3bf",
+   "roundness": {
+    "type": 3
+   },
+   "boundElements": [
+    {
+     "type": "text",
+     "id": "r2-label"
+    }
+   ]
+  },
+  {
+   "type": "text",
+   "id": "r2-label",
+   "containerId": "r2",
+   "text": "B adds Review meanwhile:\nits own event goes up the same way\nboth computers end with both",
+   "originalText": "B adds Review meanwhile:\nits own event goes up the same way\nboth computers end with both",
+   "fontSize": 15,
+   "x": 334,
+   "y": 398,
+   "width": 252,
+   "height": 104,
+   "textAlign": "center",
+   "verticalAlign": "middle",
+   "strokeColor": "#1e1e1e"
+  },
+  {
+   "type": "arrow",
+   "id": "y3",
+   "x": 660,
+   "y": 450,
+   "width": 70,
+   "height": 0,
+   "points": [
+    [
+     0,
+     0
+    ],
+    [
+     -70,
+     0
+    ]
+   ],
+   "endArrowhead": "arrow"
+  },
+  {
+   "type": "rectangle",
+   "id": "r3",
+   "x": 20,
+   "y": 390,
+   "width": 240,
+   "height": 120,
+   "backgroundColor": "#ffec99",
+   "roundness": {
+    "type": 3
+   },
+   "boundElements": [
+    {
+     "type": "text",
+     "id": "r3-label"
+    }
+   ]
+  },
+  {
+   "type": "text",
+   "id": "r3-label",
+   "containerId": "r3",
+   "text": "Before the log existed:\nlist differs from built-in -> written\nas events once (seed), so Research\nset earlier still travels",
+   "originalText": "Before the log existed:\nlist differs from built-in -> written\nas events once (seed), so Research\nset earlier still travels",
+   "fontSize": 15,
+   "x": 24,
+   "y": 398,
+   "width": 232,
+   "height": 104,
+   "textAlign": "center",
+   "verticalAlign": "middle",
+   "strokeColor": "#1e1e1e"
+  },
+  {
+   "type": "arrow",
+   "id": "y4",
+   "x": 260,
+   "y": 450,
+   "width": 70,
+   "height": 0,
+   "points": [
+    [
+     0,
+     0
+    ],
+    [
+     70,
+     0
+    ]
+   ],
+   "endArrowhead": "arrow"
+  }
+ ],
+ "appState": {
+  "viewBackgroundColor": "#ffffff"
+ },
+ "files": {}
+}

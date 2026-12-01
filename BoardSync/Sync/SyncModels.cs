@@ -11,8 +11,14 @@ internal sealed class ManifestEntry
     public bool Deleted { get; set; }
     /// <summary>The hashes of earlier versions of this path, newest first, at most <see cref="SyncModels.ReadHistoryLimit"/> when read, <see cref="SyncModels.HistoryLimit"/> when this computer writes a new version.</summary>
     public List<string> History { get; set; } = [];
+    /// <summary>
+    /// The content was uploaded by a computer that rebuilds this kind of file from the event logs (<see cref="PublicDTOs.SyncOptions.Projected"/>, #wi246): the logs say what it says, so another
+    /// such computer does not take it. Left out when false, so an entry without it reads, and is written, exactly as an older version's; an older version drops it when it rewrites the list.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool Projected { get; set; }
 
-    internal ManifestEntry Copy() => new() { Hash = Hash, Clock = Clock, Deleted = Deleted, History = [.. History] };
+    internal ManifestEntry Copy() => new() { Hash = Hash, Clock = Clock, Deleted = Deleted, History = [.. History], Projected = Projected };
 }
 
 internal sealed class ManifestFile
@@ -90,6 +96,7 @@ internal static class SyncModels
         public string? Clock { get; set; }
         public bool Deleted { get; set; }
         public List<string?>? History { get; set; }
+        public bool Projected { get; set; }
     }
 
     private static readonly HashSet<string> DeviceNames = new(StringComparer.OrdinalIgnoreCase)
@@ -124,7 +131,7 @@ internal static class SyncModels
                     if (!IsHash(h)) throw new SyncFailure($"The manifest in the storage has an invalid earlier version of \"{path}\", so nothing was synced.");
                     history.Add(h!);
                 }
-                manifest.Entries[path] = new ManifestEntry { Hash = entry.Hash!, Clock = entry.Clock!, Deleted = entry.Deleted, History = history };
+                manifest.Entries[path] = new ManifestEntry { Hash = entry.Hash!, Clock = entry.Clock!, Deleted = entry.Deleted, History = history, Projected = entry.Projected };
             }
             return manifest;
         }

@@ -197,4 +197,7 @@ public static class NotesApi
 
     /// <summary>Records on the work item an attachment (the sync's path, wi&lt;id&gt;/name) that changed on both computers; false when the path names no work item that exists.</summary>
     public static bool RecordAttachmentConflict(string attachmentPath) => Feed.RecordAttachmentConflict(attachmentPath);
+
+    /// <summary>The note files as the board's replay reads and writes them (#wi246): pass to WorkItemsApi.SeedBoardEvents and ReplayBoard; the host adds the folder hooks.</summary>
+    public static WorkItems.PublicDTOs.ReplayHooks ReplayHooks() => ReplayFiles.Hooks();
 }

@@ -58,6 +58,9 @@ public static class AgentGuide
         return !ok ? GuideChange.None : exists ? GuideChange.Updated : GuideChange.Created;
     }
 
+    /// <summary>Whether this text is a copy of the app's own guide (its first line is the marker), not a file of the user's under that name.</summary>
+    public static bool IsGuide(string text) => text.StartsWith(Marker, StringComparison.Ordinal);
+
     private static string Head(string plansDir, string attachmentsDir) => $"{Marker}{Version} plans={plansDir} attachments={attachmentsDir} -->";
 
     public static string Text(string plansDir, string attachmentsDir = SettingsStore.DefaultAttachmentsDir, string? appPath = null) => $$"""

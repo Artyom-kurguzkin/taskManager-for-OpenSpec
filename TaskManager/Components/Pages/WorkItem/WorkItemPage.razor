@@ -34,17 +34,13 @@
         {
             <button class="btn ghost hide-item" title="Shows it on the board again" @onclick="() => Run(WorkItemsApi.Unhide(item.Id))">Restore</button>
         }
-        else if (AppHidden)
-        {
-            <button class="btn ghost hide-item" title="Shows it on the board again" @onclick="() => Settings.SetItemsHidden(ItemRoot!, [item.Id], false)">Restore</button>
-        }
         @if (!Detached)
         {
             <button type="button" class="ic split-btn" aria-label="Separate window" title="Open in a separate window" @onclick="OpenSeparateWindow">⇱</button>
             <BackButton />
         }
     </div>
-    @if (AppHidden || (item.Hidden && Resolution is null)) { <p class="warning">Hidden in this app. Restore it from the side menu's Hidden section.</p> }
+    @if (item.Hidden && Resolution is null) { <p class="warning">Hidden in this app. Restore it from the side menu's Hidden section.</p> }
     else if (item.Hidden) { <p class="warning">Hidden from the board@(Resolution is string how ? $" by its resolution: {how}" : ""). Restore it to show it again.</p> }
     <div class="head kvs">
         <div class="kv"><label>feature</label>
@@ -238,8 +234,6 @@
     }
 
     private WorkItem? item;
-    /// <summary>The user hid the item in this app (the settings, per repository).</summary>
-    private bool AppHidden => ItemRoot is string root && item is not null && Settings.ItemHidden(root, item.Id);
     /// <summary>How an agent ended the item without doing it ("Cancelled", "Duplicate of #wiN", ...), from its notes; null when it has no resolution.</summary>
     private string? Resolution => TaskManager.Components.Pages.BoardModel.Resolutions(notes).GetValueOrDefault(item?.Id ?? 0);
     /// <summary>The notes' markdown as HTML for the page's life: a tick or any other reload converts only the notes that changed (the worklog, which comes and goes with the view, reads from it).</summary>

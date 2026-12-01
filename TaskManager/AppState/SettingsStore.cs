@@ -227,43 +227,60 @@ public sealed class SettingsStore
         return o with { ListGroupBy = o.ListGroupBy ?? (wasList ? o.GroupBy : BoardModel.NoSwimlane), ListSwimlane = o.ListSwimlane ?? (wasList ? o.Swimlane : BoardModel.NoSwimlane) };
     }
 
+    // The saved arrangements follow the owner (#wi246): each is an arrangement-saved event in the project's log (openspec/changes/events.log), and the list is what that log folds to.
+    // The Arrangements setting only holds what this computer saved before; MigrateToEvents writes those as events once and clears it.
+
     /// <summary>The names of the arrangements saved for the project, alphabetical.</summary>
-    public IReadOnlyList<string> ArrangementNames(string repo) => [.. (Current.Arrangements?.GetValueOrDefault(Key(repo))?.Keys.AsEnumerable() ?? []).Order(StringComparer.CurrentCultureIgnoreCase)];
+    public IReadOnlyList<string> ArrangementNames(string repo) => [.. WorkItems.WorkItemsApi.Arrangements(repo).Keys.Order(StringComparer.CurrentCultureIgnoreCase)];
 
     /// <summary>Saves the project's arrangement as it is now under <paramref name="name"/> (spaces trimmed; a name already there, in any case, is the one updated). An empty name saves nothing.</summary>
     public void SaveArrangement(string repo, string name)
     {
         name = name.Trim();
         if (name.Length == 0) return;
-        BoardOptions now = Board(repo);
-        Update(s =>
-        {
-            Dictionary<string, Dictionary<string, BoardOptions>> all = new(s.Arrangements ?? []);
-            Dictionary<string, BoardOptions> mine = new(all.GetValueOrDefault(Key(repo)) ?? []);
-            string existing = mine.Keys.FirstOrDefault(k => string.Equals(k, name, StringComparison.CurrentCultureIgnoreCase)) ?? name;
-            mine[existing] = now;
-            all[Key(repo)] = mine;
-            return s with { Arrangements = all };
-        });
+        string existing = ArrangementNames(repo).FirstOrDefault(k => string.Equals(k, name, StringComparison.CurrentCultureIgnoreCase)) ?? name;
+        if (WorkItems.WorkItemsApi.ArrangementSaved(repo, existing, JsonSerializer.Serialize(Board(repo), Json)) is not null) Changed?.Invoke();
     }
 
     /// <summary>Makes the saved arrangement the project's arrangement on screen (replacing it whole); false when the project has none by that name.</summary>
     public bool OpenArrangement(string repo, string name)
     {
-        if (Current.Arrangements?.GetValueOrDefault(Key(repo))?.GetValueOrDefault(name) is not BoardOptions saved) return false;
+        if (!WorkItems.WorkItemsApi.Arrangements(repo).TryGetValue(name, out string? json)) return false;
+        BoardOptions? saved;
+        try { saved = JsonSerializer.Deserialize<BoardOptions>(json, Json); }
+        catch (JsonException) { return false; }   // an arrangement a newer version wrote that this one cannot read
+        if (saved is null) return false;
         SaveBoard(repo, saved);
         return true;
     }
 
-    public void DeleteArrangement(string repo, string name) => Update(s =>
+    public void DeleteArrangement(string repo, string name)
     {
-        if (s.Arrangements?.GetValueOrDefault(Key(repo)) is not { } mine || !mine.ContainsKey(name)) return s;
-        Dictionary<string, Dictionary<string, BoardOptions>> all = new(s.Arrangements);
-        Dictionary<string, BoardOptions> left = new(mine);
-        left.Remove(name);
-        if (left.Count == 0) all.Remove(Key(repo)); else all[Key(repo)] = left;
-        return s with { Arrangements = all.Count == 0 ? null : all };
-    });
+        if (!WorkItems.WorkItemsApi.Arrangements(repo).ContainsKey(name)) return;
+        if (WorkItems.WorkItemsApi.ArrangementDeleted(repo, name) is not null) Changed?.Invoke();
+    }
+
+    /// <summary>
+    /// What this computer kept in its settings before it followed the owner becomes events, once: the arrangements saved for <paramref name="repo"/> are written as <c>arrangement-saved</c>, and its hidden work items as <c>hidden</c>
+    /// (<see cref="WorkItems.WorkItemsApi.Hide"/>, so call this where <paramref name="repo"/> is the project the work items API reads). Written, they are cleared from the settings, so the next start has nothing to write.
+    /// An entry of another project stays until that project is opened.
+    /// </summary>
+    public void MigrateToEvents(string repo)
+    {
+        string key = Key(repo);
+        string prefix = key + "#";
+        List<int> hidden = [.. (Current.HiddenItems ?? []).Where(k => k.StartsWith(prefix, StringComparison.Ordinal) && int.TryParse(k.AsSpan(prefix.Length), out _)).Select(k => int.Parse(k[prefix.Length..]))];
+        Dictionary<string, BoardOptions>? arrangements = Current.Arrangements?.GetValueOrDefault(key);
+        if (hidden.Count == 0 && arrangements is not { Count: > 0 }) return;
+        foreach (int id in hidden) WorkItems.WorkItemsApi.Hide(id);   // an item that is gone (or already hidden) has nothing to write; the entry goes either way
+        if (arrangements is { Count: > 0 }) WorkItems.WorkItemsApi.MigrateArrangements(repo, arrangements.ToDictionary(a => a.Key, a => JsonSerializer.Serialize(a.Value, Json)));
+        Apply(s =>
+        {
+            Dictionary<string, Dictionary<string, BoardOptions>>? all = null;
+            if (s.Arrangements is not null) { all = new(s.Arrangements); all.Remove(key); if (all.Count == 0) all = null; }
+            return s with { HiddenItems = Normalise([.. (s.HiddenItems ?? []).Where(k => !k.StartsWith(prefix, StringComparison.Ordinal))]), Arrangements = all };
+        }, log: false);
+    }
 
     public void SaveBoard(string repo, BoardOptions options) =>
         Update(s => s with { Boards = new Dictionary<string, BoardOptions>(s.Boards ?? []) { [Key(repo)] = options } });
@@ -296,21 +313,7 @@ public sealed class SettingsStore
     }
 
     public bool ProjectHidden(string repo) => Current.HiddenProjects?.Contains(Key(repo)) ?? false;
-    private static string ItemKey(string repo, int id) => Key(repo) + "#" + id;
-    public bool ItemHidden(string repo, int id) => Current.HiddenItems?.Contains(ItemKey(repo, id)) ?? false;
-    /// <summary>The numbers of the repository's work items the user hid in the app.</summary>
-    public IReadOnlySet<int> HiddenItemsOf(string repo)
-    {
-        string prefix = Key(repo) + "#";
-        return Current.HiddenItems?.Where(k => k.StartsWith(prefix, StringComparison.Ordinal) && int.TryParse(k.AsSpan(prefix.Length), out _)).Select(k => int.Parse(k[prefix.Length..])).ToHashSet() ?? [];
-    }
-    /// <summary>Hides (or shows again) work items of the repository in the app, in one write; nothing in the repository changes.</summary>
-    public void SetItemsHidden(string repo, IEnumerable<int> ids, bool hidden)
-    {
-        List<string> keys = [.. ids.Select(i => ItemKey(repo, i))];
-        TaskManager.Helpers.UiLog.Action("Settings", hidden ? "Hide" : "Show", string.Join(' ', ids.Select(i => "#wi" + i)));
-        Apply(s => s with { HiddenItems = Normalise([.. (s.HiddenItems ?? []).Where(k => !keys.Contains(k)), .. hidden ? keys : []]) }, log: false);
-    }
+    // A work item is hidden by its own flag and a hidden/shown event (WorkItemsApi.Hide/Unhide), on every computer; the HiddenItems setting only holds what was hidden here before (MigrateToEvents).
     /// <summary>
     /// "Show all hidden": in one write (one <see cref="Changed"/>), the repositories' hidden work items and projects come back, the view's hidden columns, rows and grid columns come back,
     /// and the view's filters (contributor, period, changed, commit) return to their defaults, so nothing is left to keep a work item off the board.
@@ -360,9 +363,11 @@ public sealed class SettingsStore
     {
         (bool ok, string clean, string why) = string.IsNullOrWhiteSpace(dir) ? (true, DefaultPlansDir, "") : Notes.NotesApi.CheckAttachmentsDir(dir);
         if (!ok) return (false, why);
+        string before = PlansDir(repo);
         (bool saved, string message) = WriteProjectKey(repo, PlansKey, clean == DefaultPlansDir && FilesDir(repo) is null ? null : clean);
         if (!saved) return (false, message);
         Update(s => s with { PlansDirs = WithDir(s.PlansDirs, repo, null, DefaultPlansDir) });   // also tells the app, which follows the new folder
+        global::WorkItems.WorkItemsApi.PlansDirSet(repo, before, PlansDir(repo));   // the project's event: every computer that shares the project follows the folder
         return (true, "");
     }
 
@@ -408,9 +413,11 @@ public sealed class SettingsStore
     {
         (bool ok, string clean, string why) = Notes.NotesApi.CheckAttachmentsDir(dir);
         if (!ok) return (false, why);
+        string before = AttachmentsDir(repo);
         (bool saved, string message) = WriteProjectKey(repo, AttachmentsKey, clean == DefaultAttachmentsDir && FilesDir(repo) is null ? null : clean);
         if (!saved) return (false, message);
         Update(s => s with { AttachmentsDirs = WithDir(s.AttachmentsDirs, repo, null, DefaultAttachmentsDir) });   // also tells the app, which follows the new folder
+        global::WorkItems.WorkItemsApi.AttachmentsDirSet(repo, before, AttachmentsDir(repo));   // the project's event: every computer that shares the project follows the folder
         return (true, "");
     }
 

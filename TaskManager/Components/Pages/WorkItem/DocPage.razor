@@ -17,13 +17,22 @@
         <div class="kv"><label>document</label><span class="mono">@Path</span></div>
         <BackButton />
     </div>
-    <div class="desc">@Ui.Markdown(text, Workspace.Root, Path.Contains('/') ? Path[..Path.LastIndexOf('/')] : null)</div>
+    <div class="desc" data-outline>@Ui.Markdown(text, Workspace.Root, Path.Contains('/') ? Path[..Path.LastIndexOf('/')] : null)</div>
 </div>
 
 @code {
     [Parameter] public string Path { get; set; } = "";
 
     private string? text;
+
+    /// <summary>The pane this page sits in (null with one pane): its headings are listed in that pane's side menu.</summary>
+    [CascadingParameter] public Pane? Pane { get; set; }
+
+    public override void Dispose()
+    {
+        Popups.ClearOutline(this);
+        base.Dispose();
+    }
 
     protected override object? LoadKey => Path;
     protected override string? LogTarget => Path;
@@ -35,5 +44,6 @@
         string full = System.IO.Path.GetFullPath(System.IO.Path.Combine(root, Path.Replace('/', System.IO.Path.DirectorySeparatorChar)));
         string prefix = System.IO.Path.GetFullPath(root).TrimEnd(System.IO.Path.DirectorySeparatorChar) + System.IO.Path.DirectorySeparatorChar;
         if (full.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) && File.Exists(full)) text = OpenSpecStoreApi.ReadText(full);
+        Popups.SetOutline(this, Pane, MarkdownOutline.Of(text));
     }
 }

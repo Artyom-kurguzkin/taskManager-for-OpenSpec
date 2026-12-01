@@ -12,7 +12,8 @@ internal static class Feed
     internal static IReadOnlyList<WorklogEntry> Worklog(int id)
     {
         IReadOnlyList<WorkItemEvent> events = WorkItemsApi.GetEvents(id);
-        List<WorklogEntry> feed = [.. events.Select((e, i) => new WorklogEntry(e.At, e.By, e.Kind, e.Text, null, i, 0))];
+        // a note's own add and edits are events for the replay; the worklog shows the note itself, once
+        List<WorklogEntry> feed = [.. events.Select((e, i) => new WorklogEntry(e.At, e.By, e.Kind, e.Text, null, i, 0)).Where(e => e.Kind is not ("note-added" or "note-edited"))];
         feed.AddRange(NotesApi.GetForWorkItem(id).OrderBy(n => n.Id).Select(n => new WorklogEntry(n.Created, n.By, "note", n.Title, n, -1, 0)));
         return [.. feed.Select((f, i) => f with { Order = i }).OrderByDescending(f => f.At).ThenByDescending(f => f.Order)];
     }

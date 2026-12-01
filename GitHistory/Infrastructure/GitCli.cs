@@ -34,6 +34,7 @@ internal static class GitCli
         ProcessStartInfo psi = new("git")
         {
             WorkingDirectory = root, RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, CreateNoWindow = true,
+            StandardOutputEncoding = System.Text.Encoding.UTF8,      // file contents (git show) are UTF-8: the system code page would turn every non-ASCII character into another one when a merge writes them back
         };
         foreach (string a in args) psi.ArgumentList.Add(a);
         try

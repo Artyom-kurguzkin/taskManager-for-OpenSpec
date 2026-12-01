@@ -36,7 +36,8 @@ public sealed record BoardOptions(
     string? ListSwimlane = null,            // the list's subgroups, the same
     IReadOnlyList<StatusMerge>? Merges = null,   // status columns the user said mean the same thing, shown as one column when several projects are open (never written into a project)
     string Commit = "any",                       // the filter: any | uncommitted | a commit's short hash: only the work items whose files that commit (or the work tree) changed
-    IReadOnlyDictionary<string, IReadOnlyList<string>>? Categories = null)   // the filter by category: status | priority | label | feature to the values picked (an item needs one of them for each category); a missing or empty category filters nothing
+    IReadOnlyDictionary<string, IReadOnlyList<string>>? Categories = null,   // the filter by category: status | priority | label | feature to the values picked (an item needs one of them for each category); a missing or empty category filters nothing
+    bool MergesInLogs = false)   // the merges are events in the projects' logs (#wi244), and Merges is what replaying them left: false = Merges is still what an older version saved here, and is written to the logs once
 {
     /// <summary>The options as the list view reads them: its groups and subgroups in place of the board's columns and rows (none until chosen).</summary>
     public BoardOptions ForList() => this with { GroupBy = ListGroupBy ?? BoardModel.NoSwimlane, Swimlane = ListSwimlane ?? BoardModel.NoSwimlane };
@@ -355,6 +356,10 @@ public static class BoardModel
         return columns;
     }
 
+    /// <summary>Whether two sets of merges say the same (they are compared by what they hold, not by instance).</summary>
+    public static bool SameMerges(IReadOnlyList<StatusMerge>? a, IReadOnlyList<StatusMerge>? b) =>
+        (a ?? []).Count == (b ?? []).Count && (a ?? []).Zip(b ?? []).All(t => t.First.Name == t.Second.Name && t.First.Statuses.SequenceEqual(t.Second.Statuses));
+
     /// <summary>The merge a status column stands for (by its name), or null for a plain status.</summary>
     public static StatusMerge? MergeOf(BoardOptions o, string columnKey) => o.Merges?.FirstOrDefault(m => m.Name == columnKey);
 
@@ -469,6 +474,16 @@ public static class BoardModel
         "started" => "Started",
         _ => null,
     };
+
+    /// <summary>
+    /// The fields a view arranges by, so it need not show them again on every item: board and calendar, the columns and rows; list, its groups and subgroups;
+    /// all three, the colour field. Field names as in <see cref="Fields"/>; "none" and empty settings arrange by nothing.
+    /// </summary>
+    public static IReadOnlySet<string> ArrangedFields(BoardOptions o, string view)
+    {
+        BoardOptions arranged = view == "list" ? o.ForList() : o;
+        return new HashSet<string>(new[] { arranged.GroupBy, arranged.Swimlane, o.ColorBy }.Where(f => !string.IsNullOrEmpty(f) && f != NoSwimlane)!);
+    }
 
     /// <summary>The list column that repeats the columns' grouping, or null.</summary>
     public static string? GroupedColumn(BoardOptions o) => FieldColumn(o.GroupBy);

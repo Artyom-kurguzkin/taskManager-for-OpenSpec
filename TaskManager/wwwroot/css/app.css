@@ -1027,6 +1027,17 @@ body.is-splitting { cursor: col-resize; user-select: none; }
   .nav-day:hover .count, .nav-day:focus-visible .count { color: inherit; }
 }
 
+/* outline of the markdown a page shows, in the side menu (#wi243): plain rows indented by heading level; the heading in view is in the accent colour */
+@layer nav {
+  .nav-outline { align-self: stretch; }
+  .nav-outline .nav-h { padding: 0; }
+  .nav-out { display: block; width: 100%; min-height: 24px; padding: 0 6px 0 calc(6px + var(--lv, 0) * 12px); border: 0; border-radius: 8px; background: none; color: var(--ink); font: 500 13px var(--f-body); text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
+  .nav-out:hover, .nav-out:focus-visible { background: var(--hover); color: var(--on-fill); outline: none; }
+  .nav-out.is-cur { color: var(--accent); font-weight: 700; }
+  .nav-out.is-cur:hover, .nav-out.is-cur:focus-visible { color: var(--on-fill); }
+  [data-outline] :is(h1, h2, h3, h4)[id] { scroll-margin-top: 12px; }
+}
+
 /* analytics: the charts view. No frames: each chart is a title row, the drawing and a legend straight on the page. */
 @layer page {
   .an { display: flex; flex-direction: column; gap: var(--s4); padding: 8px 0 var(--s5); }

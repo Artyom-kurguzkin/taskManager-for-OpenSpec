@@ -7,7 +7,7 @@ namespace WorkItems;
 /// tasks.md checkboxes as subtasks, archived changes as Completed. Reads come straight from disk; every write
 /// goes through OpenSpecStore so outside edits are never overwritten. No DI; delegates to Queries/Commands.
 /// </summary>
-public static class WorkItemsApi
+public static partial class WorkItemsApi
 {
     /// <summary>The pinned OpenSpec CLI the app archives with; the agent guide tells agents to validate with the same one.</summary>
     public const string OpenSpecCliVersion = Infrastructure.OpenSpecCli.Version;
@@ -126,6 +126,23 @@ public static class WorkItemsApi
     public static (bool Success, string Message) RenameStatus(string from, string to) => Commands.RenameStatus(from, to);
     /// <summary>Moves a status one place up (-1) or down (+1) in the project's order.</summary>
     public static (bool Success, string Message) MoveStatus(string name, int by) => Commands.MoveStatus(name, by);
+    /// <summary>The project's status changes as its log holds them, oldest first: added, renamed, removed, moved, merged, unmerged (see <see cref="StatusEvent"/>). Every edit above appends one; the board sync carries the log to the other computers.</summary>
+    public static IReadOnlyList<StatusEvent> GetStatusEvents() => Commands.StatusEvents();
+    /// <summary>
+    /// Replays the events other computers wrote (ids not starting with this computer's own) that <paramref name="applied"/> does not name, oldest first, on the project's list. Returns the ids dealt with (the caller remembers them: an event is applied once)
+    /// and whether the list changed. A rename moves the work items as it does when made here; a removed status's items go to the first status.
+    /// </summary>
+    public static (IReadOnlyList<string> Done, bool Changed) ReplayStatusEvents(IReadOnlySet<string> applied) => Commands.ReplayStatusEvents(applied);
+    /// <summary>Once per project and computer: writes the list's difference from the built-in one as events when this computer has written none yet, so statuses set before the log existed are carried too. True when it wrote.</summary>
+    public static bool SeedStatusEvents() => Commands.SeedStatusEvents();
+    /// <summary>Records that the columns (merges or statuses) were folded into one called <paramref name="name"/> standing for <paramref name="statuses"/>; <paramref name="id"/> is the same in every project's log the event is written to.</summary>
+    public static void LogStatusMerge(string id, string name, IReadOnlyList<string> columns, IReadOnlyList<string> statuses) => Commands.LogStatusMerge(id, name, columns, statuses);
+    /// <summary>Records that the merge called <paramref name="name"/> was taken apart.</summary>
+    public static void LogStatusUnmerge(string id, string name) => Commands.LogStatusUnmerge(id, name);
+    /// <summary>A fresh id for an event that goes in several projects' logs.</summary>
+    public static string NewStatusEventId() => Infrastructure.StatusLog.NewId();
+    /// <summary>The merges the events leave when read together (the events of every open project, an id seen twice counts once), in the order they were made.</summary>
+    public static IReadOnlyList<(string Name, IReadOnlyList<string> Statuses)> StatusMergesOf(IEnumerable<StatusEvent> events) => Infrastructure.StatusLog.MergesOf(events);
     /// <summary>How many work items of the open project (hidden ones included) have the status.</summary>
     public static int CountWithStatus(string status) => Commands.CountWithStatus(status);
 
@@ -194,7 +211,8 @@ public static class WorkItemsApi
     public static IReadOnlyList<WorkItemEvent> GetEvents(int id) => WorkItemsModule.Events?.Invoke(id) ?? ReadEvents(id);
 
     /// <summary>The item's events read from events.log now (nothing kept): what the host's cache of events calls when it has to read.</summary>
-    public static IReadOnlyList<WorkItemEvent> ReadEvents(int id) => Queries.Get(id) is { } item ? Infrastructure.EventLog.Read(item.Path) : [];
+    public static IReadOnlyList<WorkItemEvent> ReadEvents(int id) =>
+        Queries.Get(id) is { } item ? [.. Infrastructure.EventLog.Read(item.Path).Where(e => e.Kind is not ("agent-stamped" or "imported"))] : [];   // the stamp every agent call writes is bookkeeping for replay, not a step of the work: the worklog never listed it
 
     /// <summary>Appends one event (now, by the configured actor) to the item's events.log. A blank kind is refused.</summary>
     public static (bool Success, string Message) LogEvent(int id, string kind, string text) => Commands.LogEvent(id, kind, text);
@@ -313,12 +331,31 @@ public static class WorkItemsApi
     public static (bool Success, string Message, int Id) Merge(IReadOnlyList<int> ids) => Commands.Merge(ids);
     /// <summary>Merges the items into one that keeps the title and description of <paramref name="into"/> (one of <paramref name="ids"/>); the others' descriptions become notes on it.</summary>
     public static (bool Success, string Message, int Id) Merge(IReadOnlyList<int> ids, int into) => Commands.Merge(ids, into);
-    /// <summary>"Delete" without data loss: marks x-rtm.hidden so the board skips it; the change folder stays.</summary>
-    public static (bool Success, string Message) Hide(int id) => Commands.Update(id, m => m.Hidden = true);
-    public static (bool Success, string Message) Unhide(int id) => Commands.Update(id, m => m.Hidden = null);
+    /// <summary>"Delete" without data loss: marks x-rtm.hidden so the board skips it; the change folder stays. The hidden event carries the reason when one is given.</summary>
+    public static (bool Success, string Message) Hide(int id, string? reason = null) => Commands.SetHidden(id, true, reason);
+    public static (bool Success, string Message) Unhide(int id) => Commands.SetHidden(id, false);
 
     // ── Lanes (custom sub-categories in board columns) ──
     public static (bool Success, string Message) AddLane(string column, string lane) => Commands.AddLane(column, lane);
     public static (bool Success, string Message) RemoveLane(string column, string lane) => Commands.EditLanes(column, l => l.Remove(lane));
     public static (bool Success, string Message) SetLane(int id, string column, string lane) => Commands.SetLane(id, column, lane);
+
+    // ── The board from its event logs (#wi246): seed, replay, adoption ──
+    /// <summary>
+    /// Writes one <c>imported</c> event per open item, subtask and note of the open project (and one for the project's features, lanes and folders) for what its files hold and no event says yet,
+    /// each with the clock of its log's newest line so any later event wins. Run once per computer after a sync pass that left both sides alike; seeding again writes nothing. Returns how many it wrote.
+    /// </summary>
+    public static int SeedBoardEvents(ReplayHooks? hooks = null) => Projection.Seed.Run(hooks ?? new());
+
+    /// <summary>
+    /// Folds the logs of the open project and makes the files say what they say: fields another computer changed are written (with no new events), fields edited in the files without an event are
+    /// written as events of this computer (<c>src: file</c>). Nothing happens before the seed (<paramref name="memory"/>.Seeded). The memory is updated; the host keeps it.
+    /// </summary>
+    public static BoardReplayResult ReplayBoard(BoardReplayMemory memory, ReplayHooks? hooks = null) => Projection.Replay.Run(memory, hooks ?? new());
+
+    /// <summary>Only the adoption part of <see cref="ReplayBoard"/>: the files edited without an event become events of this computer. Run before a pass, so they go up with it.</summary>
+    public static BoardReplayResult AdoptBoardEdits(BoardReplayMemory memory, ReplayHooks? hooks = null) => Projection.Replay.Run(memory, hooks ?? new(), fromLog: false);
+
+    /// <summary>Until disposed, the commands run from here write their files and no event (a host applying what another computer's events already say).</summary>
+    public static IDisposable Quietly() => Infrastructure.EventLog.Mute();
 }

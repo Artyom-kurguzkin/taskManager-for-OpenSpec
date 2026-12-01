@@ -1,0 +1,16 @@
+schema: spec-driven
+skip_specs: true
+created: 2026-12-01
+x-rtm:
+  id: 241
+  title: Merge conflicts in openspec files are not auto-resolved
+  status: In Review
+  priority: high
+  contributors: [Claude]
+  label: bug
+  started: 2026-12-01
+  moved: 2026-12-01
+  plan: DevResources/plans/merge-conflicts-auto-resolve-2026-12-01.md
+  tests: [{suite: ResolvingGitMergeConflictsTests, test: "A work item's yaml both branches changed is merged field by field with the newer commit winning, staged, and the loss is logged on the item"}, {suite: ResolvingGitMergeConflictsTests, test: 'A plan file both branches added, and one both branches edited, is merged with the newer side winning and staged'}, {suite: ResolvingGitMergeConflictsTests, test: A file one branch deleted and the other edited is kept as edited and staged}, {suite: ResolvingGitMergeConflictsTests, test: "REPO-TASKS.md is written again from the app's own text, and a file outside the board stays for the user; nothing is committed"}, {suite: ResolvingGitMergeConflictsTests, test: "Opening the project in the app resolves a merge already in progress, and a merge that starts while it is open is resolved when git's files change"}]
+  agentBy: Claude
+  agentAt: 2026-12-01T10:02:15

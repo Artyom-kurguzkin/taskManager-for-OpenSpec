@@ -13,4 +13,12 @@ internal static class Commands
         (exit, string output, error) = GitCli.Run(["commit", "-q", "-m", message.Trim(), "--", .. paths]);
         return exit == 0 ? (true, "") : (false, (error + output).Trim() is { Length: > 0 } m ? m : "Nothing to commit");
     }
+
+    internal static (bool Success, string Message) Stage(IReadOnlyList<string> paths)
+    {
+        if (!Queries.IsRepository()) return (false, "Not a git repository");
+        if (paths.Count == 0) return (true, "");
+        (int exit, string _, string error) = GitCli.Run(["add", "--", .. paths]);
+        return exit == 0 ? (true, "") : (false, error.Trim());
+    }
 }

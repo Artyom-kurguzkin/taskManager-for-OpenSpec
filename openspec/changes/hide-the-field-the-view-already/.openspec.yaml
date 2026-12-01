@@ -3,11 +3,12 @@ created: 2026-11-30
 x-rtm:
   id: 240
   title: Hide the field the view already groups or colours by
-  status: In Progress
+  status: In Review
   contributors: [Claude]
   label: enhancement
   started: 2026-11-30
   moved: 2026-11-30
   plan: DevResources/plans/hide-repeated-fields-2026-11-30.md
+  tests: [{suite: HidingRepeatedFieldsTests, test: 'The fields a view arranges by are its columns, rows, groups and colour'}, {suite: HidingRepeatedFieldsTests, test: None and empty settings arrange by nothing}, {suite: HidingRepeatedFieldsTests, test: A list coloured by status has no status column}, {suite: HidingRepeatedFieldsTests, test: A card on a board with status columns shows no status}]
   agentBy: Claude
-  agentAt: 2026-11-30T09:13:47
+  agentAt: 2026-12-01T09:31:04

@@ -1,0 +1,13 @@
+2026-12-01T09:47:26+10:30 | Claude | created | Outline of headings in the side menu for markdown pages
+2026-12-01T09:47:26+10:30 | Claude | status | Backlog -> In Progress
+2026-12-01T09:47:26+10:30 | Claude | description-edited | proposal.md
+2026-12-01T09:47:26+10:30 | Claude | label | none -> feature
+2026-12-01T09:49:11+10:30 | Claude chunk outline | started | Chunk outline started in worktree outline243. Base commit 815f436 (owner's staged work applied cleanly). Reading Ui.Markdown, DocPage, NotePage, SideNav.
+2026-12-01T09:55:06+10:30 | Claude chunk outline | tests-red | ReadingWithAnOutlineTests written against stubs (MarkdownOutline.Of returns empty, no  ids): 2 failed, the side-menu tests hang/abort as expected. Implementing now.
+2026-12-01T10:08:18+10:30 | Claude chunk outline | done | Chunk outline done (branch agent/outline243, base 815f436, last e0dc05f; 3970cdc code+tests, e0dc05f plan+diagram).\nTests: ReadingWithAnOutlineTests 4/4 green; with AddingEntriesFromTheCollapsedMenuTests, SecurityOfConnectedStorageTests, UsingThePagesTests, UsingTheWorklogTests: Passed! - Failed: 0, Passed: 185, Total: 185 (49 s). Full suite not run.\nPages with the outline: DocPage (plans/docs), NotePage, Worklog description (item page). Headings get ids via UseAutoIdentifiers(GitHub) in Ui.Pipeline; MarkdownOutline.Of reads with the same pipeline.\nReal app (hidden desktop, CDP, light+dark): doc with 6 parts + details shows Outline, click on a row scrolls the heading to the top and marks it, scrolling moves the mark; pid exited. Not verified: split window, note and description pages in the real app.
+2026-12-01T10:08:59+10:30 | Claude | status | In Progress -> In Review
+2026-12-01T10:08:59+10:30 | Claude | plan-linked | DevResources/plans/markdown-outline-2026-12-01.md
+2026-12-01T10:08:59+10:30 | Claude | test-linked | ReadingWithAnOutlineTests / The outline lists a markdown text's headings with their level and id
+2026-12-01T10:08:59+10:30 | Claude | test-linked | ReadingWithAnOutlineTests / Heading ids in the rendered page match the outline's
+2026-12-01T10:08:59+10:30 | Claude | test-linked | ReadingWithAnOutlineTests / A note with headings shows an Outline section in the side menu
+2026-12-01T10:08:59+10:30 | Claude | test-linked | ReadingWithAnOutlineTests / A text with fewer than two headings shows no outline

@@ -59,6 +59,8 @@ internal sealed class SyncPlan
     internal List<string> Trashed { get; } = [];
     /// <summary>Copies of local files that a download replaced (in the trash), not files the sync removed.</summary>
     internal List<string> Replaced { get; } = [];
+    /// <summary>See <see cref="SyncReport.ArrivedProjected"/>.</summary>
+    internal List<string> ArrivedProjected { get; } = [];
     /// <summary>Paths the plan left alone because a link on this computer is in the way (the link itself, or something the storage has under it).</summary>
     internal HashSet<string> LinkedPaths { get; } = new(StringComparer.Ordinal);
     internal List<string> SkippedLinks { get; set; } = [];
@@ -74,12 +76,13 @@ internal sealed class SyncPlan
         DeletedHere.RemoveAll(paths.Contains);
         Conflicts.RemoveAll(c => paths.Contains(c.Path));
         Stale.RemoveAll(paths.Contains);
+        ArrivedProjected.RemoveAll(paths.Contains);
     }
 
     internal SyncReport ToReport()
     {
         bool moved = Uploaded.Count + Downloaded.Count + Merged.Count + DeletedHere.Count + DeletedInStorage.Count + Conflicts.Count + BackedUp.Count > 0;
-        return new SyncReport(moved ? SyncOutcome.Synced : SyncOutcome.NothingToDo, null, Uploaded, Downloaded, Merged, DeletedHere, DeletedInStorage, Conflicts, BackedUp, Stale, Trashed, trashFolder: TrashFolder, backupFolder: BackupFolder, replaced: Replaced, skippedLinks: SkippedLinks, tooLarge: [.. TooLarge.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)], settling: [.. Settling.Order(StringComparer.Ordinal)]) { Notes = Notes, WaitingFolders = WaitingFolders, IncompleteFolders = IncompleteFolders };
+        return new SyncReport(moved ? SyncOutcome.Synced : SyncOutcome.NothingToDo, null, Uploaded, Downloaded, Merged, DeletedHere, DeletedInStorage, Conflicts, BackedUp, Stale, Trashed, trashFolder: TrashFolder, backupFolder: BackupFolder, replaced: Replaced, skippedLinks: SkippedLinks, tooLarge: [.. TooLarge.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)], settling: [.. Settling.Order(StringComparer.Ordinal)]) { Notes = Notes, WaitingFolders = WaitingFolders, IncompleteFolders = IncompleteFolders, ArrivedProjected = ArrivedProjected };
     }
 }
 
@@ -125,6 +128,9 @@ internal static class SyncPlanner
             if (AttachmentItem(path) is int item) plan.Notes.Add(new SyncNote(item, "", "put-back-file", $"put back attachment {path[(path.LastIndexOf('/') + 1)..]}: it was missing on {(lacking == FolderSide.Local ? "this computer" : "the storage")} and nothing says it was removed on purpose"));
         }
 
+        // A file the host rebuilds from the event logs after the pass (#wi246): its contents are never merged here.
+        bool IsProjected(string path) => !whole && BoardSync.Merge.FileMerge.KindOf(path) is { } kind && options.Projected.Contains(kind);
+
         ManifestEntry Live(ManifestEntry? current, string hash, string candidate)
         {
             List<string> history = current is null || current.Hash == hash
@@ -152,6 +158,7 @@ internal static class SyncPlanner
             if (r is null || l == r || r == b) continue;                       // nothing to read from the storage, in sync, or only this computer changed it
             if (lf is { Settling: true } && l != b) continue;                  // left for the next pass
             if (l is null && b is not null && whole && options.RemovedOnPurpose is null) continue;                 // deleted here, edited in the storage, whole files: the loop does not read the dropped version
+            if (lf is not null && re!.Projected && IsProjected(path)) continue;                                   // a replaying computer's copy of a file this computer has: never read (see Visit)
             wanted.Add((work.SourceOf(path), r));
         }
         await fetcher.Prefetch(wanted, ct);
@@ -203,6 +210,22 @@ internal static class SyncPlanner
             if (l == r)                                                   // in sync (or gone on both sides)
             {
                 if (lf is not null && !whole) plan.FinalContent[path] = () => lf.Bytes;
+                return;
+            }
+
+            if (lf is not null && r is not null && re!.Projected && IsProjected(path))
+            {
+                // The storage copy differs, and the computer that uploaded it rebuilds it from the event logs, which this pass carries: the logs decide, the copy is NEVER written here (#wi246).
+                // That holds whether or not the storage moved since the last pass: a file the replay (or the app) put back to an earlier content is not "stale" either, so the stale rule
+                // below must not download the old copy over it (the next replay would adopt that copy as a hand edit and undo the change that came by the log: the restored item hidden again).
+                // Unchanged here: left alone, and its old base kept, so the next pass sees the same and does nothing (taking the copy as the base would upload this file back, and the
+                // two computers would trade copies on every pass). Changed here: this computer's file goes up whole, and the replay after the pass writes what the logs say.
+                if (l == b) plan.LinkedPaths.Add(path);
+                else
+                {
+                    Upload(plan, item, lf, Live(re, lf.Hash, SyncClock.Stamp(lf.LastWriteUtc, now, device)), path);
+                    work.Add(item);
+                }
                 return;
             }
 
@@ -314,6 +337,12 @@ internal static class SyncPlanner
         }
 
         await work.Finish();       // followed files are written where they went; edits made here are carried into merged items; notes name the other destination
+        // What this computer uploads of a projected kind says so: another computer that replays the logs does not take it, an older version (which claims nothing) is merged as before.
+        foreach (PlanItem item in plan.Items)
+            if (item is { Upload: not null, NewEntry: { Deleted: false } entry } && IsProjected(item.Path)) entry.Projected = true;
+        // And what this pass writes here from such a copy (only a file this computer did not have, see Visit) is named, so the host's replay writes the logs over it and never adopts it.
+        foreach (string path in plan.Downloaded.Concat(plan.Merged).Distinct(StringComparer.Ordinal))
+            if (remote.TryGetValue(path, out ManifestEntry? arrived) && arrived.Projected && IsProjected(path)) plan.ArrivedProjected.Add(path);
         return plan;
     }
 

@@ -1,0 +1,1133 @@
+{
+ "type": "excalidraw",
+ "version": 2,
+ "source": "repo-tasks",
+ "elements": [
+  {
+   "type": "text",
+   "id": "h0",
+   "x": 20,
+   "y": 20,
+   "text": "1. Action (user)",
+   "originalText": "1. Action (user)",
+   "fontSize": 18,
+   "strokeColor": "#1e1e1e",
+   "width": 158.4,
+   "height": 22.5
+  },
+  {
+   "type": "text",
+   "id": "h1",
+   "x": 340,
+   "y": 20,
+   "text": "2. Where it writes",
+   "originalText": "2. Where it writes",
+   "fontSize": 18,
+   "strokeColor": "#1e1e1e",
+   "width": 178.20000000000002,
+   "height": 22.5
+  },
+  {
+   "type": "text",
+   "id": "h2",
+   "x": 650,
+   "y": 20,
+   "text": "3. Event line?",
+   "originalText": "3. Event line?",
+   "fontSize": 18,
+   "strokeColor": "#1e1e1e",
+   "width": 138.60000000000002,
+   "height": 22.5
+  },
+  {
+   "type": "text",
+   "id": "h3",
+   "x": 880,
+   "y": 20,
+   "text": "4. Sync (board storage)",
+   "originalText": "4. Sync (board storage)",
+   "fontSize": 18,
+   "strokeColor": "#1e1e1e",
+   "width": 227.70000000000002,
+   "height": 22.5
+  },
+  {
+   "type": "text",
+   "id": "h4",
+   "x": 1200,
+   "y": 20,
+   "text": "5. Other computer",
+   "originalText": "5. Other computer",
+   "fontSize": 18,
+   "strokeColor": "#1e1e1e",
+   "width": 168.3,
+   "height": 22.5
+  },
+  {
+   "type": "rectangle",
+   "id": "r1a",
+   "x": 20,
+   "y": 70,
+   "width": 260,
+   "height": 130,
+   "backgroundColor": "#a5d8ff",
+   "strokeColor": "#1e1e1e",
+   "strokeWidth": 1,
+   "roundness": {
+    "type": 3
+   },
+   "boundElements": [
+    {
+     "type": "text",
+     "id": "r1a-label"
+    }
+   ]
+  },
+  {
+   "type": "text",
+   "id": "r1a-label",
+   "containerId": "r1a",
+   "text": "Item edits\ntitle, status, priority, dates, links,\nsubtask add/tick/remove, merge, archive",
+   "originalText": "Item edits\ntitle, status, priority, dates, links,\nsubtask add/tick/remove, merge, archive",
+   "fontSize": 14,
+   "x": -0.15000000000000568,
+   "y": 108.75,
+   "width": 300.3,
+   "height": 52.5,
+   "textAlign": "center",
+   "verticalAlign": "middle",
+   "strokeColor": "#1e1e1e"
+  },
+  {
+   "type": "rectangle",
+   "id": "r1w",
+   "x": 340,
+   "y": 70,
+   "width": 250,
+   "height": 130,
+   "backgroundColor": "#b2f2bb",
+   "strokeColor": "#1e1e1e",
+   "strokeWidth": 1,
+   "roundness": {
+    "type": 3
+   },
+   "boundElements": [
+    {
+     "type": "text",
+     "id": "r1w-label"
+    }
+   ]
+  },
+  {
+   "type": "text",
+   "id": "r1w-label",
+   "containerId": "r1w",
+   "text": "openspec/changes/<item>/\n.openspec.yaml, tasks.md, proposal.md",
+   "originalText": "openspec/changes/<item>/\n.openspec.yaml, tasks.md, proposal.md",
+   "fontSize": 14,
+   "x": 322.54999999999995,
+   "y": 117.5,
+   "width": 284.90000000000003,
+   "height": 35,
+   "textAlign": "center",
+   "verticalAlign": "middle",
+   "strokeColor": "#1e1e1e"
+  },
+  {
+   "type": "rectangle",
+   "id": "r1e",
+   "x": 650,
+   "y": 70,
+   "width": 170,
+   "height": 130,
+   "backgroundColor": "#b2f2bb",
+   "strokeColor": "#1e1e1e",
+   "strokeWidth": 1,
+   "roundness": {
+    "type": 3
+   },
+   "boundElements": [
+    {
+     "type": "text",
+     "id": "r1e-label"
+    }
+   ]
+  },
+  {
+   "type": "text",
+   "id": "r1e-label",
+   "containerId": "r1e",
+   "text": "YES\nworklog line\n(status, title, ...)",
+   "originalText": "YES\nworklog line\n(status, title, ...)",
+   "fontSize": 14,
+   "x": 658,
+   "y": 108.75,
+   "width": 154,
+   "height": 52.5,
+   "textAlign": "center",
+   "verticalAlign": "middle",
+   "strokeColor": "#1e1e1e"
+  },
+  {
+   "type": "rectangle",
+   "id": "r1s",
+   "x": 880,
+   "y": 70,
+   "width": 260,
+   "height": 130,
+   "backgroundColor": "#b2f2bb",
+   "strokeColor": "#1e1e1e",
+   "strokeWidth": 1,
+   "roundness": {
+    "type": 3
+   },
+   "boundElements": [
+    {
+     "type": "text",
+     "id": "r1s-label"
+    }
+   ]
+  },
+  {
+   "type": "text",
+   "id": "r1s-label",
+   "containerId": "r1s",
+   "text": "Walks openspec/changes\nfield-wise 3-way merge of files\nevents.log: union of lines",
+   "originalText": "Walks openspec/changes\nfield-wise 3-way merge of files\nevents.log: union of lines",
+   "fontSize": 14,
+   "x": 890.65,
+   "y": 108.75,
+   "width": 238.70000000000002,
+   "height": 52.5,
+   "textAlign": "center",
+   "verticalAlign": "middle",
+   "strokeColor": "#1e1e1e"
+  },
+  {
+   "type": "rectangle",
+   "id": "r1o",
+   "x": 1200,
+   "y": 70,
+   "width": 250,
+   "height": 130,
+   "backgroundColor": "#fff3bf",
+   "strokeColor": "#1e1e1e",
+   "strokeWidth": 1,
+   "roundness": {
+    "type": 3
+   },
+   "boundElements": [
+    {
+     "type": "text",
+     "id": "r1o-label"
+    }
+   ]
+  },
+  {
+   "type": "text",
+   "id": "r1o-label",
+   "containerId": "r1o",
+   "text": "Files merged.\nEvent shows in worklog,\nis NOT replayed",
+   "originalText": "Files merged.\nEvent shows in worklog,\nis NOT replayed",
+   "fontSize": 14,
+   "x": 1236.45,
+   "y": 108.75,
+   "width": 177.10000000000002,
+   "height": 52.5,
+   "textAlign": "center",
+   "verticalAlign": "middle",
+   "strokeColor": "#1e1e1e"
+  },
+  {
+   "type": "arrow",
+   "id": "r11",
+   "x": 280,
+   "y": 135,
+   "width": 60,
+   "height": 0,
+   "points": [
+    [
+     0,
+     0
+    ],
+    [
+     60,
+     0
+    ]
+   ],
+   "endArrowhead": "arrow",
+   "strokeColor": "#1e1e1e",
+   "strokeWidth": 2
+  },
+  {
+   "type": "arrow",
+   "id": "r12",
+   "x": 590,
+   "y": 135,
+   "width": 60,
+   "height": 0,
+   "points": [
+    [
+     0,
+     0
+    ],
+    [
+     60,
+     0
+    ]
+   ],
+   "endArrowhead": "arrow",
+   "strokeColor": "#1e1e1e",
+   "strokeWidth": 2
+  },
+  {
+   "type": "arrow",
+   "id": "r13",
+   "x": 820,
+   "y": 135,
+   "width": 60,
+   "height": 0,
+   "points": [
+    [
+     0,
+     0
+    ],
+    [
+     60,
+     0
+    ]
+   ],
+   "endArrowhead": "arrow",
+   "strokeColor": "#1e1e1e",
+   "strokeWidth": 2
+  },
+  {
+   "type": "arrow",
+   "id": "r14",
+   "x": 1140,
+   "y": 135,
+   "width": 60,
+   "height": 0,
+   "points": [
+    [
+     0,
+     0
+    ],
+    [
+     60,
+     0
+    ]
+   ],
+   "endArrowhead": "arrow",
+   "strokeColor": "#1e1e1e",
+   "strokeWidth": 2
+  },
+  {
+   "type": "rectangle",
+   "id": "r2a",
+   "x": 20,
+   "y": 240,
+   "width": 260,
+   "height": 130,
+   "backgroundColor": "#a5d8ff",
+   "strokeColor": "#1e1e1e",
+   "strokeWidth": 1,
+   "roundness": {
+    "type": 3
+   },
+   "boundElements": [
+    {
+     "type": "text",
+     "id": "r2a-label"
+    }
+   ]
+  },
+  {
+   "type": "text",
+   "id": "r2a-label",
+   "containerId": "r2a",
+   "text": "Silent item edits\nsubtask text, note create/edit,\nbug resolved, lane, agent hide,\nlink rewrites after a rename",
+   "originalText": "Silent item edits\nsubtask text, note create/edit,\nbug resolved, lane, agent hide,\nlink rewrites after a rename",
+   "fontSize": 14,
+   "x": 30.64999999999999,
+   "y": 270,
+   "width": 238.70000000000002,
+   "height": 70,
+   "textAlign": "center",
+   "verticalAlign": "middle",
+   "strokeColor": "#1e1e1e"
+  },
+  {
+   "type": "rectangle",
+   "id": "r2w",
+   "x": 340,
+   "y": 240,
+   "width": 250,
+   "height": 130,
+   "backgroundColor": "#b2f2bb",
+   "strokeColor": "#1e1e1e",
+   "strokeWidth": 1,
+   "roundness": {
+    "type": 3
+   },
+   "boundElements": [
+    {
+     "type": "text",
+     "id": "r2w-label"
+    }
+   ]
+  },
+  {
+   "type": "text",
+   "id": "r2w-label",
+   "containerId": "r2w",
+   "text": "same files (tasks.md, notes/n*.md,\n.openspec.yaml)",
+   "originalText": "same files (tasks.md, notes/n*.md,\n.openspec.yaml)",
+   "fontSize": 14,
+   "x": 334.1,
+   "y": 287.5,
+   "width": 261.8,
+   "height": 35,
+   "textAlign": "center",
+   "verticalAlign": "middle",
+   "strokeColor": "#1e1e1e"
+  },
+  {
+   "type": "rectangle",
+   "id": "r2e",
+   "x": 650,
+   "y": 240,
+   "width": 170,
+   "height": 130,
+   "backgroundColor": "#ffc9c9",
+   "strokeColor": "#1e1e1e",
+   "strokeWidth": 1,
+   "roundness": {
+    "type": 3
+   },
+   "boundElements": [
+    {
+     "type": "text",
+     "id": "r2e-label"
+    }
+   ]
+  },
+  {
+   "type": "text",
+   "id": "r2e-label",
+   "containerId": "r2e",
+   "text": "NO event\n(no worklog trace)",
+   "originalText": "NO event\n(no worklog trace)",
+   "fontSize": 14,
+   "x": 665.7,
+   "y": 287.5,
+   "width": 138.60000000000002,
+   "height": 35,
+   "textAlign": "center",
+   "verticalAlign": "middle",
+   "strokeColor": "#1e1e1e"
+  },
+  {
+   "type": "rectangle",
+   "id": "r2s",
+   "x": 880,
+   "y": 240,
+   "width": 260,
+   "height": 130,
+   "backgroundColor": "#fff3bf",
+   "strokeColor": "#1e1e1e",
+   "strokeWidth": 1,
+   "roundness": {
+    "type": 3
+   },
+   "boundElements": [
+    {
+     "type": "text",
+     "id": "r2s-label"
+    }
+   ]
+  },
+  {
+   "type": "text",
+   "id": "r2s-label",
+   "containerId": "r2s",
+   "text": "Files still carried by the\nfile merge; a note DELETE\nis not explained and\nwould be put back",
+   "originalText": "Files still carried by the\nfile merge; a note DELETE\nis not explained and\nwould be put back",
+   "fontSize": 14,
+   "x": 909.9,
+   "y": 270,
+   "width": 200.20000000000002,
+   "height": 70,
+   "textAlign": "center",
+   "verticalAlign": "middle",
+   "strokeColor": "#1e1e1e"
+  },
+  {
+   "type": "rectangle",
+   "id": "r2o",
+   "x": 1200,
+   "y": 240,
+   "width": 250,
+   "height": 130,
+   "backgroundColor": "#fff3bf",
+   "strokeColor": "#1e1e1e",
+   "strokeWidth": 1,
+   "roundness": {
+    "type": 3
+   },
+   "boundElements": [
+    {
+     "type": "text",
+     "id": "r2o-label"
+    }
+   ]
+  },
+  {
+   "type": "text",
+   "id": "r2o-label",
+   "containerId": "r2o",
+   "text": "Shows up, nobody can tell\nwhen or by whom",
+   "originalText": "Shows up, nobody can tell\nwhen or by whom",
+   "fontSize": 14,
+   "x": 1228.75,
+   "y": 287.5,
+   "width": 192.50000000000003,
+   "height": 35,
+   "textAlign": "center",
+   "verticalAlign": "middle",
+   "strokeColor": "#1e1e1e"
+  },
+  {
+   "type": "arrow",
+   "id": "r21",
+   "x": 280,
+   "y": 305,
+   "width": 60,
+   "height": 0,
+   "points": [
+    [
+     0,
+     0
+    ],
+    [
+     60,
+     0
+    ]
+   ],
+   "endArrowhead": "arrow",
+   "strokeColor": "#1e1e1e",
+   "strokeWidth": 2
+  },
+  {
+   "type": "arrow",
+   "id": "r22",
+   "x": 590,
+   "y": 305,
+   "width": 60,
+   "height": 0,
+   "points": [
+    [
+     0,
+     0
+    ],
+    [
+     60,
+     0
+    ]
+   ],
+   "endArrowhead": "arrow",
+   "strokeColor": "#1e1e1e",
+   "strokeWidth": 2
+  },
+  {
+   "type": "arrow",
+   "id": "r23",
+   "x": 820,
+   "y": 305,
+   "width": 60,
+   "height": 0,
+   "points": [
+    [
+     0,
+     0
+    ],
+    [
+     60,
+     0
+    ]
+   ],
+   "endArrowhead": "arrow",
+   "strokeColor": "#1e1e1e",
+   "strokeWidth": 2
+  },
+  {
+   "type": "arrow",
+   "id": "r24",
+   "x": 1140,
+   "y": 305,
+   "width": 60,
+   "height": 0,
+   "points": [
+    [
+     0,
+     0
+    ],
+    [
+     60,
+     0
+    ]
+   ],
+   "endArrowhead": "arrow",
+   "strokeColor": "#1e1e1e",
+   "strokeWidth": 2
+  },
+  {
+   "type": "rectangle",
+   "id": "r3a",
+   "x": 20,
+   "y": 410,
+   "width": 260,
+   "height": 130,
+   "backgroundColor": "#a5d8ff",
+   "strokeColor": "#1e1e1e",
+   "strokeWidth": 1,
+   "roundness": {
+    "type": 3
+   },
+   "boundElements": [
+    {
+     "type": "text",
+     "id": "r3a-label"
+    }
+   ]
+  },
+  {
+   "type": "text",
+   "id": "r3a-label",
+   "containerId": "r3a",
+   "text": "Project settings\nstatuses, features, lanes, plans /\nattachments folder, storage address",
+   "originalText": "Project settings\nstatuses, features, lanes, plans /\nattachments folder, storage address",
+   "fontSize": 14,
+   "x": 15.25,
+   "y": 448.75,
+   "width": 269.5,
+   "height": 52.5,
+   "textAlign": "center",
+   "verticalAlign": "middle",
+   "strokeColor": "#1e1e1e"
+  },
+  {
+   "type": "rectangle",
+   "id": "r3w",
+   "x": 340,
+   "y": 410,
+   "width": 250,
+   "height": 130,
+   "backgroundColor": "#fff3bf",
+   "strokeColor": "#1e1e1e",
+   "strokeWidth": 1,
+   "roundness": {
+    "type": 3
+   },
+   "boundElements": [
+    {
+     "type": "text",
+     "id": "r3w-label"
+    }
+   ]
+  },
+  {
+   "type": "text",
+   "id": "r3w-label",
+   "containerId": "r3w",
+   "text": "openspec/config.yaml\nopenspec/specs/**",
+   "originalText": "openspec/config.yaml\nopenspec/specs/**",
+   "fontSize": 14,
+   "x": 388,
+   "y": 457.5,
+   "width": 154,
+   "height": 35,
+   "textAlign": "center",
+   "verticalAlign": "middle",
+   "strokeColor": "#1e1e1e"
+  },
+  {
+   "type": "rectangle",
+   "id": "r3e",
+   "x": 650,
+   "y": 410,
+   "width": 170,
+   "height": 130,
+   "backgroundColor": "#ffc9c9",
+   "strokeColor": "#1e1e1e",
+   "strokeWidth": 1,
+   "roundness": {
+    "type": 3
+   },
+   "boundElements": [
+    {
+     "type": "text",
+     "id": "r3e-label"
+    }
+   ]
+  },
+  {
+   "type": "text",
+   "id": "r3e-label",
+   "containerId": "r3e",
+   "text": "NO event\n(#244 adds one\nfor statuses)",
+   "originalText": "NO event\n(#244 adds one\nfor statuses)",
+   "fontSize": 14,
+   "x": 681.1,
+   "y": 448.75,
+   "width": 107.80000000000001,
+   "height": 52.5,
+   "textAlign": "center",
+   "verticalAlign": "middle",
+   "strokeColor": "#1e1e1e"
+  },
+  {
+   "type": "rectangle",
+   "id": "r3s",
+   "x": 880,
+   "y": 410,
+   "width": 260,
+   "height": 130,
+   "backgroundColor": "#ffc9c9",
+   "strokeColor": "#1e1e1e",
+   "strokeWidth": 1,
+   "roundness": {
+    "type": 3
+   },
+   "boundElements": [
+    {
+     "type": "text",
+     "id": "r3s-label"
+    }
+   ]
+  },
+  {
+   "type": "text",
+   "id": "r3s-label",
+   "containerId": "r3s",
+   "text": "NOT walked: only\nopenspec/changes and the\nattachments folder are synced",
+   "originalText": "NOT walked: only\nopenspec/changes and the\nattachments folder are synced",
+   "fontSize": 14,
+   "x": 898.35,
+   "y": 448.75,
+   "width": 223.3,
+   "height": 52.5,
+   "textAlign": "center",
+   "verticalAlign": "middle",
+   "strokeColor": "#1e1e1e"
+  },
+  {
+   "type": "rectangle",
+   "id": "r3o",
+   "x": 1200,
+   "y": 410,
+   "width": 250,
+   "height": 130,
+   "backgroundColor": "#ffc9c9",
+   "strokeColor": "#1e1e1e",
+   "strokeWidth": 1,
+   "roundness": {
+    "type": 3
+   },
+   "boundElements": [
+    {
+     "type": "text",
+     "id": "r3o-label"
+    }
+   ]
+  },
+  {
+   "type": "text",
+   "id": "r3o-label",
+   "containerId": "r3o",
+   "text": "NEVER ARRIVES\n(unless the owner commits\nand pulls it with git)",
+   "originalText": "NEVER ARRIVES\n(unless the owner commits\nand pulls it with git)",
+   "fontSize": 14,
+   "x": 1228.75,
+   "y": 448.75,
+   "width": 192.50000000000003,
+   "height": 52.5,
+   "textAlign": "center",
+   "verticalAlign": "middle",
+   "strokeColor": "#1e1e1e"
+  },
+  {
+   "type": "arrow",
+   "id": "r31",
+   "x": 280,
+   "y": 475,
+   "width": 60,
+   "height": 0,
+   "points": [
+    [
+     0,
+     0
+    ],
+    [
+     60,
+     0
+    ]
+   ],
+   "endArrowhead": "arrow",
+   "strokeColor": "#1e1e1e",
+   "strokeWidth": 2
+  },
+  {
+   "type": "arrow",
+   "id": "r32",
+   "x": 590,
+   "y": 475,
+   "width": 60,
+   "height": 0,
+   "points": [
+    [
+     0,
+     0
+    ],
+    [
+     60,
+     0
+    ]
+   ],
+   "endArrowhead": "arrow",
+   "strokeColor": "#1e1e1e",
+   "strokeWidth": 2
+  },
+  {
+   "type": "arrow",
+   "id": "r33",
+   "x": 820,
+   "y": 475,
+   "width": 60,
+   "height": 0,
+   "points": [
+    [
+     0,
+     0
+    ],
+    [
+     60,
+     0
+    ]
+   ],
+   "endArrowhead": "arrow",
+   "strokeColor": "#1e1e1e",
+   "strokeWidth": 2
+  },
+  {
+   "type": "arrow",
+   "id": "r34",
+   "x": 1140,
+   "y": 475,
+   "width": 60,
+   "height": 0,
+   "points": [
+    [
+     0,
+     0
+    ],
+    [
+     60,
+     0
+    ]
+   ],
+   "endArrowhead": "arrow",
+   "strokeColor": "#e03131",
+   "strokeWidth": 2,
+   "strokeStyle": "dashed"
+  },
+  {
+   "type": "rectangle",
+   "id": "r4a",
+   "x": 20,
+   "y": 580,
+   "width": 260,
+   "height": 130,
+   "backgroundColor": "#a5d8ff",
+   "strokeColor": "#1e1e1e",
+   "strokeWidth": 1,
+   "roundness": {
+    "type": 3
+   },
+   "boundElements": [
+    {
+     "type": "text",
+     "id": "r4a-label"
+    }
+   ]
+  },
+  {
+   "type": "text",
+   "id": "r4a-label",
+   "containerId": "r4a",
+   "text": "View choices\nhide an item, my order, status merges,\nsaved arrangements, filters, widths",
+   "originalText": "View choices\nhide an item, my order, status merges,\nsaved arrangements, filters, widths",
+   "fontSize": 14,
+   "x": 3.6999999999999886,
+   "y": 618.75,
+   "width": 292.6,
+   "height": 52.5,
+   "textAlign": "center",
+   "verticalAlign": "middle",
+   "strokeColor": "#1e1e1e"
+  },
+  {
+   "type": "rectangle",
+   "id": "r4w",
+   "x": 340,
+   "y": 580,
+   "width": 250,
+   "height": 130,
+   "backgroundColor": "#e5dbff",
+   "strokeColor": "#1e1e1e",
+   "strokeWidth": 1,
+   "roundness": {
+    "type": 3
+   },
+   "boundElements": [
+    {
+     "type": "text",
+     "id": "r4w-label"
+    }
+   ]
+  },
+  {
+   "type": "text",
+   "id": "r4w-label",
+   "containerId": "r4w",
+   "text": "this computer's settings.json\n(AppData, never in the repo)",
+   "originalText": "this computer's settings.json\n(AppData, never in the repo)",
+   "fontSize": 14,
+   "x": 353.35,
+   "y": 627.5,
+   "width": 223.3,
+   "height": 35,
+   "textAlign": "center",
+   "verticalAlign": "middle",
+   "strokeColor": "#1e1e1e"
+  },
+  {
+   "type": "rectangle",
+   "id": "r4e",
+   "x": 650,
+   "y": 580,
+   "width": 170,
+   "height": 130,
+   "backgroundColor": "#fff3bf",
+   "strokeColor": "#1e1e1e",
+   "strokeWidth": 1,
+   "roundness": {
+    "type": 3
+   },
+   "boundElements": [
+    {
+     "type": "text",
+     "id": "r4e-label"
+    }
+   ]
+  },
+  {
+   "type": "text",
+   "id": "r4e-label",
+   "containerId": "r4e",
+   "text": "NO event\n(on purpose,\nview options)",
+   "originalText": "NO event\n(on purpose,\nview options)",
+   "fontSize": 14,
+   "x": 684.95,
+   "y": 618.75,
+   "width": 100.10000000000001,
+   "height": 52.5,
+   "textAlign": "center",
+   "verticalAlign": "middle",
+   "strokeColor": "#1e1e1e"
+  },
+  {
+   "type": "rectangle",
+   "id": "r4s",
+   "x": 880,
+   "y": 580,
+   "width": 260,
+   "height": 130,
+   "backgroundColor": "#e5dbff",
+   "strokeColor": "#1e1e1e",
+   "strokeWidth": 1,
+   "roundness": {
+    "type": 3
+   },
+   "boundElements": [
+    {
+     "type": "text",
+     "id": "r4s-label"
+    }
+   ]
+  },
+  {
+   "type": "text",
+   "id": "r4s-label",
+   "containerId": "r4s",
+   "text": "Not carried,\nnot meant to be",
+   "originalText": "Not carried,\nnot meant to be",
+   "fontSize": 14,
+   "x": 952.25,
+   "y": 627.5,
+   "width": 115.50000000000001,
+   "height": 35,
+   "textAlign": "center",
+   "verticalAlign": "middle",
+   "strokeColor": "#1e1e1e"
+  },
+  {
+   "type": "rectangle",
+   "id": "r4o",
+   "x": 1200,
+   "y": 580,
+   "width": 250,
+   "height": 130,
+   "backgroundColor": "#fff3bf",
+   "strokeColor": "#1e1e1e",
+   "strokeWidth": 1,
+   "roundness": {
+    "type": 3
+   },
+   "boundElements": [
+    {
+     "type": "text",
+     "id": "r4o-label"
+    }
+   ]
+  },
+  {
+   "type": "text",
+   "id": "r4o-label",
+   "containerId": "r4o",
+   "text": "Own settings.\nHide and my order: owner may\nexpect them to follow",
+   "originalText": "Own settings.\nHide and my order: owner may\nexpect them to follow",
+   "fontSize": 14,
+   "x": 1217.2,
+   "y": 618.75,
+   "width": 215.60000000000002,
+   "height": 52.5,
+   "textAlign": "center",
+   "verticalAlign": "middle",
+   "strokeColor": "#1e1e1e"
+  },
+  {
+   "type": "arrow",
+   "id": "r41",
+   "x": 280,
+   "y": 645,
+   "width": 60,
+   "height": 0,
+   "points": [
+    [
+     0,
+     0
+    ],
+    [
+     60,
+     0
+    ]
+   ],
+   "endArrowhead": "arrow",
+   "strokeColor": "#1e1e1e",
+   "strokeWidth": 2
+  },
+  {
+   "type": "arrow",
+   "id": "r42",
+   "x": 590,
+   "y": 645,
+   "width": 60,
+   "height": 0,
+   "points": [
+    [
+     0,
+     0
+    ],
+    [
+     60,
+     0
+    ]
+   ],
+   "endArrowhead": "arrow",
+   "strokeColor": "#1e1e1e",
+   "strokeWidth": 2
+  },
+  {
+   "type": "arrow",
+   "id": "r43",
+   "x": 820,
+   "y": 645,
+   "width": 60,
+   "height": 0,
+   "points": [
+    [
+     0,
+     0
+    ],
+    [
+     60,
+     0
+    ]
+   ],
+   "endArrowhead": "arrow",
+   "strokeColor": "#1e1e1e",
+   "strokeWidth": 2
+  },
+  {
+   "type": "arrow",
+   "id": "r44",
+   "x": 1140,
+   "y": 645,
+   "width": 60,
+   "height": 0,
+   "points": [
+    [
+     0,
+     0
+    ],
+    [
+     60,
+     0
+    ]
+   ],
+   "endArrowhead": "arrow",
+   "strokeColor": "#e03131",
+   "strokeWidth": 2,
+   "strokeStyle": "dashed"
+  },
+  {
+   "type": "text",
+   "id": "n3",
+   "x": 20,
+   "y": 730,
+   "text": "Red = the chain breaks: the change never reaches the other computer. Yellow = reaches it without a replayable event, or by choice.",
+   "originalText": "Red = the chain breaks: the change never reaches the other computer. Yellow = reaches it without a replayable event, or by choice.",
+   "fontSize": 14,
+   "strokeColor": "#e03131",
+   "width": 1001.0000000000001,
+   "height": 17.5
+  },
+  {
+   "type": "text",
+   "id": "title",
+   "x": 20,
+   "y": -20,
+   "text": "A change must be an event: action -> event -> sync -> replay (today the sync carries files, not events)",
+   "originalText": "A change must be an event: action -> event -> sync -> replay (today the sync carries files, not events)",
+   "fontSize": 16,
+   "strokeColor": "#1e1e1e",
+   "width": 906.4000000000001,
+   "height": 20
+  }
+ ],
+ "appState": {
+  "viewBackgroundColor": "#ffffff"
+ },
+ "files": {}
+}

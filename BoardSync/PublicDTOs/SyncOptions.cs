@@ -29,4 +29,15 @@ public sealed record SyncOptions(
 {
     /// <summary>The settle window a host passes: ten seconds.</summary>
     public static readonly TimeSpan DefaultSettleWindow = TimeSpan.FromSeconds(10);
+
+    /// <summary>Every kind of file the event logs decide: what a host that replays the logs passes (#wi246: replay writes the item files right away, for every kind).</summary>
+    public static readonly IReadOnlySet<ProjectedFile> EveryProjectedFile = new HashSet<ProjectedFile>(Enum.GetValues<ProjectedFile>());
+
+    /// <summary>
+    /// The kinds of change-folder file the host rebuilds from the event logs after every pass (#wi246). For such a file the sync never merges contents: the storage copy is carried (a new
+    /// computer and an older version still get the file), but a copy another computer uploaded with this claim changes nothing here, and a local change goes up whole. A copy uploaded without
+    /// the claim (an older version of the app, or a host with the kind turned off) is merged as before, so the host can adopt it as an event. Empty (the default of the record): every file
+    /// is merged, for a caller that does not replay; the app passes <see cref="EveryProjectedFile"/>. Turning a kind off is a safety valve, not a setting. Ignored with <see cref="WholeFilesOnly"/>.
+    /// </summary>
+    public IReadOnlySet<ProjectedFile> Projected { get; init; } = new HashSet<ProjectedFile>();
 }

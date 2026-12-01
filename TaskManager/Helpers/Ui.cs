@@ -206,7 +206,7 @@ public static class Ui
     /// address (javascript:, data:, file:, \\host\share, //host) is plain text. An image is an image only when this app itself inlined a file of the repository
     /// (<see cref="ImageSrc"/>); any other image is a link to its address with its alt text, so rendering a note never fetches anything.
     /// </summary>
-    public static readonly Markdig.MarkdownPipeline Pipeline = new Markdig.MarkdownPipelineBuilder().DisableHtml().UseEmphasisExtras().UseTaskLists().UsePipeTables().UseAutoLinks().Use<SafeLinks>().Build();   // plans carry tables and bare links
+    public static readonly Markdig.MarkdownPipeline Pipeline = new Markdig.MarkdownPipelineBuilder().DisableHtml().UseEmphasisExtras().UseTaskLists().UsePipeTables().UseAutoLinks().UseAutoIdentifiers(Markdig.Extensions.AutoIdentifiers.AutoIdentifierOptions.GitHub).Use<SafeLinks>().Build();   // plans carry tables and bare links
 
     /// <summary>The marker on a link whose image this app inlined from a file of the repository: the only image that is rendered as one.</summary>
     private static readonly object InlinedImage = new();

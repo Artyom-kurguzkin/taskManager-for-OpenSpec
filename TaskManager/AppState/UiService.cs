@@ -1,3 +1,5 @@
+using TaskManager.Helpers;
+
 namespace TaskManager.AppState;
 
 public enum ToastKind { Info, Success, Warning }
@@ -229,6 +231,45 @@ public sealed class UiService
         w.People = people;
         if (w.Filter.Who != "all" && !people.Contains(w.Filter.Who)) w.Filter = w.Filter with { Who = "all" };   // that person is not in this item's feed
         WorklogChanged?.Invoke();
+    }
+
+    // ── The outline: the headings of the markdown a page shows, listed in the side menu (#wi243) ──
+
+    /// <summary>Fired when the headings the side menu lists change (a page shows other text); a change of the active pane comes through the panes' own event.</summary>
+    public event Action? OutlineChanged;
+
+    /// <summary>Fewer headings than this are not worth a menu section.</summary>
+    public const int MinOutlineHeadings = 2;
+
+    private sealed record OutlineState(object Owner, Pane? Pane, IReadOnlyList<OutlineEntry> Entries);
+
+    private readonly List<OutlineState> outlines = [];
+
+    /// <summary>The headings of the page in the active pane (one with no pane counts for whichever is active); empty with fewer than <see cref="MinOutlineHeadings"/>.</summary>
+    public IReadOnlyList<OutlineEntry> Outline
+    {
+        get
+        {
+            OutlineState? s = outlines.FirstOrDefault(o => o.Pane == Panes.Active) ?? outlines.FirstOrDefault(o => o.Pane is null);
+            return s is { } && s.Entries.Count >= MinOutlineHeadings ? s.Entries : [];
+        }
+    }
+
+    /// <summary>A page (the <paramref name="owner"/>) in <paramref name="pane"/> shows markdown with these headings; replaces what the pane's page listed before.</summary>
+    public void SetOutline(object owner, Pane? pane, IReadOnlyList<OutlineEntry> entries)
+    {
+        OutlineState? before = outlines.FirstOrDefault(o => o.Pane == pane);
+        if (before is not null && ReferenceEquals(before.Owner, owner) && before.Entries.SequenceEqual(entries)) return;
+        if (before is null && entries.Count == 0) return;
+        if (before is not null) outlines.Remove(before);
+        if (entries.Count > 0) outlines.Add(new OutlineState(owner, pane, entries));
+        OutlineChanged?.Invoke();
+    }
+
+    /// <summary>The page leaves; what it listed goes, unless another page has taken over its pane since.</summary>
+    public void ClearOutline(object owner)
+    {
+        if (outlines.RemoveAll(o => ReferenceEquals(o.Owner, owner)) > 0) OutlineChanged?.Invoke();
     }
 
     public DialogRequest? Dialog { get; private set; }

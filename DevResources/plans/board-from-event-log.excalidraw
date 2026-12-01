@@ -1,0 +1,610 @@
+{
+ "type": "excalidraw",
+ "version": 2,
+ "source": "repo-tasks",
+ "elements": [
+  {
+   "type": "text",
+   "id": "t0",
+   "x": 20,
+   "y": 10,
+   "text": "One change, two computers: the log is the truth, the files are what replaying it leaves",
+   "fontSize": 18,
+   "strokeColor": "#1e1e1e",
+   "width": 861.3000000000001,
+   "height": 22.5
+  },
+  {
+   "type": "text",
+   "id": "t1",
+   "x": 20,
+   "y": 50,
+   "text": "Computer A",
+   "fontSize": 16,
+   "strokeColor": "#1971c2",
+   "width": 88,
+   "height": 20
+  },
+  {
+   "type": "rectangle",
+   "id": "b2",
+   "x": 20,
+   "y": 80,
+   "width": 250,
+   "height": 100,
+   "backgroundColor": "#fff3bf",
+   "roundness": {
+    "type": 3
+   },
+   "boundElements": [
+    {
+     "type": "text",
+     "id": "b2-label"
+    }
+   ]
+  },
+  {
+   "type": "text",
+   "id": "b2-label",
+   "containerId": "b2",
+   "text": "Action\nrename a title, add a note,\nhide an item, add a feature\n(app, MCP agent or CLI)",
+   "originalText": "Action\nrename a title, add a note,\nhide an item, add a feature\n(app, MCP agent or CLI)",
+   "fontSize": 14,
+   "x": 41.05,
+   "y": 95,
+   "width": 207.9,
+   "height": 70,
+   "textAlign": "center",
+   "verticalAlign": "middle",
+   "strokeColor": "#1e1e1e"
+  },
+  {
+   "type": "arrow",
+   "id": "a3",
+   "x": 270,
+   "y": 130,
+   "width": 40,
+   "height": 0,
+   "points": [
+    [
+     0,
+     0
+    ],
+    [
+     40,
+     0
+    ]
+   ],
+   "endArrowhead": "arrow",
+   "strokeColor": "#1e1e1e"
+  },
+  {
+   "type": "rectangle",
+   "id": "b4",
+   "x": 310,
+   "y": 80,
+   "width": 250,
+   "height": 100,
+   "backgroundColor": "#d3f9d8",
+   "roundness": {
+    "type": 3
+   },
+   "boundElements": [
+    {
+     "type": "text",
+     "id": "b4-label"
+    }
+   ]
+  },
+  {
+   "type": "text",
+   "id": "b4-label",
+   "containerId": "b4",
+   "text": "Event (one JSON line)\nid = origin + random\nclock = time/counter/origin\nkind, target, fields",
+   "originalText": "Event (one JSON line)\nid = origin + random\nclock = time/counter/origin\nkind, target, fields",
+   "fontSize": 14,
+   "x": 331.05,
+   "y": 95,
+   "width": 207.9,
+   "height": 70,
+   "textAlign": "center",
+   "verticalAlign": "middle",
+   "strokeColor": "#1e1e1e"
+  },
+  {
+   "type": "arrow",
+   "id": "a5",
+   "x": 560,
+   "y": 130,
+   "width": 40,
+   "height": 0,
+   "points": [
+    [
+     0,
+     0
+    ],
+    [
+     40,
+     0
+    ]
+   ],
+   "endArrowhead": "arrow",
+   "strokeColor": "#1e1e1e",
+   "boundElements": [
+    {
+     "type": "text",
+     "id": "a5-label"
+    }
+   ]
+  },
+  {
+   "type": "text",
+   "id": "a5-label",
+   "containerId": "a5",
+   "text": "append",
+   "originalText": "append",
+   "fontSize": 12,
+   "x": 560.2,
+   "y": 122.5,
+   "width": 39.6,
+   "height": 15,
+   "textAlign": "center",
+   "verticalAlign": "middle",
+   "strokeColor": "#1e1e1e"
+  },
+  {
+   "type": "rectangle",
+   "id": "b6",
+   "x": 600,
+   "y": 80,
+   "width": 250,
+   "height": 100,
+   "backgroundColor": "#d3f9d8",
+   "roundness": {
+    "type": 3
+   },
+   "boundElements": [
+    {
+     "type": "text",
+     "id": "b6-label"
+    }
+   ]
+  },
+  {
+   "type": "text",
+   "id": "b6-label",
+   "containerId": "b6",
+   "text": "Logs in openspec/changes\n<item>/events.log: item events\nevents.log: project events\n(#244's log, same format)",
+   "originalText": "Logs in openspec/changes\n<item>/events.log: item events\nevents.log: project events\n(#244's log, same format)",
+   "fontSize": 14,
+   "x": 609.5,
+   "y": 95,
+   "width": 231.00000000000003,
+   "height": 70,
+   "textAlign": "center",
+   "verticalAlign": "middle",
+   "strokeColor": "#1e1e1e"
+  },
+  {
+   "type": "arrow",
+   "id": "a7",
+   "x": 850,
+   "y": 130,
+   "width": 40,
+   "height": 0,
+   "points": [
+    [
+     0,
+     0
+    ],
+    [
+     40,
+     0
+    ]
+   ],
+   "endArrowhead": "arrow",
+   "strokeColor": "#1e1e1e"
+  },
+  {
+   "type": "rectangle",
+   "id": "b8",
+   "x": 890,
+   "y": 80,
+   "width": 250,
+   "height": 100,
+   "backgroundColor": "#e7f5ff",
+   "roundness": {
+    "type": 3
+   },
+   "boundElements": [
+    {
+     "type": "text",
+     "id": "b8-label"
+    }
+   ]
+  },
+  {
+   "type": "text",
+   "id": "b8-label",
+   "containerId": "b8",
+   "text": "Files on A\n.openspec.yaml, tasks.md,\nnotes, config.yaml\n(written by the same step)",
+   "originalText": "Files on A\n.openspec.yaml, tasks.md,\nnotes, config.yaml\n(written by the same step)",
+   "fontSize": 14,
+   "x": 914.9,
+   "y": 95,
+   "width": 200.20000000000002,
+   "height": 70,
+   "textAlign": "center",
+   "verticalAlign": "middle",
+   "strokeColor": "#1e1e1e"
+  },
+  {
+   "type": "arrow",
+   "id": "a9",
+   "x": 725,
+   "y": 180,
+   "width": 0,
+   "height": 90,
+   "points": [
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     90
+    ]
+   ],
+   "endArrowhead": "arrow",
+   "strokeColor": "#1e1e1e",
+   "boundElements": [
+    {
+     "type": "text",
+     "id": "a9-label"
+    }
+   ]
+  },
+  {
+   "type": "text",
+   "id": "a9-label",
+   "containerId": "a9",
+   "text": "sync: lines\nunion, once",
+   "originalText": "sync: lines\nunion, once",
+   "fontSize": 12,
+   "x": 688.7,
+   "y": 210,
+   "width": 72.60000000000001,
+   "height": 30,
+   "textAlign": "center",
+   "verticalAlign": "middle",
+   "strokeColor": "#1e1e1e"
+  },
+  {
+   "type": "rectangle",
+   "id": "b10",
+   "x": 600,
+   "y": 270,
+   "width": 250,
+   "height": 80,
+   "backgroundColor": "#e9ecef",
+   "roundness": {
+    "type": 3
+   },
+   "boundElements": [
+    {
+     "type": "text",
+     "id": "b10-label"
+    }
+   ]
+  },
+  {
+   "type": "text",
+   "id": "b10-label",
+   "containerId": "b10",
+   "text": "Board storage (R2 / folder)\ncarries the logs\n(+ attachment bytes)",
+   "originalText": "Board storage (R2 / folder)\ncarries the logs\n(+ attachment bytes)",
+   "fontSize": 14,
+   "x": 621.05,
+   "y": 283.75,
+   "width": 207.9,
+   "height": 52.5,
+   "textAlign": "center",
+   "verticalAlign": "middle",
+   "strokeColor": "#1e1e1e"
+  },
+  {
+   "type": "arrow",
+   "id": "a11",
+   "x": 725,
+   "y": 350,
+   "width": 0,
+   "height": 90,
+   "points": [
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     90
+    ]
+   ],
+   "endArrowhead": "arrow",
+   "strokeColor": "#1e1e1e"
+  },
+  {
+   "type": "rectangle",
+   "id": "b12",
+   "x": 890,
+   "y": 270,
+   "width": 250,
+   "height": 80,
+   "backgroundColor": "#f1f3f5",
+   "roundness": {
+    "type": 3
+   },
+   "boundElements": [
+    {
+     "type": "text",
+     "id": "b12-label"
+    }
+   ]
+  },
+  {
+   "type": "text",
+   "id": "b12-label",
+   "containerId": "b12",
+   "text": "git: commits files + logs\na file changed with no event\nis adopted as an event",
+   "originalText": "git: commits files + logs\na file changed with no event\nis adopted as an event",
+   "fontSize": 14,
+   "x": 907.2,
+   "y": 283.75,
+   "width": 215.60000000000002,
+   "height": 52.5,
+   "textAlign": "center",
+   "verticalAlign": "middle",
+   "strokeColor": "#1e1e1e"
+  },
+  {
+   "type": "text",
+   "id": "t13",
+   "x": 20,
+   "y": 410,
+   "text": "Computer B",
+   "fontSize": 16,
+   "strokeColor": "#c2255c",
+   "width": 88,
+   "height": 20
+  },
+  {
+   "type": "rectangle",
+   "id": "b14",
+   "x": 600,
+   "y": 440,
+   "width": 250,
+   "height": 100,
+   "backgroundColor": "#d3f9d8",
+   "roundness": {
+    "type": 3
+   },
+   "boundElements": [
+    {
+     "type": "text",
+     "id": "b14-label"
+    }
+   ]
+  },
+  {
+   "type": "text",
+   "id": "b14-label",
+   "containerId": "b14",
+   "text": "Logs on B\nunion of lines by id,\nsorted by clock\n(any arrival order)",
+   "originalText": "Logs on B\nunion of lines by id,\nsorted by clock\n(any arrival order)",
+   "fontSize": 14,
+   "x": 644.15,
+   "y": 455,
+   "width": 161.70000000000002,
+   "height": 70,
+   "textAlign": "center",
+   "verticalAlign": "middle",
+   "strokeColor": "#1e1e1e"
+  },
+  {
+   "type": "arrow",
+   "id": "a15",
+   "x": 850,
+   "y": 490,
+   "width": 40,
+   "height": 0,
+   "points": [
+    [
+     0,
+     0
+    ],
+    [
+     40,
+     0
+    ]
+   ],
+   "endArrowhead": "arrow",
+   "strokeColor": "#1e1e1e",
+   "boundElements": [
+    {
+     "type": "text",
+     "id": "a15-label"
+    }
+   ]
+  },
+  {
+   "type": "text",
+   "id": "a15-label",
+   "containerId": "a15",
+   "text": "replay",
+   "originalText": "replay",
+   "fontSize": 12,
+   "x": 850.2,
+   "y": 482.5,
+   "width": 39.6,
+   "height": 15,
+   "textAlign": "center",
+   "verticalAlign": "middle",
+   "strokeColor": "#1e1e1e"
+  },
+  {
+   "type": "rectangle",
+   "id": "b16",
+   "x": 890,
+   "y": 440,
+   "width": 250,
+   "height": 100,
+   "backgroundColor": "#d0bfff",
+   "roundness": {
+    "type": 3
+   },
+   "boundElements": [
+    {
+     "type": "text",
+     "id": "b16-label"
+    }
+   ]
+  },
+  {
+   "type": "text",
+   "id": "b16-label",
+   "containerId": "b16",
+   "text": "Projection\nper field: highest clock wins\nsets: add/remove per element\ntombstones win; unknown skipped",
+   "originalText": "Projection\nper field: highest clock wins\nsets: add/remove per element\ntombstones win; unknown skipped",
+   "fontSize": 14,
+   "x": 895.65,
+   "y": 455,
+   "width": 238.70000000000002,
+   "height": 70,
+   "textAlign": "center",
+   "verticalAlign": "middle",
+   "strokeColor": "#1e1e1e"
+  },
+  {
+   "type": "arrow",
+   "id": "a17",
+   "x": 1015,
+   "y": 540,
+   "width": 0,
+   "height": 50,
+   "points": [
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     50
+    ]
+   ],
+   "endArrowhead": "arrow",
+   "strokeColor": "#1e1e1e"
+  },
+  {
+   "type": "rectangle",
+   "id": "b18",
+   "x": 890,
+   "y": 590,
+   "width": 250,
+   "height": 80,
+   "backgroundColor": "#e7f5ff",
+   "roundness": {
+    "type": 3
+   },
+   "boundElements": [
+    {
+     "type": "text",
+     "id": "b18-label"
+    }
+   ]
+  },
+  {
+   "type": "text",
+   "id": "b18-label",
+   "containerId": "b18",
+   "text": "Files on B rebuilt\nonly what differs is written\n(same as A's files)",
+   "originalText": "Files on B rebuilt\nonly what differs is written\n(same as A's files)",
+   "fontSize": 14,
+   "x": 907.2,
+   "y": 603.75,
+   "width": 215.60000000000002,
+   "height": 52.5,
+   "textAlign": "center",
+   "verticalAlign": "middle",
+   "strokeColor": "#1e1e1e"
+  },
+  {
+   "type": "rectangle",
+   "id": "b19",
+   "x": 20,
+   "y": 440,
+   "width": 520,
+   "height": 100,
+   "backgroundColor": "#f8f9fa",
+   "roundness": {
+    "type": 3
+   },
+   "boundElements": [
+    {
+     "type": "text",
+     "id": "b19-label"
+    }
+   ]
+  },
+  {
+   "type": "text",
+   "id": "b19-label",
+   "containerId": "b19",
+   "text": "Stays on each computer (never an event)\nmy order, filters, view options, widths, theme\nkeys and approval of a storage\napplied cursor + projection cache (rebuildable)",
+   "originalText": "Stays on each computer (never an event)\nmy order, filters, view options, widths, theme\nkeys and approval of a storage\napplied cursor + projection cache (rebuildable)",
+   "fontSize": 14,
+   "x": 99.04999999999998,
+   "y": 455,
+   "width": 361.90000000000003,
+   "height": 70,
+   "textAlign": "center",
+   "verticalAlign": "middle",
+   "strokeColor": "#1e1e1e"
+  },
+  {
+   "type": "rectangle",
+   "id": "b20",
+   "x": 310,
+   "y": 270,
+   "width": 230,
+   "height": 80,
+   "backgroundColor": "#fff3bf",
+   "roundness": {
+    "type": 3
+   },
+   "boundElements": [
+    {
+     "type": "text",
+     "id": "b20-label"
+    }
+   ]
+  },
+  {
+   "type": "text",
+   "id": "b20-label",
+   "containerId": "b20",
+   "text": "Hide, arrangements,\nstatus merges = events:\nthey follow the owner",
+   "originalText": "Hide, arrangements,\nstatus merges = events:\nthey follow the owner",
+   "fontSize": 14,
+   "x": 336.45,
+   "y": 283.75,
+   "width": 177.10000000000002,
+   "height": 52.5,
+   "textAlign": "center",
+   "verticalAlign": "middle",
+   "strokeColor": "#1e1e1e"
+  }
+ ],
+ "appState": {
+  "viewBackgroundColor": "#ffffff"
+ },
+ "files": {}
+}

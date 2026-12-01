@@ -204,3 +204,49 @@ The side menu's "show all hidden" button SHALL be an action, not a view switch: 
 #### Scenario: A resolution keeps its item hidden
 - **WHEN** a work item was hidden by an agent's resolution (cancelled, duplicate or superseded)
 - **THEN** "show all hidden" leaves it hidden, it stays listed under Hidden labelled by the resolution, and it is restored only from its own page
+
+### Requirement: A status can be renamed from where it is seen
+The app SHALL rename a project's custom status from the Rename status menu item of a board column, a list group or a calendar group. The status SHALL keep its place in the project's list, and the board's saved hidden, ordered and merged columns SHALL follow the new name.
+
+#### Scenario: Renaming a custom status
+- **WHEN** the user chooses Rename status on a custom status and types a new name
+- **THEN** every open work item with that status, hidden ones included, has the new name and its in-status-since day is unchanged
+- **AND** the status keeps its place in the project's list and a hidden or merged column of it stays hidden or merged under the new name
+
+#### Scenario: A core status
+- **WHEN** a rename of Backlog, In Progress or Completed, in any letter case, is asked for
+- **THEN** it is refused and the menu does not offer it
+
+#### Scenario: A name already in use
+- **WHEN** the user types an empty name or the name of another status of the project
+- **THEN** the rename is refused with the reason and nothing changes
+
+#### Scenario: Several projects have the status
+- **WHEN** the user renames a status from the shared header row and more than one open project has it
+- **THEN** the app asks which project, and only that project's status is renamed
+
+### Requirement: Ctrl+Shift+< folds and expands the side menu
+Ctrl+Shift+< SHALL fold the side menu to its rail when it is expanded and expand it when it is folded, as the menu's own collapse button does, and that button's title SHALL name the key. The key SHALL work while the focus is in a text field and SHALL be matched on the physical key, so other keyboard layouts work.
+
+#### Scenario: Ctrl+Shift+< folds and expands the menu
+- **WHEN** the menu is folded and Ctrl+Shift+< is pressed, then pressed again
+- **THEN** the menu expands (its toggle reports aria-expanded true) and then folds again
+
+#### Scenario: The key works while typing
+- **WHEN** the focus is in a text field and Ctrl+Shift+< is pressed
+- **THEN** the menu changes and the field keeps its focus and its text
+
+### Requirement: Ctrl+Shift+> opens a right panel
+Ctrl+Shift+> SHALL open and close a right panel: an empty column of the window's own, closed when the window starts and not remembered across restarts. Open, it SHALL sit at the window's right edge beside the panes and push them, not cover them. The key SHALL work while the focus is in a text field. In a window too narrow for panes side by side the panel SHALL NOT show.
+
+#### Scenario: Ctrl+Shift+> opens and closes the right panel
+- **WHEN** Ctrl+Shift+> is pressed in a wide window, then pressed again
+- **THEN** a panel headed Panel appears at the window's right edge with the panes narrowed beside it, and then goes away
+
+#### Scenario: Split panes keep the panel at the edge
+- **WHEN** the window is split into panes and the right panel is open
+- **THEN** the panel is the last column at the window's right edge, after all the panes
+
+#### Scenario: A narrow window has no right panel
+- **WHEN** the window is narrower than the width at which panes sit side by side
+- **THEN** the right panel is not shown

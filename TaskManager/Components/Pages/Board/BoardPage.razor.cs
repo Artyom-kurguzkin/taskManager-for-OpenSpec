@@ -91,20 +91,60 @@ public partial class BoardPage
         if (picked.Count < 2) return;
         if (await Popups.Prompt("Merge columns", picked[0], "Merge", picked[0]) is not string name || name.Trim().Length == 0) return;
         selectedColumns.Clear();
-        Set(BoardModel.Merge(O, picked, name));
+        MergeColumns(picked, name);
     }
 
     /// <summary>"Merge with Completed": the column and every column that looks like it (case, spaces, dashes) in one click, named after the fixed status.</summary>
     private void MergeLookAlikes((string Fixed, IReadOnlyList<string> Columns) look)
     {
         selectedColumns.Clear();
-        Set(BoardModel.Merge(O, look.Columns, look.Fixed));
+        MergeColumns(look.Columns, look.Fixed);
     }
 
     private void Unmerge(string name)
     {
         selectedColumns.Remove(name);
+        if (BoardModel.MergeOf(O, name) is { } merge) LogMergeEvent(merge.Statuses, id => WorkItemsApi.LogStatusUnmerge(id, name));
         Set(BoardModel.Unmerge(O, name));
+    }
+
+    // ── merges are status events in the projects' logs, so every computer that syncs them shows the same columns (#wi244) ──
+
+    /// <summary>Folds the columns into one called <paramref name="name"/>: written as one event in the log of every open project that has one of its statuses, then shown.</summary>
+    private void MergeColumns(IReadOnlyCollection<string> columns, string name)
+    {
+        BoardOptions merged = BoardModel.Merge(O, columns, name);
+        if (BoardModel.MergeOf(merged, name.Trim()) is { } merge) LogMergeEvent(merge.Statuses, id => WorkItemsApi.LogStatusMerge(id, merge.Name, [.. columns], merge.Statuses));
+        Set(merged);
+    }
+
+    /// <summary>Writes an event (one id) in the log of each open project that has one of the statuses; when none has, in every open project's.</summary>
+    private void LogMergeEvent(IReadOnlyList<string> statuses, Action<string> write)
+    {
+        List<string> roots = [.. Workspace.Projects];
+        List<string> owners = [.. roots.Where(r => Workspace.In(r, () => WorkItemsApi.GetStatuses().Any(statuses.Contains)))];
+        string id = Workspace.In(roots.FirstOrDefault() ?? "", WorkItemsApi.NewStatusEventId);
+        foreach (string root in owners.Count > 0 ? owners : roots) Workspace.In(root, () => write(id));
+    }
+
+    /// <summary>
+    /// The merges the page uses are what replaying the projects' status events leaves. An older version kept them in the user's settings: those are written to the logs once (as merge events), then the settings' copy is only what the logs said last.
+    /// </summary>
+    private void MergesFromTheLogs(IReadOnlyList<string> roots)
+    {
+        if (roots.Count == 0) return;
+        BoardOptions o = O;
+        if (!o.MergesInLogs && o.Merges is { Count: > 0 } legacy)
+        {
+            List<StatusEvent> have = [.. roots.SelectMany(r => Workspace.In(r, () => WorkItemsApi.GetStatusEvents()))];
+            IReadOnlyList<(string Name, IReadOnlyList<string> Statuses)> known = WorkItemsApi.StatusMergesOf(have);
+            foreach (StatusMerge m in legacy.Where(m => !known.Any(k => k.Name == m.Name)))
+                LogMergeEvent(m.Statuses, id => WorkItemsApi.LogStatusMerge(id, m.Name, m.Statuses, m.Statuses));
+        }
+        List<StatusEvent> events = [.. roots.SelectMany(r => Workspace.In(r, () => WorkItemsApi.GetStatusEvents()))];
+        IReadOnlyList<StatusMerge> derived = [.. WorkItemsApi.StatusMergesOf(events).Select(m => new StatusMerge(m.Name, m.Statuses))];
+        o = o with { Merges = derived.Count == 0 ? null : derived, MergesInLogs = true };
+        if (o != O && !(o.MergesInLogs == O.MergesInLogs && BoardModel.SameMerges(o.Merges, O.Merges))) Remember(o);
     }
 
     private readonly HashSet<string> selectedRows = [];   // swimlane headers Shift-clicked (BoardModel.RowKey), to move with the arrow keys
@@ -204,7 +244,7 @@ public partial class BoardPage
     // The side menu edits the view options, and the hidden / collapsed projects, through the settings store. Other settings
     // (the grid's own layout, the theme) change nothing here, so they cause no reload.
     private string projectState = "";
-    private string ProjectState => string.Join(";", Settings.Current.OpenRepos ?? []) + "|" + string.Join(";", Settings.Current.HiddenProjects ?? []) + "|" + string.Join(";", Settings.Current.CollapsedProjects ?? []) + "|" + string.Join(";", Settings.Current.HiddenItems ?? []);   // tab order, hidden, collapsed, hidden items
+    private string ProjectState => string.Join(";", Settings.Current.OpenRepos ?? []) + "|" + string.Join(";", Settings.Current.HiddenProjects ?? []) + "|" + string.Join(";", Settings.Current.CollapsedProjects ?? []);   // tab order, hidden, collapsed
 
     private void OnSettings() => InvokeAsync(() =>
     {
@@ -255,11 +295,12 @@ public partial class BoardPage
         if (roots.Count == 0 && loading) { reads = []; projects = []; warnings = []; return; }
         List<Read> fresh = [.. roots.Select(r => Workspace.In(r, () =>
         {
-            IReadOnlyList<WorkItem> items = AppVisible(r, ItemsCache.All());
+            IReadOnlyList<WorkItem> items = ItemsCache.All();
             return new Read(r, items, FeaturesCache.Get(), Workspace.FeatureNames, WorkItemsApi.GetLanes(), WorkItemsApi.GetStatuses(),
                 O.Commit == "any" && Workspace.IsGitReady(r) ? BoardModel.Uncommitted(items) : new HashSet<int>(),   // the uncommitted marker reads the project's own git history and files (the commit filter); not before git is ready (the pool reads it at the start)
                 FailingTests(items), SubtaskTally.OpenBugs());
         }))];
+        MergesFromTheLogs(roots);
         warnings = Workspace.Root is string active && Workspace.IsLoading(active) ? [] : WorkItemsApi.GetWarnings();   // read here, not in the markup: a render reads no file
         string gitNow = string.Join('|', roots.Where(Workspace.IsGitReady));
         bool gitMoved = gitNow != gitSeen;   // git became ready for a project since the last read: the commit filter and the uncommitted marks apply now, whatever else is the same
@@ -271,10 +312,6 @@ public partial class BoardPage
         shown.Clear();
         Reproject();
     }
-
-    /// <summary>The items the user did not hide in the app (the list itself while none is hidden).</summary>
-    private IReadOnlyList<WorkItem> AppVisible(string root, IReadOnlyList<WorkItem> items) =>
-        Settings.HiddenItemsOf(root) is not { Count: > 0 } hidden ? items : [.. items.Where(i => !hidden.Contains(i.Id))];
 
     /// <summary>Whether two reads hold the same: items by instance (the cache keeps an unchanged item's), the rest by value. <paramref name="drops"/>: items a drop showed ahead of its write.</summary>
     private static bool SameReads(List<Read> a, List<Read> b, Dictionary<(string Root, int Id), WorkItem>? drops) =>
@@ -442,7 +479,8 @@ public partial class BoardPage
     private static string Day(DateTime? d) => d is { } v ? Ui.Day(DateOnly.FromDateTime(v)) : "";
     private static string Stamp(DateTime? d) => d is { } v ? Ui.Stamp(v) : "";   // "15:34. 16 Nov 26"
 
-    private bool Shown(string column) => !BoardModel.IsHidden(O, BoardModel.ListColumnKey(column)) && (column == "Status" || (column != BoardModel.GroupedColumn(Opt) && column != BoardModel.SwimColumn(Opt)));   // Status always stays: the organising operators work on it
+    // A column is left out while the list groups, subgroups or colours by its field (it returns when the arrangement changes); the user's own hidden columns stay hidden
+    private bool Shown(string column) => !BoardModel.IsHidden(O, BoardModel.ListColumnKey(column)) && !BoardModel.ArrangedFields(O, "list").Any(f => BoardModel.FieldColumn(f) == column);
 
     // Asks what the grid is grouped by, not Multi: after the project list changes, the grid renders once with its old group
     // descriptors (OnAfterRenderAsync swaps them), and a group keyed by column read as a project group throws a cast in the render.
@@ -1150,14 +1188,35 @@ public partial class BoardPage
         Run(Workspace.In(target.Root, () => WorkItemsApi.RemoveStatus(status)));
     }
 
-    /// <summary>Renames a status where it is seen: its items, the project's list and, unless another open project still has the old name, the board's saved columns (hidden, merged, ordered) follow.</summary>
+    /// <summary>
+    /// Renames a status where it is seen: its items, the project's list and, unless another open project still has the old name, the board's saved columns (hidden, merged, ordered) follow.
+    /// When other open projects have the status too, "All projects" renames it in every one of them (#wi242); a project that cannot take the name (it has it already) is told, the others are renamed.
+    /// </summary>
     private async Task RenameStatus(Project? p, string status)
     {
-        if (await OwnerOf(p, status, $"Rename {status} in…") is not Project target) return;
+        List<Project> owners = [.. projects.Where(x => BoardModel.CanDeleteStatus(Opt, x.Statuses, status))];
+        List<Project> targets;
+        if (p is null && owners.Count == 0) return;
+        if (p is null && owners.Count == 1) targets = owners;
+        else if (p is null || owners.Any(x => x.Root != p.Root))
+        {
+            List<(string, string)> choices = [.. (p is null ? owners : [p]).Select(x => (x.Root, x.Name)), (AllProjects, "All projects")];
+            if (await Popups.Choose($"Rename {status} in…", "", choices) is not string pick) return;
+            targets = pick == AllProjects ? owners : [ProjectOf(pick)];
+        }
+        else targets = [p];
         if (await Popups.Prompt($"Rename {status}", status, "Rename", status) is not string typed || typed.Trim() == status) return;
         string name = typed.Trim();
-        if (!Run(Workspace.In(target.Root, () => WorkItemsApi.RenameStatus(status, name)))) return;
-        if (!projects.Any(x => x.Root != target.Root && x.Statuses.Contains(status))) Set(BoardModel.RenameStatus(O, status, name));
+        List<string> refused = [], done = [];
+        foreach (Project t in targets)
+        {
+            (bool ok, string message) = Workspace.In(t.Root, () => WorkItemsApi.RenameStatus(status, name));
+            if (ok) { Workspace.Do((true, message)); LogAction("RenameStatus", $"{status} -> {name}"); done.Add(t.Root); }
+            else refused.Add(targets.Count > 1 ? $"{t.Name}: {message}" : message);
+        }
+        if (done.Count > 0) Popups.Saved();
+        if (refused.Count > 0) Popups.Toast(string.Join(" ", refused), ToastKind.Warning);
+        if (done.Count > 0 && !projects.Any(x => !done.Contains(x.Root) && x.Statuses.Contains(status))) Set(BoardModel.RenameStatus(O, status, name));
     }
 
     private async Task RenameFeature(Project p, Feature f)
@@ -1252,9 +1311,15 @@ public partial class BoardPage
 
     private void HideSelected()
     {
-        // hiding is this app's, in the settings per repository: no file in the repository is written for it
-        foreach (IGrouping<string, (string Root, int Id)> project in selected.GroupBy(s => s.Root).ToList()) Settings.SetItemsHidden(project.Key, project.Select(s => s.Id), true);
+        // hiding is the owner's, on every computer: the item's own flag and a hidden event (WorkItemsApi.Hide), not this computer's settings
+        List<string> ids = [];
+        foreach (IGrouping<string, (string Root, int Id)> project in selected.GroupBy(s => s.Root).ToList())
+        {
+            IReadOnlyList<int> done = Workspace.In(project.Key, () => (IReadOnlyList<int>)[.. project.Select(s => s.Id).Where(id => WorkItemsApi.Hide(id).Success)]);
+            ids.AddRange(done.Select(id => "#wi" + id));
+        }
         selected.Clear();
+        if (ids.Count > 0) { LogAction("Hide", string.Join(' ', ids)); Workspace.Notify(); }
     }
 
     public override void Dispose()

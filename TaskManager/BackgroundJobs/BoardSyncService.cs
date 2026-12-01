@@ -86,6 +86,7 @@ public sealed class BoardSyncService : IDisposable
         public Task Pass = Task.CompletedTask;             // the last pass started (it also covers the "again" pass that follows it)
         public readonly HashSet<string> Edited = new(StringComparer.Ordinal);   // board-relative paths the app wrote since the last sync that succeeded
         public long Cursor;
+        public bool ReplayWrote;   // the replay after the last pass rewrote item files from the logs: those are the sync's own writes, like downloads (#wi246 C8)
         public SyncReport? Last;
         public SyncReport? LastAtt;         // the last attachments sync (null: none yet, off, or no folder to sync)
         public readonly Dictionary<string, (long Length, long Ticks)> OwnWrites = new(StringComparer.Ordinal);   // files a pass wrote itself (downloads, merges): "b:" board-relative or "a:" attachments-relative path, as it left them; such a file is not "written inside the window" by anyone else
@@ -328,6 +329,8 @@ public sealed class BoardSyncService : IDisposable
         bool wrote = report.Downloaded.Count + report.Merged.Count + report.DeletedHere.Count + report.Replaced.Count > 0;
         lock (l)
         {
+            wrote |= l.ReplayWrote;
+            l.ReplayWrote = false;
             if (l.Dropped) return;
             if (l.Edited.Count > 0) { l.Echo = null; return; }
             if (wrote) l.Echo = StampOf(Path.Combine(l.Root, "openspec", "changes"));
@@ -634,11 +637,15 @@ public sealed class BoardSyncService : IDisposable
         settings.KeepStateForThisAddress(root);   // the sync's memory belongs to one storage: another address starts over, for the board and the attachments
         string? git = GitFolder(root);
         RepairMarkers(l, git);                    // before the pause for markers is looked at: a file git left half merged is rebuilt here, the pause is for what cannot be
+        SeedStatusEvents(l);                      // before the pass: the events it writes go up with this one
+        SeedBoardEvents(l);                       // the same for every item, subtask and note no event describes yet (#wi246): once, and two computers with the same files write the same lines
+        AdoptBoardEdits(l);                       // a file edited without an event (an editor, a pull) becomes this computer's events, which go up with this pass
         HashSet<string> sent = GatherEdited(l);
         string? project;
         using (GitHistoryApi.InRepo(root)) project = git is null ? null : GitHistoryApi.FirstCommit();      // the project's name: the first commit's hash; none without git
         SyncOptions options = new(Path.Combine(root, "openspec", "changes"), settings.StateFolder(root), storage, settings.DeviceId(), setup.UtcNow, sent, git, SettleWindow: setup.SettleWindow,
-            ProjectId: project, CommittedContent: git is null ? null : rel => InWorkingLineEndings(root, rel, () => { using (GitHistoryApi.InRepo(root)) return GitHistoryApi.CommittedText("openspec/changes/" + rel); }));
+            ProjectId: project, CommittedContent: git is null ? null : rel => InWorkingLineEndings(root, rel, () => { using (GitHistoryApi.InRepo(root)) return GitHistoryApi.CommittedText("openspec/changes/" + rel); }))
+        { Projected = SyncOptions.EveryProjectedFile };   // the item files are rebuilt from the logs after the pass (ReplayBoard): the sync carries them, it never merges them
         Changed?.Invoke();
         string key = SettingsStore.Key(root);
         SyncReport report;
@@ -648,6 +655,8 @@ public sealed class BoardSyncService : IDisposable
             runs.AddOrUpdate(key, 1, (_, n) => n + 1);
             if (report.Message is { Length: > 0 } message) report = report with { Message = settings.Scrub(root, message) };   // a key id is only ever shown as its last four characters
             SyncReport? attachments = report.Outcome is SyncOutcome.Synced or SyncOutcome.NothingToDo ? await SyncAttachments(l, storage) : null;   // after a board sync that did not fail or pause
+            if (report.Outcome is SyncOutcome.Synced or SyncOutcome.NothingToDo) ReplayStatusEvents(l);   // after the items: a status an item arrived with is on the list
+            if (report.Outcome is SyncOutcome.Synced or SyncOutcome.NothingToDo) ReplayBoard(l, report);  // then every item's log and the project's: the files say what the events say
             Handle(l, report, sent, attachments, attachmentsRan: report.Outcome is SyncOutcome.Synced or SyncOutcome.NothingToDo);
             NoteSyncWrites(l, report);
             NoteOwnWrites(l, report, attachments);
@@ -656,6 +665,150 @@ public sealed class BoardSyncService : IDisposable
         }
         finally { (storage as IDisposable)?.Dispose(); }
         return report;
+    }
+
+    // ── the project's statuses: every edit is an event in the project's own events.log, which the sync carries like the items' logs; the list is what replaying the events leaves ──
+
+    private sealed class StatusMemory
+    {
+        public bool Seeded { get; set; }
+        public List<string> Applied { get; set; } = [];
+    }
+
+    private string StatusMemoryFile(string root) => Path.Combine(settings.ProjectFolder(root), "status-events.json");
+
+    private StatusMemory ReadStatusMemory(string root)
+    {
+        try { return JsonSerializer.Deserialize<StatusMemory>(File.ReadAllBytes(StatusMemoryFile(root))) ?? new(); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException) { return new(); }
+    }
+
+    private void SaveStatusMemory(string root, StatusMemory memory)
+    {
+        try { Directory.CreateDirectory(settings.ProjectFolder(root)); DataFile.WriteAtomic(StatusMemoryFile(root), JsonSerializer.Serialize(memory)); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }   // the next pass replays what is not remembered: the replay is safe to repeat
+    }
+
+    /// <summary>Once per project on this computer: a list set before the log existed (Research added on a laptop that did not have it yet) is written as events, so the other computers get it.</summary>
+    private void SeedStatusEvents(Link l)
+    {
+        string root = l.Root;
+        StatusMemory memory = ReadStatusMemory(root);
+        if (memory.Seeded) return;
+        try { InProject(root, () => WorkItemsApi.SeedStatusEvents()); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return; }
+        memory.Seeded = true;
+        SaveStatusMemory(root, memory);
+    }
+
+    /// <summary>Replays the status events the other computers wrote, each once (the ids are remembered on this computer), on the project's list; the items a removal moved are the app's writes and go up with the next pass.</summary>
+    private void ReplayStatusEvents(Link l)
+    {
+        string root = l.Root;
+        StatusMemory memory = ReadStatusMemory(root);
+        IReadOnlyList<string> done = [];
+        bool changed = false;
+        try { InProject(root, () => (done, changed) = WorkItemsApi.ReplayStatusEvents(new HashSet<string>(memory.Applied))); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return; }
+        if (done.Count > 0) { memory.Applied.AddRange(done); SaveStatusMemory(root, memory); }
+        if (!changed) return;
+        Touched?.Invoke();
+        lock (l) { if (!l.Dropped) Schedule(l); }
+    }
+
+    // ── the board from its event logs (#wi246): seed once, then replay after every pass; a file edited without an event is adopted as one ──
+
+    private string BoardMemoryFile(string root) => Path.Combine(settings.ProjectFolder(root), "board-events.json");
+
+    private BoardReplayMemory ReadBoardMemory(string root)
+    {
+        try { return JsonSerializer.Deserialize<BoardReplayMemory>(File.ReadAllBytes(BoardMemoryFile(root))) ?? new(); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException) { return new(); }   // lost or unreadable: one full replay
+    }
+
+    private void SaveBoardMemory(string root, BoardReplayMemory memory)
+    {
+        try { Directory.CreateDirectory(settings.ProjectFolder(root)); DataFile.WriteAtomic(BoardMemoryFile(root), JsonSerializer.Serialize(memory)); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+    }
+
+    /// <summary>The notes' files, and the project's plans and attachments folders as this app's settings keep them.</summary>
+    private ReplayHooks HooksFor(string root) => NotesApi.ReplayHooks() with
+    {
+        ReadFolder = app is null ? null : key => key == "plansDir" ? app.PlansDir(root) : app.AttachmentsDir(root),
+        WriteFolder = app is null ? null : (key, dir) => (key == "plansDir" ? app.SetPlansDir(root, dir) : app.SetAttachmentsDir(root, dir)).Success,
+    };
+
+    /// <summary>Once per project on this computer, before its first pass: what the files hold and no event says yet is written as imported events, which go up with that pass.</summary>
+    private void SeedBoardEvents(Link l)
+    {
+        string root = l.Root;
+        BoardReplayMemory memory = ReadBoardMemory(root);
+        if (memory.Seeded) return;
+        try { InProject(root, () => WorkItemsApi.SeedBoardEvents(HooksFor(root))); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return; }
+        memory.Seeded = true;
+        SaveBoardMemory(root, memory);
+    }
+
+    private void AdoptBoardEdits(Link l)
+    {
+        string root = l.Root;
+        BoardReplayMemory memory = ReadBoardMemory(root);
+        if (!memory.Seeded) return;
+        try { InProject(root, () => WorkItemsApi.AdoptBoardEdits(memory, HooksFor(root))); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return; }
+        SaveBoardMemory(root, memory);
+    }
+
+    /// <summary>
+    /// After a pass: the logs are folded and the files made to say what they say (another computer's events), with no new events; what was edited here without an event becomes this computer's events,
+    /// which go up with the next pass. The pages redraw when anything was written; a storage address another computer proposed is shown once, never applied.
+    /// </summary>
+    private void ReplayBoard(Link l, SyncReport report)
+    {
+        string root = l.Root;
+        BoardReplayMemory memory = ReadBoardMemory(root);
+        foreach (string path in report.ArrivedProjected) if (!memory.Arrived.Contains(path)) memory.Arrived.Add(path);   // another computer's copies: written over from the logs, never adopted
+        if (report.ArrivedProjected.Count > 0) SaveBoardMemory(root, memory);   // kept even if the replay below fails, so the next adoption does not take them for edits
+        BoardReplayResult? result = null;
+        Absorb(l);   // what the app wrote before the replay is the app's
+        try { InProject(root, () => result = WorkItemsApi.ReplayBoard(memory, HooksFor(root))); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return; }
+        finally { TakeReplayWrites(l); }
+        SaveBoardMemory(root, memory);
+        if (result is null) return;
+        if (result.Proposal is { } proposal)
+            ui.Toast($"Another computer moved the board storage ({string.Join(" ", proposal.Address.Values.Where(v => v.Length > 0))}). Confirm it in Settings, Board storage: nothing is synced there until you allow it on this computer.", ToastKind.Warning);
+        if (!result.Changed) return;
+        Touched?.Invoke();   // the board, the side menu's arrangements and hidden items redraw from the files the replay wrote
+        Changed?.Invoke();
+        if (result.Adopted.Count > 0) lock (l) { if (!l.Dropped) Schedule(l); }   // this computer's new events go up
+    }
+
+    /// <summary>
+    /// The item files the replay rewrote from the logs are the sync's own writes, like a download (#wi246 C8: the sync no longer downloads them, the replay writes them): they schedule no pass,
+    /// do not count as settling and are not the app's unsent edits. The event lines an adoption appended are this computer's edits and go up as usual.
+    /// </summary>
+    private void TakeReplayWrites(Link l)
+    {
+        List<string> files = [];
+        lock (l)
+        {
+            (IReadOnlyList<string> paths, long cursor) = OpenSpecStoreApi.ChangesSince(l.Cursor);
+            l.Cursor = cursor;
+            List<string> logs = [.. paths.Where(p => Path.GetFileName(p) == "events.log")];
+            if (AddEdited(l, logs)) ScheduleSave(l);
+            files.AddRange(paths.Except(logs).Where(File.Exists));
+            string changes = Path.Combine(l.Root, "openspec", "changes");
+            files.RemoveAll(f => Path.GetRelativePath(changes, f) is var rel && (rel.StartsWith("..", StringComparison.Ordinal) || Path.IsPathRooted(rel)));
+            if (files.Count == 0) return;
+            l.ReplayWrote = true;
+            if (setup.SettleWindow <= TimeSpan.Zero) return;
+            foreach (string full in files)
+                try { FileInfo f = new(full); l.OwnWrites["b:" + Path.GetRelativePath(changes, full).Replace('\\', '/')] = (f.Length, f.LastWriteTimeUtc.Ticks); }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException) { }
+        }
     }
 
     // ── conflict markers a git merge left in board files ──
@@ -1225,7 +1378,7 @@ public sealed class BoardSyncService : IDisposable
     }
 
     /// <summary>The work item whose folder holds the board-relative path (an archived one too) and the path inside that folder; null when there is none.</summary>
-    private static (WorkItem Item, string File)? ItemOf(string local, string path)
+    internal static (WorkItem Item, string File)? ItemOf(string local, string path)
     {
         string[] segments = path.Split('/');
         int depth = segments[0] == "archive" && segments.Length > 2 ? 2 : 1;

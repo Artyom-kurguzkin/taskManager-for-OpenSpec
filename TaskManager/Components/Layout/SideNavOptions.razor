@@ -182,7 +182,7 @@
     /// Everything the blocks read. The settings part is read off the saved options (cheap, value-compared); the board's content (items, features, commits,
     /// who changed what) is one counter, moved by every Workspace.Changed. A theme or any other setting moves nothing here.
     /// </summary>
-    private sealed record Key(string ListView, BoardOptions O, long Changes, DateOnly Today, string? Root, string Open, string HiddenProjects, bool Folded, string HiddenItems, string Arrangements);
+    private sealed record Key(string ListView, BoardOptions O, long Changes, DateOnly Today, string? Root, string Open, string HiddenProjects, bool Folded, string Arrangements);
 
     private Key built = default!;
     private long changes;
@@ -201,11 +201,10 @@
     private (long, string?) contentRead = (-1, null);
     private (long, string?) commitsRead = (-1, null);
     private List<string> hiddenHere = [], hiddenProjects = [];
-    private sealed record HiddenItem(string Root, string Project, int Id, string Title, string? Resolution, bool Flag = false);   // Flag: hidden by an x-rtm.hidden an older version wrote, with no resolution
-    /// <summary>Shows the item again: from the settings, or, for an old flag with no resolution, by clearing the flag it already has (nothing is added to the repository).</summary>
+    private sealed record HiddenItem(string Root, string Project, int Id, string Title, string? Resolution);
+    /// <summary>Shows the item again, on every computer: its flag is cleared and a shown event is written.</summary>
     private void Restore(HiddenItem h)
     {
-        if (!h.Flag) { Settings.SetItemsHidden(h.Root, [h.Id], false); return; }
         Workspace.In(h.Root, () => WorkItems.WorkItemsApi.Unhide(h.Id));
         Workspace.Notify();
     }
@@ -225,7 +224,7 @@
         // the Hidden counts add up no items while this project is folded to its heading among several (shown or not), as the column headers leave it out
         bool folded = root is not null && Settings.ProjectCollapsed(root) && Workspace.Projects.Count(p => !Settings.ProjectHidden(p)) > 1;
         string open = string.Concat(new[] { "organise", "filters", "hidden" }.Select(s => Settings.MenuSectionOpen(s) ? '1' : '0'));
-        return new Key(ListView, options, Interlocked.Read(ref changes), Today, root, open, string.Join('|', hidden), folded, string.Join('|', Settings.Current.HiddenItems ?? []), root is null ? "" : string.Join('|', Settings.ArrangementNames(root)));
+        return new Key(ListView, options, Interlocked.Read(ref changes), Today, root, open, string.Join('|', hidden), folded, root is null ? "" : string.Join('|', Settings.ArrangementNames(root)));
     }
 
     private bool Refresh()
@@ -290,7 +289,7 @@
 
         organiseSummary = OrganiseSummary(list);
         filtersSummary = FiltersSummary(key.ListView);
-        int n = hiddenHere.Count + hiddenProjects.Count + hiddenRows.Count + Workspace.Projects.Sum(r => Settings.HiddenItemsOf(r).Count);
+        int n = hiddenHere.Count + hiddenProjects.Count + hiddenRows.Count + Workspace.Projects.Sum(r => Workspace.In(r, () => { IReadOnlyDictionary<int, string> resolved = BoardModel.Resolutions(NotesCache.All()); return ItemsCache.All(includeHidden: true).Count(i => i.Hidden && !resolved.ContainsKey(i.Id)); }));   // an agent's resolution is not counted, as before
         List<string> hiddenParts = [];
         if (n > 0) hiddenParts.Add($"{n} hidden");
         hiddenSummary = hiddenParts.Count == 0 ? null : string.Join(" · ", hiddenParts);
@@ -305,12 +304,10 @@
         List<HiddenItem> rows = [];
         foreach (string root in Workspace.Projects)
         {
-            IReadOnlySet<int> mine = Settings.HiddenItemsOf(root);
             (IReadOnlyList<WorkItems.PublicDTOs.WorkItem> all, IReadOnlyDictionary<int, string> resolutions) = Workspace.In(root, () => (ItemsCache.All(includeHidden: true), BoardModel.Resolutions(NotesCache.All())));
             string project = System.IO.Path.GetFileName(root);
-            rows.AddRange(all.Where(i => mine.Contains(i.Id)).Select(i => new HiddenItem(root, project, i.Id, i.Title, null)));
-            rows.AddRange(all.Where(i => i.Hidden && !mine.Contains(i.Id) && resolutions.TryGetValue(i.Id, out _)).Select(i => new HiddenItem(root, project, i.Id, i.Title, resolutions[i.Id])));
-            rows.AddRange(all.Where(i => i.Hidden && !mine.Contains(i.Id) && !resolutions.ContainsKey(i.Id)).Select(i => new HiddenItem(root, project, i.Id, i.Title, null, Flag: true)));
+            rows.AddRange(all.Where(i => i.Hidden && !resolutions.ContainsKey(i.Id)).Select(i => new HiddenItem(root, project, i.Id, i.Title, null)));
+            rows.AddRange(all.Where(i => i.Hidden && resolutions.TryGetValue(i.Id, out _)).Select(i => new HiddenItem(root, project, i.Id, i.Title, resolutions[i.Id])));
         }
         return rows;
     }

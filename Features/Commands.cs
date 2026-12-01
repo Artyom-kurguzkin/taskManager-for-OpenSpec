@@ -18,7 +18,18 @@ internal static class Commands
         if (all.Any(f => f.Path == path)) return (false, $"{name.Trim()} already exists in {group}", null);
 
         (bool ok, string message) = DeclaredFeatures.Add(path);
+        if (ok) FeaturesModule.Raise("feature-added", path);
         return ok ? (true, "", Queries.ToFeature(path, custom: true)) : (false, message, null);
+    }
+
+    /// <summary>A feature by its path (as another computer's feature-added event names it): declared in config.yaml unless the project has it already.</summary>
+    internal static (bool Success, string Message) DeclareFeature(string path)
+    {
+        if (OpenSpecStoreApi.OpenSpecRoot is null) return (false, "No repository is open");
+        if (Queries.GetAll().Any(f => f.Path == path)) return (true, "");
+        (bool ok, string message) = DeclaredFeatures.Add(path);
+        if (ok) FeaturesModule.Raise("feature-added", path);
+        return (ok, message);
     }
 
     internal static (bool Success, string Message) DeleteFeature(string path)
@@ -31,7 +42,9 @@ internal static class Commands
             (bool ok, string message) = OpenSpecStoreApi.DeleteFolder(dir);
             if (!ok) return (ok, message);
         }
-        return DeclaredFeatures.Remove(path);
+        (bool removed, string why) = DeclaredFeatures.Remove(path);
+        if (removed) FeaturesModule.Raise("feature-removed", path);
+        return (removed, why);
     }
 
     /// <summary>Gives a feature a new name: its folder (last path segment) changes, so does the spec folder or the config.yaml entry. Returns the new path.</summary>
@@ -51,6 +64,7 @@ internal static class Commands
             if (!moved) return (false, why, null);
         }
         (bool ok, string message) = DeclaredFeatures.Rename(path, newPath);   // also when spec-backed: it may still be listed from before its spec existed
+        if (ok) FeaturesModule.Raise("feature-renamed", path, newPath);
         return ok ? (true, "", newPath) : (false, message, null);
     }
 }

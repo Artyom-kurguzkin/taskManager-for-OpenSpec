@@ -1,5 +1,7 @@
 using System.Globalization;
 using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using BoardSync.Merge;
 using BoardSync.PublicDTOs;
@@ -225,8 +227,38 @@ internal sealed partial class FolderWork
         return (id, from, folders);
     }
 
-    private static List<int> LogMerges(string? log) =>
-        log is null ? [] : [.. MergedFromLogLine().Matches(log).Select(m => int.Parse(m.Groups["v"].Value, CultureInfo.InvariantCulture))];
+    /// <summary>
+    /// The items a merged item's log says were merged into it: a plain <c>merged-from | #wiN</c> line, a JSON <c>merged-from</c> event (<c>from: N</c>) or a JSON <c>removed</c> event of a source
+    /// (target <c>wi:N</c>, <c>into</c> another item): a removal is a reason the source's folder is gone.
+    /// </summary>
+    private static List<int> LogMerges(string? log)
+    {
+        if (log is null) return [];
+        List<int> from = [.. MergedFromLogLine().Matches(log).Select(m => int.Parse(m.Groups["v"].Value, CultureInfo.InvariantCulture))];
+        foreach (string line in Lines(log))
+        {
+            if (JsonEvent(line) is not { } e) continue;
+            if (e.Kind == "merged-from" && e.Fields["from"] is JsonValue v && v.TryGetValue(out int n)) from.Add(n);
+            else if (e.Kind == "removed" && e.Target.StartsWith("wi:", StringComparison.Ordinal) && int.TryParse(e.Target[3..], CultureInfo.InvariantCulture, out int gone) && e.Fields["into"] is not null) from.Add(gone);
+        }
+        return [.. from.Distinct()];
+    }
+
+    /// <summary>A line of the JSON event format (<c>time | who | kind | {"id","c","t","f","say"}</c>): its kind, target, fields and human line; null for a plain line or one that does not read.</summary>
+    private static (string Kind, string Target, JsonObject Fields, string Say)? JsonEvent(string line)
+    {
+        string[] parts = line.Split(" | ", 4);
+        if (parts.Length < 4 || !parts[3].TrimStart().StartsWith("{\"", StringComparison.Ordinal)) return null;
+        string json = parts[3].Trim();
+        int from = json.LastIndexOf(" | from #wi", StringComparison.Ordinal);
+        if (from > 0) json = json[..from];
+        try
+        {
+            if (JsonNode.Parse(json) is not JsonObject o || o["c"] is null) return null;
+            return (parts[2].Trim(), o["t"]?.GetValue<string>() ?? "", o["f"] as JsonObject ?? [], o["say"]?.GetValue<string>() ?? "");
+        }
+        catch (Exception e) when (e is JsonException or InvalidOperationException or FormatException) { return null; }
+    }
 
     private async Task<ChangeFolder> Describe(string folder, FolderSide side)
     {
@@ -437,6 +469,19 @@ internal sealed partial class FolderWork
             string[] parts = line.Split(" | ", 4);
             if (parts.Length < 4) continue;
             string text = parts[3].Trim();
+            if (JsonEvent(line) is { } json)   // the JSON events (#wi246): a deleted note, a note turned into a subtask, a spec removed or moved
+            {
+                string? cap = json.Fields["cap"] is JsonValue cv && cv.TryGetValue(out string? cs) ? cs : null;
+                switch (json.Kind)
+                {
+                    case "note-deleted" when json.Target == $"n:{NoteOf(rest)}":
+                    case "converted" when json.Target == $"n:{NoteOf(rest)}" && json.Fields["to"] is JsonValue t && t.TryGetValue(out string? to) && to == "subtask":
+                    case "spec-removed" when cap is not null && rest.StartsWith($"specs/{cap}/", StringComparison.Ordinal):
+                    case "spec-moved" when cap is not null && rest.StartsWith($"specs/{cap}/", StringComparison.Ordinal):
+                        return true;
+                }
+                text = json.Say;   // an older reader's rules below read the human line
+            }
             switch (parts[2].Trim())
             {
                 case "renumbered" when RenumberedText().Match(text) is { Success: true } r && rest == $"notes/n{r.Groups["n"].Value}.md":
@@ -449,6 +494,9 @@ internal sealed partial class FolderWork
         }
         return false;
     }
+
+    /// <summary>The note number of a path <c>notes/n&lt;id&gt;.md</c>, or "" for any other path.</summary>
+    private static string NoteOf(string rest) => NotePath().Match(rest) is { Success: true } m && rest.StartsWith("notes/", StringComparison.Ordinal) ? m.Groups["n"].Value : "";
 
     /// <summary>The lines the side's event log has that the log of the last sync did not.</summary>
     private async Task<HashSet<string>> NewLines(string folder, FolderSide side)

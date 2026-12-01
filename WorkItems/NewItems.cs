@@ -69,7 +69,7 @@ internal static class NewItems
             OpenSpecStoreApi.ReadText(path);
             Step("writing the subtasks", OpenSpecStoreApi.WriteText(path, ItemRules.TasksText(b.Subtasks, who)));
             if (failure is not null) return Done();
-            foreach (Subtask s in Queries.Get(id)!.Subtasks) Commands.LogEvent(id, "subtask-added", $"{s.Number} {s.Text}");   // written straight to tasks.md, so logged here like AddSubtask does
+            Commands.LogSubtasksAdded(id);   // written straight to tasks.md, so logged here like AddSubtask does
         }
         foreach ((string cap, string markdown) in b.Specs ?? new Dictionary<string, string>())
         {

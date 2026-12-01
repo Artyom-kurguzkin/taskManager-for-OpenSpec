@@ -153,6 +153,15 @@ public static class GitHistoryApi
     /// </summary>
     public static ConflictSides? ConflictSides(string repoRelativePath, string markedText) => ConflictSidesReader.Read(repoRelativePath, markedText);
 
+    /// <summary>
+    /// The files an open merge (HEAD and one MERGE_HEAD) left unmerged in git's index, each with its three versions (base, ours, theirs; null where a side has no such file). Empty when no merge is open, another
+    /// operation is (rebase, cherry-pick, revert has other meanings of ours and theirs), or the merge has more than two sides.
+    /// </summary>
+    public static IReadOnlyList<UnmergedFile> UnmergedFiles() => UnmergedReader.Read();
+
+    /// <summary>Stages the given repo-relative paths (<c>git add</c>); for a file the app resolved in an open merge, which tells git it is resolved. Never commits.</summary>
+    public static (bool Success, string Message) Stage(IReadOnlyList<string> paths) => Commands.Stage(paths);
+
     /// <summary>The hash of the repository's first commit (the same on every clone, so it names the project); the oldest when there are several roots, by hash order for a tie. null when this is not a repository or it has no commit.</summary>
     public static string? FirstCommit() => Queries.FirstCommit();
 

@@ -75,6 +75,8 @@ public sealed partial class Workspace : IDisposable
         NotesApi.SetAttachmentsDir(root, settings.AttachmentsDir(root));
         NoteGuide(root, AgentGuide.Ensure(root, settings.PlansDir(root), settings.AttachmentsDir(root)));
         plansSeen = PlansState;
+        try { Scoped(root, () => settings.MigrateToEvents(root)); }   // what this computer hid or saved before it followed the owner becomes events, once (#wi246)
+        catch (Exception e) { Microsoft.Extensions.Logging.LoggerExtensions.LogWarning(AppLog.For<Workspace>(), e, "Writing the hidden items and arrangements of {Project} as events failed", ProjectName(root)); }
     }
 
     /// <summary>Makes sure git does not ignore the project's events.log files (GitHistory is pointed at <paramref name="root"/>); says so once when it had to add an exception.</summary>
@@ -154,6 +156,7 @@ public sealed partial class Workspace : IDisposable
         ItemsCache.Rescan(Path.GetFullPath(root));   // a project being opened is scanned for duplicate numbers once
         GitHistoryApi.Configure(root, reset: fresh);
         GitHistoryApi.Watch(root);
+        ResolveMerge(root);   // a merge left open before the app started
         WorkItemsApi.ConfigureContributors(() => GitHistoryApi.IsRepository() ? (GitHistoryApi.HeadToken(), GitHistoryApi.AuthorsOfChange) : null);
         WorkItemsApi.ConfigureActor(() => Me);   // the worklog's events say the user did it
         settings.Update(s => s with { LastRepo = OpenSpecStoreApi.RepoRoot });
@@ -325,6 +328,7 @@ public sealed partial class Workspace : IDisposable
             Step("git", "git-ready", p =>
             {
                 GitHistoryApi.Watch(p);
+                ResolveMerge(p);   // a merge left open before the app started
                 _ = GitHistoryApi.IsRepository();
                 _ = ItemsCache.All();   // the items with their authors
                 _ = GitCache.Uncommitted();   // what the first board draw and the commit filter ask
@@ -595,7 +599,31 @@ public sealed partial class Workspace : IDisposable
     }
 
     /// <summary>A commit, checkout or staging made outside the app: pages re-read what git says (dots, last commit, contributors). No board file changed, so nothing is renumbered or synced.</summary>
-    private void OnGitChanged() => Changed?.Invoke();
+    private void OnGitChanged()
+    {
+        if (GitHistoryApi.RepoRoot is string root) ResolveMerge(root);       // the watcher runs this in the repository whose git files changed
+        Changed?.Invoke();
+    }
+
+    /// <summary>
+    /// A merge started outside the app (VS Code, git pull) that left board files unmerged: they are merged and staged here (see <see cref="MergeResolver"/>), with or without a connected storage; the user finishes
+    /// the merge. Runs when a project opens and whenever git's files change, and costs nothing while no merge is open.
+    /// </summary>
+    private void ResolveMerge(string root)
+    {
+        try
+        {
+            if (!OpenSpecStoreApi.OpenRoots.Any(r => SettingsStore.Key(r) == SettingsStore.Key(root))) return;
+            MergeResolution result = In(root, () => MergeResolver.Run(root, settings.PlansDir(root), settings.AttachmentsDir(root)));
+            if (result.Resolved.Count == 0) return;
+            string shown = string.Join(", ", result.Resolved.Take(3).Select(p => p.Split('/')[^1])) + (result.Resolved.Count > 3 ? "…" : "");
+            Say($"Resolved {result.Resolved.Count} board file{(result.Resolved.Count == 1 ? "" : "s")} of the merge in {Path.GetFileName(root)} ({shown}) and staged {(result.Resolved.Count == 1 ? "it" : "them")}: the newer side won what both changed. Finish the merge when you are ready"
+                + (result.Left.Count > 0 ? $"; {result.Left.Count} other file{(result.Left.Count == 1 ? " is" : "s are")} still yours to resolve." : "."));
+            Notify();
+        }
+        // Runs on git's watcher timer and inside Open: files moving under it are the usual cause of an error and the next change looks again.
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+    }
 
     /// <summary>An attachment file was saved or removed by the app: the connected storage's sync follows after the quiet wait, even when no board file changed.</summary>
     public void AttachmentsChanged() => sync?.AttachmentsChanged();

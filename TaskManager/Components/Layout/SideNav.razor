@@ -1,4 +1,6 @@
 @using Features
+@using Microsoft.JSInterop
+@using TaskManager.Helpers
 @using Features.PublicDTOs
 @using TaskManager.Components.Pages
 @using WorkItems
@@ -109,6 +111,20 @@
                 }
             </div>
         }
+        @if (expanded && Popups.Outline is { Count: > 0 } outline)
+        {
+            @* The headings of the markdown the active pane shows (a note, a document, a description): a click scrolls the pane to the heading; the one in view is marked (app.js, rtm.watchOutline). *@
+            int top = outline.Min(h => h.Level);
+            <div class="nav-view nav-outline" role="navigation" aria-label="Outline">
+                <div class="nav-h"><span>Outline</span></div>
+                <div class="nav-acts">
+                    @foreach (OutlineEntry h in outline)
+                    {
+                        <button type="button" class="nav-out" style="--lv:@(h.Level - top)" data-id="@h.Id" title="@h.Text" @onclick="() => JumpToHeading(h)">@h.Text</button>
+                    }
+                </div>
+            </div>
+        }
         @if (expanded && OnBoard)
         {
             @* the option blocks stay while an item is examined: hidden, not rebuilt, so letting go costs no draw *@
@@ -128,6 +144,7 @@
     [Inject] private SettingsStore Settings { get; set; } = default!;
     [Inject] private NavigationManager Nav { get; set; } = default!;
     [Inject] private UiService Popups { get; set; } = default!;
+    [Inject] private IJSRuntime Js { get; set; } = default!;
     /// <summary>Native folder dialog, registered by the desktop host (absent in tests).</summary>
     [Inject] private IServiceProvider Services { get; set; } = default!;
     private FolderPicker? Picker => Services.GetService(typeof(FolderPicker)) as FolderPicker;
@@ -213,7 +230,10 @@
     /// </summary>
     private sealed record WorklogKey(WorklogActions Actions, WorklogFilters Filter, string People, string Days, string Picked, bool CanLinkTest, bool CanLinkCommit);
     private sealed record NavKey(bool Expanded, bool OnBoard, int? Tab, bool Fills, bool OnSettings, string? Root, string Repos, string HiddenRepos, string View,
-        bool Compact, bool Subtasks, bool Examining, WorklogKey? Worklog, (WorklogActions Actions, bool CanLinkTest, bool CanLinkCommit)? RailLog);
+        bool Compact, bool Subtasks, bool Examining, WorklogKey? Worklog, (WorklogActions Actions, bool CanLinkTest, bool CanLinkCommit)? RailLog, string Outline);
+
+    /// <summary>The Outline block's content, as text; empty when the menu is a rail or the text has too few headings.</summary>
+    private string OutlineKey => expanded ? string.Join('|', Popups.Outline.Select(h => $"{h.Level}:{h.Id}:{h.Text}")) : "";
 
     private NavKey MakeKey()
     {
@@ -227,7 +247,7 @@
         // collapsed, the rail's Add entry icon needs the open worklog's actions, not its filters
         (WorklogActions, bool, bool)? railLog = !open && Popups.WorklogOpen is { } r ? (r, r.CanLinkTest?.Invoke() ?? true, r.CanLinkCommit?.Invoke() ?? true) : null;
         return new NavKey(open, OnBoard, PaneNumber, ItemFillsWindow, OnSettings, Workspace.Root, string.Join('|', repos), string.Concat(repos.Select(r => Settings.ProjectHidden(r) ? '1' : '0')),
-            options.View, !open && options.Compact, !open && options.ShowSubtasks, examining, worklog, railLog);
+            options.View, !open && options.Compact, !open && options.ShowSubtasks, examining, worklog, railLog, OutlineKey);
     }
 
     private NavKey? requested;
@@ -239,6 +259,7 @@
         Settings.Changed += Redraw;
         Workspace.Changed += Redraw;
         Popups.WorklogChanged += Redraw;
+        Popups.OutlineChanged += Redraw;
         Popups.LayoutChanged += Redraw;
         Popups.Panes.Changed += Redraw;
         Nav.LocationChanged += OnNavigated;
@@ -257,6 +278,25 @@
 
     /// <summary>A click anywhere in the menu lets go of an examined item; with none examined it changes nothing and draws nothing.</summary>
     private void LetGo() => Popups.Examine(null);
+
+    private string watching = "";
+
+    /// <summary>The page script marks the heading in view while the Outline is shown; told again whenever the list or the pane changes, and to stop when the block goes.</summary>
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        string now = OutlineKey is { Length: > 0 } k ? PaneNumber + "/" + k : "";
+        if (now == watching) return;
+        watching = now;
+        try { await Js.InvokeVoidAsync(now.Length > 0 ? "rtm.watchOutline" : "rtm.unwatchOutline", PaneNumber); }
+        catch (Exception e) when (e is JSException or JSDisconnectedException or InvalidOperationException) { }
+    }
+
+    /// <summary>A heading in the Outline was clicked: the active pane's page scrolls to it.</summary>
+    private async Task JumpToHeading(OutlineEntry heading)
+    {
+        try { await Js.InvokeVoidAsync("rtm.jumpToHeading", PaneNumber, heading.Id); }
+        catch (Exception e) when (e is JSException or JSDisconnectedException or InvalidOperationException) { }
+    }
 
     private void ToggleMenu()
     {
@@ -315,6 +355,7 @@
         Settings.Changed -= Redraw;
         Workspace.Changed -= Redraw;
         Popups.WorklogChanged -= Redraw;
+        Popups.OutlineChanged -= Redraw;
         Popups.LayoutChanged -= Redraw;
         Popups.Panes.Changed -= Redraw;
         Nav.LocationChanged -= OnNavigated;

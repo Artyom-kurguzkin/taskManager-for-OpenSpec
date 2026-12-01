@@ -108,7 +108,7 @@ internal static class LocalTree
                     }
                 }
                 cache?.Record(relative, length, written.Ticks, hash);
-                files[relative] = new LocalFile(relative, file, hash, written, cache?.Defer(relative, written, settle) == true);
+                files[relative] = new LocalFile(relative, file, hash, written, !IsEventLog(relative) && cache?.Defer(relative, written, settle) == true);   // an event log is only appended to and a cut line is skipped by every reader: it never waits to settle
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException)
             {
@@ -210,4 +210,6 @@ internal static class LocalTree
 
     private static bool PathEquals(string a, string b) =>
         string.Equals(a.TrimEnd(Path.DirectorySeparatorChar), b.TrimEnd(Path.DirectorySeparatorChar), OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
+
+    internal static bool IsEventLog(string relative) => relative == "events.log" || relative.EndsWith("/events.log", StringComparison.Ordinal);
 }

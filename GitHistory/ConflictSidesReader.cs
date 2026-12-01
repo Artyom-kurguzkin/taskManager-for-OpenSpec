@@ -57,7 +57,7 @@ internal static class ConflictSidesReader
         return exit == 0 ? output : null;
     }
 
-    private static long? CommitTime(string rev)
+    internal static long? CommitTime(string rev)
     {
         (int exit, string output, _) = GitCli.Run("log", "-1", "--format=%ct", rev);
         return exit == 0 && long.TryParse(output.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out long t) ? t : null;

@@ -1,0 +1,15 @@
+schema: spec-driven
+skip_specs: true
+created: 2026-12-01
+x-rtm:
+  id: 245
+  title: 'Audit: every change that must sync as an event'
+  status: In Review
+  priority: high
+  contributors: [Claude]
+  label: enhancement
+  started: 2026-12-01
+  moved: 2026-12-01
+  plan: DevResources/plans/event-log-audit-2026-12-01.md
+  agentBy: Claude
+  agentAt: 2026-12-01T20:10:19

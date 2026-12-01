@@ -12,25 +12,24 @@
     <span class="band" style="--band:var(@BoardModel.ColourOf(Item, Options.ColorBy, Day, Colours))">@if (Uncommitted) { <i class="dirty-dot" title="Uncommitted changes"></i> }@Item.Title</span>
     @if (!Options.Compact)
     {
-        @* features as chips (the column already is the feature when grouped by feature, so the status goes there) *@
+        @* features as chips (when the view arranges by feature the status goes there; when it arranges by both, the line is empty). A field the view arranges by is left out: the column, row or colour already says it. *@
         <span class="card-features">
-            @if (Options.GroupBy == "feature") { <span class="muted">@Item.Status</span> }
+            @if (Arranged.Contains("feature")) { @if (!Arranged.Contains("status")) { <span class="muted">@Item.Status</span> } }
             else if (Item.Features.Count == 0) { <span class="muted">no feature</span> }
             else { @foreach (string name in FeatureNames) { <span class="feat">@name</span> } }
         </span>
         <span class="meta-row">
             <span class="stamp-line" title="Last changed @Ui.Time(Item.Modified), @Ui.DayWithYear(DateOnly.FromDateTime(Item.Modified))"><span class="cap">updated</span> <span class="stamp">@Ui.Stamp(Item.Modified)</span></span>
-            @* the column already names the contributor when grouped by contributor, and the label when grouped by label *@
-            @if (Options.GroupBy != "contributor" && Item.Contributors.Count > 0) { <span class="who-list">@string.Join(", ", Item.Contributors)</span> }
-            @if (SubtaskTally.Of(Item, OpenBugs) is (var done, > 0 and var total)) { @if (Options.GroupBy != "contributor" && Item.Contributors.Count > 0) { <text> · </text> }<span class="subs" title="@done of @total subtasks done">@done/@total <span class="cap">subtasks</span></span> }
+            @if (!Arranged.Contains("contributor") && Item.Contributors.Count > 0) { <span class="who-list">@string.Join(", ", Item.Contributors)</span> }
+            @if (SubtaskTally.Of(Item, OpenBugs) is (var done, > 0 and var total)) { @if (!Arranged.Contains("contributor") && Item.Contributors.Count > 0) { <text> · </text> }<span class="subs" title="@done of @total subtasks done">@done/@total <span class="cap">subtasks</span></span> }
         </span>
         <span class="tags">
-            @if (Item.Label is not null && Options.GroupBy != "label") { <span class="tag lbl" style="--fill:var(@Ui.LabelColor(Item.Label))">@Item.Label</span> }
-            @if (Item.Started is not null || Item.Due is not null)
+            @if (Item.Label is not null && !Arranged.Contains("label")) { <span class="tag lbl" style="--fill:var(@Ui.LabelColor(Item.Label))">@Item.Label</span> }
+            @if (ShownStart is not null || ShownDue is not null)
             {
-                @* started and due as one period; it wears the due colour once the due day is past *@
-                bool late = Item.Due is DateOnly due && due < Day && !Item.Archived;
-                <span class="tag dates @(Item.Due is null ? "" : "due") @(late ? "overdue hot" : "")" title="@DatesTip">@PeriodText</span>
+                @* started and due as one period (the one the view arranges by is left out); it wears the due colour once the due day is past *@
+                bool late = ShownDue is DateOnly due && due < Day && !Item.Archived;
+                <span class="tag dates @(ShownDue is null ? "" : "due") @(late ? "overdue hot" : "")" title="@DatesTip">@PeriodText</span>
             }
             @if (Failing) { <span class="tag hot tests-failing" title="A linked test failed in the latest run">tests failing</span> }
             @if (Item.Warning is not null) { <span class="tag hot" title="@Item.Warning">!</span> }
@@ -47,9 +46,14 @@
     private DateOnly Day => Today ?? Ui.Today(Ui.ClockOf(Services));
 
     /// <summary>Always says what it is: "9–16 Nov", "from 9 Nov", "due 16 Nov"; one day (start = due) is a due day, a bare "11 Nov" could be either.</summary>
-    private string PeriodText => Item.Started is DateOnly s && Item.Due is DateOnly d && s == d ? Ui.Period(null, d) : Ui.Period(Item.Started, Item.Due);
+    private string PeriodText => ShownStart is DateOnly s && ShownDue is DateOnly d && s == d ? Ui.Period(null, d) : Ui.Period(ShownStart, ShownDue);
 
-    private string DatesTip => string.Join(" – ", new[] { Item.Started is DateOnly s ? "Started " + Ui.DayLong(s) : null, Item.Due is DateOnly d ? "Due " + Ui.DayLong(d) : null }.OfType<string>());
+    private string DatesTip => string.Join(" – ", new[] { ShownStart is DateOnly s ? "Started " + Ui.DayLong(s) : null, ShownDue is DateOnly d ? "Due " + Ui.DayLong(d) : null }.OfType<string>());
+
+    /// <summary>The fields the board's columns, rows and colour already say: the card leaves them out.</summary>
+    private IReadOnlySet<string> Arranged => BoardModel.ArrangedFields(Options, "board");
+    private DateOnly? ShownStart => Arranged.Contains("started") ? null : Item.Started;
+    private DateOnly? ShownDue => Arranged.Contains("due") ? null : Item.Due;
 
     [Parameter, EditorRequired] public WorkItem Item { get; set; } = default!;
     [Parameter, EditorRequired] public BoardOptions Options { get; set; } = default!;

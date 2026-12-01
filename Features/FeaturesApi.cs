@@ -19,6 +19,15 @@ public static class FeaturesApi
     /// <summary>Hands the module the host's cached read for its own code and for <see cref="GetAll"/>; null = read afresh on every call.</summary>
     public static void UseReader(Func<IReadOnlyList<Feature>>? reader) => FeaturesModule.Reader = reader;
 
+    /// <summary>
+    /// Hands in the project's event writer: it is called after a feature was added (<c>feature-added</c>), renamed (<c>feature-renamed</c>, with the new path) or removed (<c>feature-removed</c>) and answers the id of the event it wrote, or null.
+    /// This module cannot write events itself: the event log belongs to the work items module, which sets this up.
+    /// </summary>
+    public static void UseEvents(Func<string, string, string?, string?>? write) => FeaturesModule.Event = write;
+
+    /// <summary>The id of the event the last add, rename or delete of the code running from here wrote, so a caller can name it as the cause of its own events; null when none was written.</summary>
+    public static string? LastEventId => FeaturesModule.LastEvent.Value;
+
     /// <summary>Why a text cannot be used as a capability path (rooted, empty or climbing with ".."), or null when it can.</summary>
     public static string? CheckCapability(string? capability) => MainSpec.CheckCapability(capability);
 
@@ -33,6 +42,8 @@ public static class FeaturesApi
 
     /// <summary>Removes a custom feature (added from the board) from config.yaml. Features with a spec are refused (only OpenSpec removes those).</summary>
     public static (bool Success, string Message) DeleteFeature(string path) => Commands.DeleteFeature(path);
+    /// <summary>Adds the feature with this path (e.g. functional/exports) when the project does not have it: how a feature made on another computer arrives here.</summary>
+    public static (bool Success, string Message) DeclareFeature(string path) => Commands.DeclareFeature(path);
 
     /// <summary>Renames a feature: moves its spec folder or its config.yaml entry. Work items are updated by WorkItemsApi.RenameFeature.</summary>
     public static (bool Success, string Message, string? NewPath) RenameFeature(string path, string name) => Commands.RenameFeature(path, name);

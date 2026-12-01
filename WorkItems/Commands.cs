@@ -1,3 +1,5 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using OpenSpecStore;
 using OpenSpecStore.PublicDTOs;
@@ -28,7 +30,7 @@ internal static partial class Commands
 
     /// <summary>
     /// Points the plan and the linked documents of every work item (open and archived) that <paramref name="newPath"/> answers for (null = leave it) to the path it gives.
-    /// Silent: no event, and nothing else in the item's files changes. Returns how many links changed.
+    /// Nothing else in the item's files changes. Each moved link is an event of the item: <c>plan-moved</c> (from, to) for the plan, <c>doc-removed</c> and <c>doc-added</c> (value) for each document. Returns how many links changed.
     /// </summary>
     internal static int RewritePaths(Func<string, string?> newPath)
     {
@@ -40,7 +42,15 @@ internal static partial class Commands
             int docsChanged = docs.Where((d, i) => d != w.Docs![i]).Count();
             if (plan is null && docsChanged == 0) continue;
             (bool ok, string _) = Update(w.Id, m => { if (plan is not null) m.Plan = plan; if (docsChanged > 0) m.Docs = docs; }, syncSkipSpecs: false);
-            if (ok) count += (plan is null ? 0 : 1) + docsChanged;
+            if (!ok) continue;
+            count += (plan is null ? 0 : 1) + docsChanged;
+            if (plan is not null) ProjectLog.ItemEvent(w.Path, w.Id, "plan-moved", new JsonObject { ["from"] = w.Plan, ["to"] = plan }, $"{w.Plan} -> {plan}");
+            for (int i = 0; i < docs.Count; i++)
+            {
+                if (docs[i] == w.Docs![i]) continue;
+                ProjectLog.ItemEvent(w.Path, w.Id, "doc-removed", new JsonObject { ["value"] = w.Docs[i] }, w.Docs[i]);
+                ProjectLog.ItemEvent(w.Path, w.Id, "doc-added", new JsonObject { ["value"] = docs[i] }, docs[i]);
+            }
         }
         return count;
     }
@@ -79,43 +89,90 @@ internal static partial class Commands
         catch (Exception) { return "someone"; }   // a host callback must not fail a command
     }
 
-    /// <summary>Records events in the item's change folder after a command succeeded. A log that can't be written never changes the command's result.</summary>
-    private static void Log(int id, params (string Kind, string Text)[] events)
+    // ── Events: every command writes its change as one JSON event (see BoardEvent) beside the file write; a log that can't be written never changes the command's result ──
+
+    /// <summary>
+    /// Appends one event to the log in <paramref name="dir"/>. <paramref name="session"/>: a repeatable edit (a field set again soon after, by the same computer and actor) replaces its own latest event instead of adding one.
+    /// </summary>
+    private static BoardEvent? Emit(string dir, string kind, string target, JsonObject fields, string say, bool session = false, string? causedBy = null)
     {
-        if (events.Length > 0 && Queries.PathOf(id) is string path) EventLog.Append(path, Actor(), events);
+        try
+        {
+            return (session ? EventLog.AppendSessionEvent(dir, Actor(), kind, target, fields, say, causedBy: causedBy) : EventLog.AppendEvent(dir, Actor(), kind, target, fields, say, causedBy: causedBy)).Event;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException) { return null; }
     }
 
-    /// <summary>One event per entry that is in <paramref name="after"/> but not <paramref name="before"/> (linked), and per entry the other way round (unlinked).</summary>
-    private static (string Kind, string Text)[] Diff(string noun, IEnumerable<string> before, IEnumerable<string> after, string addedKind = "linked", string removedKind = "unlinked") =>
-        [.. before.Except(after).Select(t => ($"{noun}-{removedKind}", t)), .. after.Except(before).Select(t => ($"{noun}-{addedKind}", t))];
+    /// <summary>An event of the item <paramref name="id"/> in its own log (<c>wi:&lt;id&gt;</c>).</summary>
+    private static BoardEvent? Emit(int id, string kind, JsonObject fields, string say, bool session = false, string? causedBy = null) =>
+        Queries.PathOf(id) is string dir ? Emit(dir, kind, $"wi:{id}", fields, say, session, causedBy) : null;
+
+    /// <summary>
+    /// The latest event this editing session already wrote for the same thing (so a session event can say <c>first before -&gt; last after</c>), or null when the next write starts a new session.
+    /// Mirrors what <see cref="EventLog.AppendSessionEvent"/> replaces: the latest event of the target that sets one of the fields must be this computer's, this actor's, of this kind, with the same field names, and within the window.
+    /// </summary>
+    private static BoardEvent? SessionPrior(string dir, string target, string kind, IEnumerable<string> names)
+    {
+        HashSet<string> set = [.. names];
+        BoardEvent? latest = EventLog.ReadEvents(dir).Events.LastOrDefault(e => e.Source == EventSource.Json && e.Target == target && e.Fields.Any(f => set.Contains(f.Key)));
+        bool same = latest is not null && latest.Clock.Origin == StatusLog.Origin() && latest.By == Actor() && latest.Kind == kind && set.SetEquals(latest.Fields.Select(f => f.Key));
+        return same && DateTime.UtcNow - latest!.Clock.Time <= EventLog.SessionWindow ? latest : null;
+    }
+
+    /// <summary>The line of a session event: from the value before the session's first edit to the last (<c>old -&gt; new</c>).</summary>
+    private static string SessionSay(int id, string kind, IEnumerable<string> names, string before, string after)
+    {
+        string tail = " -> " + before;
+        return Queries.PathOf(id) is string dir && SessionPrior(dir, $"wi:{id}", kind, names) is { } prior && prior.Say.EndsWith(tail, StringComparison.Ordinal)
+            ? $"{prior.Say[..^tail.Length]} -> {after}"
+            : $"{before} -> {after}";
+    }
+
+    /// <summary>One event per entry that is in <paramref name="after"/> but not <paramref name="before"/> (added), and per entry the other way round (removed); the entry is the event's line and <paramref name="field"/> holds <paramref name="value"/> of it. Returns the events, removals first.</summary>
+    private static List<BoardEvent> EmitSet(int id, string noun, IEnumerable<string> before, IEnumerable<string> after, string addedKind = "linked", string removedKind = "unlinked", string field = "value", Func<string, JsonNode?>? value = null, Action<JsonObject, string>? more = null)
+    {
+        value ??= s => s;
+        List<BoardEvent> written = [];
+        foreach ((string kind, string entry) in before.Except(after).Select(t => ($"{noun}-{removedKind}", t)).Concat(after.Except(before).Select(t => ($"{noun}-{addedKind}", t))))
+        {
+            JsonObject fields = new() { [field] = value(entry) };
+            more?.Invoke(fields, entry);
+            if (Emit(id, kind, fields, entry) is { } e) written.Add(e);
+        }
+        return written;
+    }
+
+    private static JsonArray Strings(IEnumerable<string>? items) => [.. (items ?? []).Select(s => (JsonNode?)s)];
+
+    private static string Str(JsonNode? node) => node is JsonValue v && v.TryGetValue(out string? s) ? s : "";
 
     /// <summary>A header field's value as an event writes it: the text, or "none".</summary>
     private static string Shown(string? value) => string.IsNullOrWhiteSpace(value) ? "none" : value.Trim();
 
-    /// <summary>Changes a header field and records <c>old -&gt; new</c> as one event of <paramref name="kind"/>, or nothing when the value is the same.</summary>
-    private static (bool Success, string Message) UpdateLogged(int id, string kind, string? before, string? after, Action<Rtm> change)
+    /// <summary>Changes header fields and records <c>old -&gt; new</c> as one session event of <paramref name="kind"/> setting <paramref name="fields"/>, or nothing when the value is the same.</summary>
+    private static (bool Success, string Message) UpdateLogged(int id, string kind, string? before, string? after, Action<Rtm> change, JsonObject fields)
     {
         (bool ok, string message) = Update(id, change);
-        if (ok && Shown(before) != Shown(after)) Log(id, (kind, $"{Shown(before)} -> {Shown(after)}"));
+        if (ok && Shown(before) != Shown(after)) Emit(id, kind, fields, SessionSay(id, kind, fields.Select(f => f.Key), Shown(before), Shown(after)), session: true);
         return (ok, message);
     }
 
     internal static (bool Success, string Message) SetTitle(int id, string title) =>
-        UpdateLogged(id, "title", Queries.Get(id)?.Title, title, m => m.Title = title.Trim());
+        UpdateLogged(id, "title", Queries.Get(id)?.Title, title, m => m.Title = title.Trim(), new JsonObject { ["title"] = title.Trim() });
 
     internal static (bool Success, string Message) SetPriority(int id, string priority) =>
-        UpdateLogged(id, "priority", Queries.Get(id)?.Priority, priority, m => m.Priority = priority);
+        UpdateLogged(id, "priority", Queries.Get(id)?.Priority, priority, m => m.Priority = priority, new JsonObject { ["priority"] = priority });
 
     internal static (bool Success, string Message) SetLabel(int id, string? label) =>
-        UpdateLogged(id, "label", Queries.Get(id)?.Label, label, m => m.Label = string.IsNullOrEmpty(label) ? null : label);
+        UpdateLogged(id, "label", Queries.Get(id)?.Label, label, m => m.Label = string.IsNullOrEmpty(label) ? null : label, new JsonObject { ["label"] = string.IsNullOrEmpty(label) ? null : label });
 
-    /// <summary>Sets one end of the item's dates; the event shows the whole range before and after.</summary>
+    /// <summary>Sets one end of the item's dates; the event shows the whole range before and after, and sets that end only.</summary>
     internal static (bool Success, string Message) SetDate(int id, bool start, DateOnly? day)
     {
         WorkItem? item = Queries.Get(id);
         string? text = day?.ToString("yyyy-MM-dd");
         return UpdateLogged(id, "dates", Range(item?.Started, item?.Due), start ? Range(day, item?.Due) : Range(item?.Started, day),
-            m => { if (start) m.Started = text; else m.Due = text; });
+            m => { if (start) m.Started = text; else m.Due = text; }, new JsonObject { [start ? "started" : "due"] = text });
     }
 
     /// <summary>Sets both ends at once and records one event for the whole change.</summary>
@@ -123,7 +180,8 @@ internal static partial class Commands
     {
         WorkItem? item = Queries.Get(id);
         return UpdateLogged(id, "dates", Range(item?.Started, item?.Due), Range(start, due),
-            m => { m.Started = start?.ToString("yyyy-MM-dd"); m.Due = due?.ToString("yyyy-MM-dd"); });
+            m => { m.Started = start?.ToString("yyyy-MM-dd"); m.Due = due?.ToString("yyyy-MM-dd"); },
+            new JsonObject { ["started"] = start?.ToString("yyyy-MM-dd"), ["due"] = due?.ToString("yyyy-MM-dd") });
     }
 
     private static string Range(DateOnly? start, DateOnly? due)
@@ -136,7 +194,7 @@ internal static partial class Commands
     {
         List<string> now = people.Distinct().ToList(), before = [.. Queries.Get(id)?.Contributors ?? []];   // with none saved, the commit authors count as the contributors
         (bool ok, string message) = Update(id, m => m.Contributors = now);
-        if (ok) Log(id, Diff("contributor", before, now, "added", "removed"));
+        if (ok) EmitSet(id, "contributor", before, now, "added", "removed");
         return (ok, message);
     }
 
@@ -144,14 +202,22 @@ internal static partial class Commands
     {
         string? before = null;
         (bool ok, string message) = Update(id, m => { before = m.Plan; m.Plan = string.IsNullOrEmpty(path) ? null : path; });
-        if (ok) Log(id, Diff("plan", before is { Length: > 0 } ? [before] : [], string.IsNullOrEmpty(path) ? [] : [path]));
+        if (ok) EmitSet(id, "plan", before is { Length: > 0 } ? [before] : [], string.IsNullOrEmpty(path) ? [] : [path], field: "path");
         return (ok, message);
     }
 
+    /// <summary>
+    /// A line of the item's feed. Agent progress (started, found, done, ...) is worklog only; a <c>resolution</c> is a board event (the item ended undone), so it is written in the JSON format.
+    /// </summary>
     internal static (bool Success, string Message) LogEvent(int id, string kind, string text)
     {
         if (string.IsNullOrWhiteSpace(kind)) return (false, "An event needs a kind");
         if (Queries.Get(id) is not WorkItem item) return (false, NotFound);
+        if (kind.Trim() == "resolution")
+        {
+            (bool ok, string message, BoardEvent? _) = EventLog.AppendEvent(item.Path, Actor(), "resolution", $"wi:{id}", new JsonObject { ["resolution"] = text ?? "" }, text ?? "");
+            return (ok, message);
+        }
         return EventLog.Append(item.Path, Actor(), [(kind.Trim(), text ?? "")]);
     }
 
@@ -159,7 +225,7 @@ internal static partial class Commands
     {
         List<string> now = hashes.Distinct().ToList(), before = [];
         (bool ok, string message) = Update(id, m => { before = m.Commits ?? []; m.Commits = now; });
-        if (ok) Log(id, Diff("commit", before, now));
+        if (ok) EmitSet(id, "commit", before, now);
         return (ok, message);
     }
 
@@ -167,8 +233,15 @@ internal static partial class Commands
     {
         List<RtmTest> now = tests.Distinct().Select(t => new RtmTest { Suite = t.Suite, Test = t.Test, Note = t.Note }).ToList();
         List<string> before = [];
-        (bool ok, string message) = Update(id, m => { before = (m.Tests ?? []).Select(TestName).ToList(); m.Tests = now; });
-        if (ok) Log(id, Diff("test", before, now.Select(TestName).Distinct().ToList()));
+        List<RtmTest> was = [];
+        (bool ok, string message) = Update(id, m => { was = m.Tests ?? []; before = was.Select(TestName).ToList(); m.Tests = now; });
+        if (ok)   // the value is the display name; suite and test say which one
+            EmitSet(id, "test", before, now.Select(TestName).Distinct().ToList(), more: (f, name) =>
+            {
+                RtmTest t = was.Concat(now).First(x => TestName(x) == name);
+                f["suite"] = t.Suite;
+                f["test"] = t.Test;
+            });
         return (ok, message);
     }
 
@@ -181,7 +254,7 @@ internal static partial class Commands
             return (false, $"A document is a path inside the repository, like docs/guide.md (not \"{bad}\")");
         List<string> before = [];
         (bool ok, string message) = Update(id, m => { before = m.Docs ?? []; m.Docs = now; });
-        if (ok) Log(id, Diff("doc", before, now));
+        if (ok) EmitSet(id, "doc", before, now);
         return (ok, message);
     }
 
@@ -195,8 +268,15 @@ internal static partial class Commands
             return (false, $"Waiting on #wi{dep.Id} \"{dep.Title}\" — can't change status until it's resolved");
         if (status != "Completed")   // the first move to In Progress stamps the start day; a day already there is kept
         {
-            (bool changed, string reason) = Update(id, m => { m.Status = status; if (item.Status != status) m.Moved = Today(); if (status == "In Progress") m.Started ??= DateOnly.FromDateTime(DateTime.Today).ToString("yyyy-MM-dd"); });
-            if (changed && item.Status != status) Log(id, ("status", $"{item.Status} -> {status}"));
+            string today = Today();
+            bool stampsStart = status == "In Progress" && item.Started is null;   // the first move to In Progress is the start day
+            (bool changed, string reason) = Update(id, m => { m.Status = status; if (item.Status != status) m.Moved = today; if (status == "In Progress") m.Started ??= today; });
+            if (changed && item.Status != status)
+            {
+                JsonObject fields = new() { ["status"] = status, ["moved"] = today };
+                if (stampsStart) fields["started"] = today;
+                Emit(id, "status", fields, $"{item.Status} -> {status}");
+            }
             return (changed, reason);
         }
 
@@ -226,9 +306,9 @@ internal static partial class Commands
         OpenSpecStoreApi.MarkOwnChange(item.Path);   // the CLI moved folders: invalidate cached reads
         if (archived)   // into the archived folder, where the item lives now
         {
-            List<(string Kind, string Text)> events = [("status", $"{item.Status} -> {status}")];
-            if (ArchivedDir(folder) is string dir) events.Add(("archived", $"{item.Folder} -> archive/{Path.GetFileName(dir)}"));   // where the folder went, for a sync that finds it gone
-            Log(id, [.. events]);
+            BoardEvent? moved = Emit(id, "status", new JsonObject { ["status"] = status, ["moved"] = Today() }, $"{item.Status} -> {status}");
+            if (ArchivedDir(folder) is string dir)   // where the folder went, for a sync that finds it gone
+                Emit(id, "archived", new JsonObject { ["folder"] = $"archive/{Path.GetFileName(dir)}", ["from"] = item.Folder }, $"{item.Folder} -> archive/{Path.GetFileName(dir)}", causedBy: moved?.Id);
         }
         return archived ? (true, "") : (false, first);
     }
@@ -287,7 +367,11 @@ internal static partial class Commands
             m.Features = to is null || specced.Contains(to) ? [] : [to];
         });
         string? before = item.Features.FirstOrDefault()?.Path;   // an item has one feature at most
-        if (ok && Shown(before) != Shown(to)) Log(id, ("feature", $"{Shown(before)} -> {Shown(to)}"));
+        if (ok && Shown(before) != Shown(to))
+        {
+            JsonObject fields = new() { ["features"] = Strings(to is null || specced.Contains(to) ? [] : [to]), ["unlinked"] = Strings(specced.Where(p => p != to).Distinct()) };
+            Emit(id, "feature", fields, SessionSay(id, "feature", fields.Select(f => f.Key), Shown(before), Shown(to)), session: true);
+        }
         return (ok, message);
     }
 
@@ -307,22 +391,28 @@ internal static partial class Commands
         if (Directory.Exists(main) && Directory.EnumerateFiles(main, "spec.md", SearchOption.AllDirectories).Count() > 1)
             return (false, $"{Features.FeaturesApi.GetAll().FirstOrDefault(f => f.Path == path)?.Name ?? path}'s folder holds other features; delete those first");   // before anything is deleted
         foreach (WorkItem it in specced)
-            if (DeleteDelta(it.Path, path) is { Success: false } gone) return gone;
+            if (DeleteDelta(it.Path, it.Id, path) is { Success: false } gone) return gone;
         (bool ok, string message) = Features.FeaturesApi.DeleteFeature(path);
         if (!ok) return (false, message);
+        string? cause = Features.FeaturesApi.LastEventId;   // the project's feature-removed event: the links dropped below are caused by it
         foreach (WorkItem it in linked)
-            if (Update(it.Id, m => m.Features = (m.Features ?? []).Where(p => p != path).ToList()) is { Success: false } failed) return failed;
+        {
+            List<string> kept = [];
+            if (Update(it.Id, m => m.Features = kept = (m.Features ?? []).Where(p => p != path).ToList()) is { Success: false } failed) return failed;
+            ProjectLog.ItemEvent(it.Path, it.Id, "feature", new JsonObject { ["features"] = ProjectLog.Array(kept) }, $"{path} -> none", cause);
+        }
         return (true, "");
     }
 
     /// <summary>Deletes the change's specs/&lt;path&gt;/ folder, then any parent folders left empty (specs/ included), and re-syncs skip_specs.</summary>
-    private static (bool Success, string Message) DeleteDelta(string changeDir, string path)
+    private static (bool Success, string Message) DeleteDelta(string changeDir, int id, string path)
     {
         string specs = Path.Combine(changeDir, "specs"), dir = Path.Combine(specs, path.Replace('/', Path.DirectorySeparatorChar));
         string[] gone = Directory.Exists(dir) ? [.. Directory.EnumerateFiles(dir, "spec.md", SearchOption.AllDirectories).Select(f => "specs/" + Path.GetRelativePath(specs, f).Replace(Path.DirectorySeparatorChar, '/')).Order(StringComparer.Ordinal)] : [];
         (bool ok, string message) = OpenSpecStoreApi.DeleteFolder(dir);
         if (!ok) return (ok, message);
-        EventLog.Append(changeDir, Actor(), gone.Select(g => ("spec-removed", g)));   // one per spec, so a sync knows the file is gone on purpose
+        foreach (string g in gone)   // one per spec, so a sync knows the file is gone on purpose and a replay removes it too
+            Emit(changeDir, "spec-removed", $"wi:{id}", new JsonObject { ["cap"] = Path.GetDirectoryName(g["specs/".Length..])!.Replace('\\', '/') }, g);
         for (string? up = Path.GetDirectoryName(dir); up is not null && up.StartsWith(specs) && Directory.Exists(up) && !Directory.EnumerateFileSystemEntries(up).Any(); up = Path.GetDirectoryName(up))
             if (OpenSpecStoreApi.DeleteFolder(up) is { Success: false } failed) return failed;
         return SyncSkipSpecs(changeDir);
@@ -336,16 +426,25 @@ internal static partial class Commands
         if (!ok || newPath == path) return (ok, message, newPath);
         string Rel(string p) => p.Replace('/', Path.DirectorySeparatorChar);
         List<string> Swap(List<string> list) => list.Select(p => p == path ? newPath! : p).ToList();
+        string? cause = Features.FeaturesApi.LastEventId;   // the project's feature-renamed event: the links renamed below are caused by it
         foreach (WorkItem it in items)
         {
             string delta = Path.Combine(it.Path, "specs", Rel(path));
             if (Directory.Exists(delta))
             {
                 if (OpenSpecStoreApi.MoveFolder(delta, Path.Combine(it.Path, "specs", Rel(newPath!))) is { Success: false } moveFailed) return (false, moveFailed.Message, null);
-                EventLog.Append(it.Path, Actor(), [("spec-moved", $"specs/{path} -> specs/{newPath}")]);   // the folder moves whole: one line, so a sync knows each file under it went there
+                Emit(it.Path, "spec-moved", $"wi:{it.Id}", new JsonObject { ["cap"] = path, ["to"] = newPath }, $"specs/{path} -> specs/{newPath}");   // the folder moves whole: one event, so a sync knows each file under it went there
             }
             if (Metadata.TryRead<Rtm>(Queries.Yaml(it.Path), out _) is { } meta && ((meta.Features ?? []).Contains(path) || (meta.UnlinkedFeatures ?? []).Contains(path)))
-                if (Update(it.Id, m => { if (m.Features is not null) m.Features = Swap(m.Features); if (m.UnlinkedFeatures is not null) m.UnlinkedFeatures = Swap(m.UnlinkedFeatures); }) is { Success: false } failed) return (false, failed.Message, null);
+            {
+                JsonObject fields = [];
+                if (Update(it.Id, m =>
+                {
+                    if (m.Features is not null) fields["features"] = ProjectLog.Array(m.Features = Swap(m.Features));
+                    if (m.UnlinkedFeatures is not null) fields["unlinked"] = ProjectLog.Array(m.UnlinkedFeatures = Swap(m.UnlinkedFeatures));
+                }) is { Success: false } failed) return (false, failed.Message, null);
+                ProjectLog.ItemEvent(it.Path, it.Id, "feature", fields, $"{path} -> {newPath}", cause);
+            }
         }
         return (true, "", newPath);
     }
@@ -356,27 +455,100 @@ internal static partial class Commands
         string path = Path.Combine(item.Path, "proposal.md");
         string was = OpenSpecStoreApi.ReadText(path), text = Proposal.WithBody(was, body);
         (bool ok, string message) = OpenSpecStoreApi.WriteText(path, text);
-        if (ok && text.Replace("\r", "") != was.Replace("\r", "")) Log(id, ("description-edited", "proposal.md"));
+        // the whole proposal.md is the event's text; the worklog line stays "proposal.md", and editing it again in the session is still one event
+        if (ok && text.Replace("\r", "") != was.Replace("\r", "")) Emit(id, "description-edited", new JsonObject { ["text"] = text.Replace("\r\n", "\n") }, "proposal.md", session: true);
         return (ok, message);
+    }
+
+    // ── Subtasks. tasks.md holds no ids, so a subtask is known by the id of its subtask-added event (its sid; the target of every later event is st:<sid>). One that came with the item's creation or a merge
+    //    has the sid its created event lists; one from before the log (or written straight into tasks.md) gets a stable stand-in made from its text, "x" and 10 hex digits (a rewrite of it is followed by its subtask-edited events). ──
+
+    /// <summary>The sid of each of the item's subtasks (parallel to <paramref name="subtasks"/>), found by replaying the item's log: the live subtasks it knows, matched to the file by their current text, in order.</summary>
+    private static string[] SubtaskIds(int id, string dir, IReadOnlyList<Subtask> subtasks)
+    {
+        List<(string Sid, string Text)> live = [];
+        foreach (BoardEvent e in EventLog.ReadEvents(dir).Events.Where(e => e.Source == EventSource.Json))
+        {
+            string? sid = e.Target is { } t && t.StartsWith("st:", StringComparison.Ordinal) ? t[3..] : null;
+            switch (e.Kind)
+            {
+                case "created" when e.Target == $"wi:{id}" && e.Fields["subtasks"] is JsonArray listed:
+                    live.AddRange(listed.OfType<JsonObject>().Select(s => (Str(s["sid"]), Str(s["text"]))));
+                    break;
+                case "subtask-added" when e.Target == $"wi:{id}" && e.Id is not null:
+                    live.Add((e.Id, Str(e.Fields["text"])));
+                    break;
+                case "subtask-edited" when sid is not null:
+                    int at = live.FindIndex(l => l.Sid == sid);
+                    if (at >= 0) live[at] = (sid, Str(e.Fields["text"]));
+                    else if (sid.StartsWith('x')) live.Add((sid, Str(e.Fields["text"])));   // a stand-in sid is first met when its subtask is rewritten
+                    break;
+                case "subtask-removed" or "subtask-moved" when sid is not null:
+                    live.RemoveAll(l => l.Sid == sid);
+                    break;
+            }
+        }
+        string[] sids = new string[subtasks.Count];
+        for (int i = 0; i < sids.Length; i++)
+        {
+            int found = live.FindIndex(l => l.Text == subtasks[i].Text);
+            if (found >= 0) { sids[i] = live[found].Sid; live.RemoveAt(found); }
+            else sids[i] = StandIn(subtasks[i].Text);
+        }
+        return sids;
+    }
+
+    internal static string StandIn(string text) => "x" + Convert.ToHexString(System.Security.Cryptography.SHA1.HashData(System.Text.Encoding.UTF8.GetBytes(text)))[..10].ToLowerInvariant();
+
+    /// <summary>The subtask <paramref name="number"/> of the item and its sid, null when it has no such subtask (the numbers of unnumbered ones start with #).</summary>
+    private static (Subtask Subtask, string Sid, string Dir)? FindSubtask(int id, string number)
+    {
+        if (Queries.Get(id) is not WorkItem item) return null;
+        int at = item.Subtasks.ToList().FindIndex(s => s.Number == number && !s.Number.StartsWith('#'));
+        return at < 0 ? null : (item.Subtasks[at], SubtaskIds(id, item.Path, item.Subtasks)[at], item.Path);
     }
 
     internal static (bool Success, string Message) SetSubtaskDone(int id, string number, bool done)
     {
-        Subtask? before = Queries.Get(id)?.Subtasks.FirstOrDefault(s => s.Number == number && !s.Number.StartsWith('#'));
+        (Subtask Subtask, string Sid, string Dir)? before = FindSubtask(id, number);
         (bool ok, string message) = EditTasks(id, text => TasksFile.SetDone(text, number, done));
-        if (ok && before is not null && before.Done != done) Log(id, (done ? "subtask-done" : "subtask-reopened", $"{number} {before.Text}"));
+        if (ok && before is { } b && b.Subtask.Done != done)
+            Emit(b.Dir, done ? "subtask-done" : "subtask-reopened", "st:" + b.Sid, new JsonObject { ["done"] = done, ["text"] = b.Subtask.Text, ["number"] = number }, $"{number} {b.Subtask.Text}");
         return (ok, message);
     }
 
-    internal static (bool Success, string Message) SetSubtaskText(int id, string number, string text) =>
-        string.IsNullOrWhiteSpace(text) ? (false, "A subtask needs some text") : EditTasks(id, t => TasksFile.SetText(t, number, text.Trim()));
+    internal static (bool Success, string Message) SetSubtaskText(int id, string number, string text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return (false, "A subtask needs some text");
+        (Subtask Subtask, string Sid, string Dir)? before = FindSubtask(id, number);
+        (bool ok, string message) = EditTasks(id, t => TasksFile.SetText(t, number, text.Trim()));
+        if (ok && before is { } b && Queries.Get(id)?.Subtasks.FirstOrDefault(s => s.Number == number) is { } now && now.Text != b.Subtask.Text)
+        {
+            // one session is one event: it names the text before the first edit and the one after the last
+            string target = "st:" + b.Sid;
+            string first = SessionPrior(b.Dir, target, "subtask-edited", ["text", "from", "number"]) is { } prior && prior.Fields["text"]?.GetValue<string>() == b.Subtask.Text && prior.Fields["from"]?.GetValue<string>() is { } was ? was : b.Subtask.Text;
+            Emit(b.Dir, "subtask-edited", target, new JsonObject { ["text"] = now.Text, ["from"] = first, ["number"] = number }, $"{number} {first} -> {now.Text}", session: true);
+        }
+        return (ok, message);
+    }
 
-    internal static (bool Success, string Message) MarkSubtaskReviewed(int id, string number) =>
-        EditTasks(id, text => TasksFile.ClearAgent(text, number));
+    internal static (bool Success, string Message) MarkSubtaskReviewed(int id, string number)
+    {
+        (Subtask Subtask, string Sid, string Dir)? before = FindSubtask(id, number);
+        (bool ok, string message) = EditTasks(id, text => TasksFile.ClearAgent(text, number));
+        if (ok && before is { } b && b.Subtask.Agent is not null)   // the stamp was there and is gone
+            Emit(b.Dir, "agent-stamped", "st:" + b.Sid, new JsonObject { ["by"] = null }, $"{number} {b.Subtask.Text}");
+        return (ok, message);
+    }
 
     /// <summary>The user has looked at what an agent did to this item: ReviewedAt = now. The agent's own stamp stays.</summary>
-    internal static (bool Success, string Message) MarkReviewed(int id) =>
-        Update(id, m => m.ReviewedAt = ReviewStamp(m.AgentAt));
+    internal static (bool Success, string Message) MarkReviewed(int id)
+    {
+        string? at = null;
+        (bool ok, string message) = Update(id, m => m.ReviewedAt = at = ReviewStamp(m.AgentAt));
+        if (ok && at is not null) Emit(id, "reviewed", new JsonObject { ["at"] = at, ["by"] = Actor() }, at);
+        return (ok, message);
+    }
 
     /// <summary>Now, or one second after the agent's own time when its clock was ahead (UTC, another zone): a review must come after what it reviews.</summary>
     internal static string ReviewStamp(string? agentAt)
@@ -389,18 +561,30 @@ internal static partial class Commands
     internal static (bool Success, string Message) AddSubtask(int id, string text)
     {
         if (string.IsNullOrWhiteSpace(text)) return (false, "Type the subtask first");
-        HashSet<string> had = [.. Queries.Get(id)?.Subtasks.Select(s => s.Number) ?? []];
+        WorkItem? item = Queries.Get(id);
+        HashSet<string> had = [.. item?.Subtasks.Select(s => s.Number) ?? []];
+        string? last = item is { Subtasks.Count: > 0 } ? SubtaskIds(id, item.Path, item.Subtasks)[^1] : null;   // the new one goes behind the last
         (bool ok, string message) = EditTasks(id, t => TasksFile.Append(t, text.Trim()));
-        if (ok && Queries.Get(id)?.Subtasks.LastOrDefault(s => !had.Contains(s.Number)) is Subtask added) Log(id, ("subtask-added", $"{added.Number} {added.Text}"));
+        if (ok && Queries.Get(id)?.Subtasks.LastOrDefault(s => !had.Contains(s.Number)) is Subtask added) EmitSubtaskAdded(id, added, last);
         return (ok, message);
+    }
+
+    /// <summary>The subtask's own first event: it is the item's (<c>wi:</c> target), its id becomes the subtask's sid, and <c>after</c> is the sid of the subtask it follows (null when it is the first).</summary>
+    private static BoardEvent? EmitSubtaskAdded(int id, Subtask added, string? after) =>
+        Emit(id, "subtask-added", new JsonObject { ["text"] = added.Text, ["number"] = added.Number, ["group"] = added.Group, ["done"] = added.Done, ["after"] = after }, $"{added.Number} {added.Text}");
+
+    /// <summary>Subtasks written straight into tasks.md (an agent's brief): one subtask-added event each, every one after the one before.</summary>
+    internal static void LogSubtasksAdded(int id)
+    {
+        string? after = null;
+        foreach (Subtask s in Queries.Get(id)?.Subtasks ?? []) after = EmitSubtaskAdded(id, s, after)?.Id;
     }
 
     internal static (bool Success, string Message) RemoveSubtask(int id, string number)
     {
-        Subtask? subtask = Queries.Get(id)?.Subtasks.FirstOrDefault(s => s.Number == number && !s.Number.StartsWith('#'));
-        if (subtask is null) return (false, Queries.Get(id) is null ? NotFound : "That subtask no longer exists");
+        if (FindSubtask(id, number) is not { } subtask) return (false, Queries.Get(id) is null ? NotFound : "That subtask no longer exists");
         (bool ok, string message) = EditTasks(id, text => TasksFile.Remove(text, [number]));
-        if (ok) Log(id, ("subtask-removed", $"{subtask.Number} {subtask.Text}"));
+        if (ok) Emit(subtask.Dir, "subtask-removed", "st:" + subtask.Sid, new JsonObject { ["text"] = subtask.Subtask.Text, ["number"] = number }, $"{number} {subtask.Subtask.Text}");
         return (ok, message);
     }
 
@@ -441,9 +625,37 @@ internal static partial class Commands
     [GeneratedRegex(@"^\d{4}-\d{2}-\d{2}-")]
     private static partial Regex DatePrefix();
 
+    /// <summary>
+    /// What a <c>created</c> event sets: every header field the new item has, its folder, its proposal.md as <c>description</c>, its subtasks as <c>subtasks[{sid, text, number, done, group}]</c> and its delta specs as <c>specs{capability: text}</c>.
+    /// <paramref name="sids"/> names the subtasks that already have an identity (moved or merged in), in tasks.md order; the others get a new one.
+    /// </summary>
+    private static JsonObject CreatedFields(Rtm m, string folder, string proposal, string tasks, IReadOnlyDictionary<string, string> deltas, IReadOnlyList<string>? sids)
+    {
+        JsonObject f = new() { ["title"] = m.Title, ["status"] = m.Status, ["folder"] = folder };
+        void Put(string key, JsonNode? value) { if (value is not null) f[key] = value; }
+        Put("priority", m.Priority); Put("label", m.Label); Put("started", m.Started); Put("due", m.Due); Put("moved", m.Moved); Put("plan", m.Plan);
+        if (m.Hidden == true) f["hidden"] = true;
+        if (m.Contributors is not null) f["contributors"] = Strings(m.Contributors);
+        if (m.Features is { Count: > 0 }) f["features"] = Strings(m.Features);
+        if (m.UnlinkedFeatures is { Count: > 0 }) f["unlinked"] = Strings(m.UnlinkedFeatures);
+        if (m.Commits is { Count: > 0 }) f["commits"] = Strings(m.Commits);
+        if (m.Docs is { Count: > 0 }) f["docs"] = Strings(m.Docs);
+        if (m.DependsOn is { Count: > 0 }) f["dependsOn"] = new JsonArray([.. m.DependsOn.Select(d => (JsonNode?)d)]);
+        if (m.MergedFrom is { Count: > 0 }) f["mergedFrom"] = new JsonArray([.. m.MergedFrom.Select(d => (JsonNode?)d)]);
+        if (m.MergedFolders is { Count: > 0 }) f["mergedFolders"] = Strings(m.MergedFolders);
+        if (m.Lanes is { Count: > 0 }) f["lanes"] = new JsonObject(m.Lanes.Select(l => KeyValuePair.Create(l.Key, (JsonNode?)l.Value)));
+        if (m.Tests is { Count: > 0 }) f["tests"] = new JsonArray([.. m.Tests.Select(t => (JsonNode?)new JsonObject { ["suite"] = t.Suite, ["test"] = t.Test, ["note"] = t.Note })]);
+        f["description"] = proposal;
+        IReadOnlyList<Subtask> subtasks = TasksFile.Parse(tasks);
+        f["subtasks"] = new JsonArray([.. subtasks.Select((s, i) => (JsonNode?)new JsonObject
+            { ["sid"] = sids is not null && i < sids.Count ? sids[i] : StatusLog.NewId(), ["text"] = s.Text, ["number"] = s.Number, ["done"] = s.Done, ["group"] = s.Group })]);
+        if (deltas.Count > 0) f["specs"] = new JsonObject(deltas.Select(d => KeyValuePair.Create(d.Key, (JsonNode?)d.Value)));
+        return f;
+    }
+
     private static (bool Success, string Message, int Id) CreateFolder(
         string title, string status, IEnumerable<string>? features, IEnumerable<string>? contributors, string? priority,
-        string proposalBody, string tasks, IReadOnlyDictionary<string, string> deltas, string? folder = null, bool inArchive = false, Action<Rtm>? more = null)
+        string proposalBody, string tasks, IReadOnlyDictionary<string, string> deltas, string? folder = null, bool inArchive = false, Action<Rtm>? more = null, IReadOnlyList<string>? sids = null)
     {
         if (OpenSpecStoreApi.OpenSpecRoot is not string root) return (false, "No repository is open", 0);
         if (string.IsNullOrWhiteSpace(title)) return (false, "Give the work item a title", 0);
@@ -473,7 +685,7 @@ internal static partial class Commands
         }
         (bool written, string error) = Metadata.Write(yaml, meta);
         if (written) (written, error) = SyncSkipSpecs(dir);
-        if (written) EventLog.Append(dir, Actor(), [("created", meta.Title!)]);
+        if (written) Emit(dir, "created", $"wi:{id}", CreatedFields(meta, inArchive ? $"archive/{name}" : name, Proposal.WithBody("", proposalBody), tasks, deltas, sids), meta.Title!);
         return written ? (true, "", id) : (false, error, 0);
     }
 
@@ -510,7 +722,7 @@ internal static partial class Commands
                 meta.Id = newId;
                 if (meta.Title is not null) meta.Title = OpenSpecStoreApi.RenameReference(meta.Title, "item", w.Id, newId);
                 if (!Metadata.Write(yaml, meta).Success) continue;
-                EventLog.Append(w.Path, Actor(), [("renumbered", $"#wi{w.Id} -> #wi{newId}: the id was taken by \"{twins[0].Title}\" ({twins[0].Folder}) after a merge")]);
+                Emit(w.Path, "renumbered", $"wi:{newId}", new JsonObject { ["from"] = w.Id, ["to"] = newId }, $"#wi{w.Id} -> #wi{newId}: the id was taken by \"{twins[0].Title}\" ({twins[0].Folder}) after a merge");
                 renumbered.Add((w.Id, newId, w.Folder));
             }
             return renumbered;
@@ -554,15 +766,20 @@ internal static partial class Commands
 
         // one subtask becomes the item it describes, so its text is the title; several get a title naming where they came from
         string title = moved is [Subtask only] ? only.Text : $"Split from #wi{id}";
+        string[] allSids = SubtaskIds(id, item.Path, item.Subtasks);
+        List<string> movedSids = [.. moved.Select(s => allSids[item.Subtasks.ToList().IndexOf(s)])];   // a subtask keeps its identity when it moves
         (bool ok, string message, int newId) = CreateFolder(title, item.Status, item.Features.Select(f => f.Path), item.Contributors, null,
-            $"## Why\n\nSplit out of #wi{id} {item.Title}.\n\n## What Changes\n\n- {string.Join("\n- ", moved.Select(s => s.Text))}\n", TasksFile.Create(moved), deltas: new Dictionary<string, string>());
+            $"## Why\n\nSplit out of #wi{id} {item.Title}.\n\n## What Changes\n\n- {string.Join("\n- ", moved.Select(s => s.Text))}\n", TasksFile.Create(moved), deltas: new Dictionary<string, string>(), sids: movedSids);
         if (!ok) return (ok, message, 0);
         (ok, message) = EditTasks(id, text => TasksFile.Remove(text, numbers));
         if (ok)
         {
             // one entry per subtask in each feed, by its number before the move, so a person reading either feed can find it again
-            Log(id, [.. moved.Select(s => ("subtask-moved", $"{s.Number} -> #wi{newId}"))]);
-            Log(newId, [.. moved.Select(s => ("made-from-subtask", $"{s.Number} of #wi{id}"))]);
+            for (int i = 0; i < moved.Count; i++)
+            {
+                Emit(item.Path, "subtask-moved", "st:" + movedSids[i], new JsonObject { ["to"] = newId, ["text"] = moved[i].Text, ["number"] = moved[i].Number }, $"{moved[i].Number} -> #wi{newId}");
+                Emit(newId, "made-from-subtask", new JsonObject { ["from"] = id, ["sid"] = movedSids[i], ["text"] = moved[i].Text, ["number"] = moved[i].Number }, $"{moved[i].Number} of #wi{id}");
+            }
         }
         return (ok, message, newId);
     }
@@ -574,7 +791,7 @@ internal static partial class Commands
         if (!ok) return (ok, message, 0);
         string was = Queries.Get(id)?.Status ?? "";
         (ok, message) = Update(id, m => { m.DependsOn = [.. m.DependsOn ?? [], newId]; m.Status = "Blocked"; });
-        if (ok) Log(id, DependencyAdded(newId, was, blocked: true));
+        if (ok) EmitDependencyAdded(id, newId, was, blocked: true);
         return ok ? (true, "", newId) : (false, message, 0);
     }
 
@@ -589,19 +806,26 @@ internal static partial class Commands
         if ((dep.DependsOn ?? []).Contains(id)) return (false, $"#wi{dep.Id} already waits on #wi{id}, so they can't wait on each other");
         bool blocks = !WorkItemsApi.IsResolved(dep);
         (bool ok, string message) = Update(id, m => { m.DependsOn = [.. m.DependsOn ?? [], dependencyId]; if (blocks) m.Status = "Blocked"; });
-        if (ok) Log(id, DependencyAdded(dependencyId, item.Status, blocks));
+        if (ok) EmitDependencyAdded(id, dependencyId, item.Status, blocks);
         return (ok, message);
     }
 
     /// <summary>The dependency, then the move to Blocked it caused (when the item was not Blocked already).</summary>
-    private static (string Kind, string Text)[] DependencyAdded(int dependencyId, string was, bool blocked) =>
-        blocked && was != "Blocked" ? [("dependency-added", $"#wi{dependencyId}"), ("status", $"{was} -> Blocked")] : [("dependency-added", $"#wi{dependencyId}")];
+    private static void EmitDependencyAdded(int id, int dependencyId, string was, bool blocked)
+    {
+        BoardEvent? added = EmitDependencies(id, [], [dependencyId]).FirstOrDefault();
+        if (blocked && was != "Blocked") Emit(id, "status", new JsonObject { ["status"] = "Blocked" }, $"{was} -> Blocked", causedBy: added?.Id);
+    }
+
+    /// <summary>A dependency event per id taken out or put in: its value is the item's number, its line "#wiN".</summary>
+    private static List<BoardEvent> EmitDependencies(int id, IEnumerable<int> before, IEnumerable<int> after) =>
+        EmitSet(id, "dependency", before.Select(d => $"#wi{d}"), after.Select(d => $"#wi{d}"), "added", "removed", value: s => int.Parse(s[3..]));
 
     internal static (bool Success, string Message) SetDependencies(int id, IEnumerable<int> ids)
     {
         List<int> now = ids.Distinct().ToList(), before = [];
         (bool ok, string message) = Update(id, m => { before = m.DependsOn ?? []; m.DependsOn = now; });
-        if (ok) Log(id, Diff("dependency", before.Select(d => $"#wi{d}"), now.Select(d => $"#wi{d}"), "added", "removed"));
+        if (ok) EmitDependencies(id, before, now);
         return (ok, message);
     }
 
@@ -668,19 +892,26 @@ internal static partial class Commands
                 ? groups.Select(g => (Heading: GroupHeading(it, g.Key, groups.Count > 1, it.Id == main.Id, mergedOn), Subtasks: (IReadOnlyList<Subtask>)g.ToList()))
                 : []));
         HashSet<int> sources = [.. items.Select(i => i.Id)];
+        // the subtasks keep their identity in the merged tasks.md: the sids of each source's, in the order CreateGrouped writes them
+        List<string> sids = [.. items.SelectMany(it =>
+        {
+            string[] own = SubtaskIds(it.Id, it.Path, it.Subtasks);
+            return it.Subtasks.Select((s, i) => (s.Group, Sid: own[i])).GroupBy(x => x.Group).SelectMany(g => g.Select(x => x.Sid));
+        })];
         (bool ok, string message, int id) = CreateFolder(
             main.Title, status,
             items.SelectMany(i => i.Features.Where(f => !f.Locked).Select(f => f.Path).Where(carried)),
             items.SelectMany(i => i.Contributors),
             items.Any(i => i.Priority == "high") ? "high" : null,
             body, tasks, deltas, folder: "merge-" + string.Join("-", items.Select(i => $"wi{i.Id}")), inArchive: allArchived,
-            more: m => KeepLinks(m, items, sources));
+            more: m => KeepLinks(m, items, sources), sids: sids);
         if (!ok) return (ok, message, 0);
 
         // Nothing but the folders is dropped: notes and any other files move over, and items that waited on a source now wait on this one.
         string merged = Queries.Get(id)!.Path;
         EventLog.Prepend(merged, EventLog.SortedLines(items.Select(i => (i.Path, i.Id == main.Id ? (int?)null : i.Id))));   // every source's events, oldest first, a source's that is not the main item's marked "from #wiN"; then the merged item's own created
-        EventLog.Append(merged, Actor(), [.. items.Where(i => i.Id != main.Id).Select(i => ("merged-from", $"#wi{i.Id} {i.Title}"))]);   // one per item merged into the main one
+        foreach (WorkItem it in items.Where(i => i.Id != main.Id)) Emit(merged, "merged-from", $"wi:{id}", new JsonObject { ["from"] = it.Id }, $"#wi{it.Id} {it.Title}");   // one per item merged into the main one
+        foreach (WorkItem it in items) Emit(merged, "removed", $"wi:{it.Id}", new JsonObject { ["into"] = id }, $"merged into #wi{id}");   // each source is gone for good; its log lives on in this one
         foreach (WorkItem it in items) CopyExtras(it.Path, merged, it.Id, keepSpecs: it.Archived && !allArchived, stampNotes: it.Id == main.Id ? null : mergedOn);
         // Note numbers are repository-wide and WorkItems can't reference Notes (Notes references WorkItems), so the files are written here in the notes format.
         int noteId = NextNoteId();
@@ -691,7 +922,10 @@ internal static partial class Commands
             OpenSpecStoreApi.WriteText(Path.Combine(merged, "notes", $"n{noteId++}.md"), note);
         }
         foreach (WorkItem w in Queries.GetAll(includeHidden: true).Where(w => !sources.Contains(w.Id) && (w.DependsOn ?? []).Any(sources.Contains)).ToList())
-            Update(w.Id, m => m.DependsOn = [.. m.DependsOn!.Select(d => sources.Contains(d) ? id : d).Distinct()]);
+        {
+            List<int> was = [.. w.DependsOn ?? []], now = [];
+            if (Update(w.Id, m => m.DependsOn = now = [.. m.DependsOn!.Select(d => sources.Contains(d) ? id : d).Distinct()]).Success) EmitDependencies(w.Id, was, now);   // it waited on a source and now waits on the merged item
+        }
         foreach (WorkItem it in items) OpenSpecStoreApi.DeleteFolder(it.Path);
         return (true, "", id);
     }
@@ -796,7 +1030,11 @@ internal static partial class Commands
         {
             if (l.FirstOrDefault(x => string.Equals(x.Trim(), lane, StringComparison.OrdinalIgnoreCase)) is string found) name = found; else l.Add(lane);
         });
-        return ok ? Update(id, m => (m.Lanes ??= [])[column] = name) : (ok, message);
+        if (!ok) return (ok, message);
+        string? was = null;
+        (bool placed, string why) = Update(id, m => { m.Lanes?.TryGetValue(column, out was); (m.Lanes ??= [])[column] = name; });
+        if (placed && was != name && Queries.PathOf(id) is string dir) ProjectLog.ItemEvent(dir, id, "lane-set", new JsonObject { ["column"] = column, ["lane"] = name }, $"{column}: {name}");
+        return (placed, why);
     }
 
     internal static (bool Success, string Message) EditLanes(string column, Action<List<string>> edit)
@@ -806,9 +1044,16 @@ internal static partial class Commands
         if (read.Problem is not null) return (false, read.Problem);   // not written over
         Dictionary<string, List<string>> all = read.Value ?? [];
         List<string> lanes = all.TryGetValue(column, out List<string>? l) ? l : all[column] = [];
+        List<string> before = [.. lanes];
         edit(lanes);
         if (lanes.Count == 0) all.Remove(column);
-        return OpenSpecStoreApi.WriteConfigSection("lanes", all.Count == 0 ? null : all, flowLists: true);
+        (bool ok, string message) = OpenSpecStoreApi.WriteConfigSection("lanes", all.Count == 0 ? null : all, flowLists: true);
+        if (ok)   // one project event per lane that came or went
+        {
+            foreach (string gone in before.Except(lanes)) ProjectLog.Append("lane-removed", $"lane:{column}/{gone}", new JsonObject { ["column"] = column, ["lane"] = gone }, $"{column}: {gone}");
+            foreach (string added in lanes.Except(before)) ProjectLog.Append("lane-added", $"lane:{column}/{added}", new JsonObject { ["column"] = column, ["lane"] = added }, $"{column}: {added}");
+        }
+        return (ok, message);
     }
 
     // ── The project's statuses (x-rtm.statuses in openspec/config.yaml) ──
@@ -833,13 +1078,15 @@ internal static partial class Commands
         if (name.Length == 0) return (false, "Type a name first");
         if (name.Length > MaxStatusLength) return (false, $"A status name is at most {MaxStatusLength} characters");
         if (name.Any(char.IsControl)) return (false, "A status name is one line of plain text");
-        return EditStatuses(l =>
+        (bool ok, string message) = EditStatuses(l =>
         {
             if (l.Contains(name)) return $"This project has a status \"{name}\" already";
             if (beforeCompleted && l.Count > 0 && l[^1] == "Completed") l.Insert(l.Count - 1, name);   // Completed means archived: it stays last
             else l.Add(name);
             return null;
         });
+        if (ok) LogStatus("added", name, after: Predecessor(name));
+        return (ok, message);
     }
 
     internal static int CountWithStatus(string status) => Queries.GetAll(includeHidden: true).Count(w => w.Status == status);
@@ -855,7 +1102,12 @@ internal static partial class Commands
         return first is null ? RemoveFromList(name) : RemoveStatusMoving(name, first);
     }
 
-    private static (bool Success, string Message) RemoveFromList(string name) => EditStatuses(l => l.Remove(name) ? null : $"This project has no status \"{name}\"");
+    private static (bool Success, string Message) RemoveFromList(string name)
+    {
+        (bool ok, string message) = EditStatuses(l => l.Remove(name) ? null : $"This project has no status \"{name}\"");
+        if (ok) LogStatus("removed", name);
+        return (ok, message);
+    }
 
     /// <summary>Moves every work item that has <paramref name="name"/> to <paramref name="to"/>, then removes the status. Stops at the first item that cannot move (nothing is removed then).</summary>
     internal static (bool Success, string Message) RemoveStatusMoving(string name, string to)
@@ -904,6 +1156,7 @@ internal static partial class Commands
             lanes[to] = mine;
             if (OpenSpecStoreApi.WriteConfigSection("lanes", lanes, flowLists: true) is { Success: false } laneFailed) return laneFailed;
         }
+        LogStatus("renamed", from, to);
         return (true, "");
 
         (bool, string) Undo(string reason)
@@ -914,8 +1167,9 @@ internal static partial class Commands
     }
 
     /// <summary>Moves a status up (<paramref name="by"/> -1) or down (+1) in the project's order; any status, the fixed ones too.</summary>
-    internal static (bool Success, string Message) MoveStatus(string name, int by) =>
-        EditStatuses(l =>
+    internal static (bool Success, string Message) MoveStatus(string name, int by)
+    {
+        (bool ok, string message) = EditStatuses(l =>
         {
             int at = l.IndexOf(name), to = Math.Clamp(at + by, 0, l.Count - 1);
             if (at < 0) return $"This project has no status \"{name}\"";
@@ -923,9 +1177,126 @@ internal static partial class Commands
             l.Insert(to, name);
             return null;
         });
+        if (ok) LogStatus("moved", name, after: Predecessor(name));
+        return (ok, message);
+    }
 
-    internal static (bool Success, string Message) StampAgent(int id, string agent) =>
-        Update(id, m => { m.AgentBy = agent; m.AgentAt = DateTime.Now.ToString("s", System.Globalization.CultureInfo.InvariantCulture); });
+    // ── the statuses' own log: every edit above is an event in the project's events.log (see StatusLog), and the list is what replaying the events leaves ──
+
+    private static readonly AsyncLocal<bool> Replaying = new();
+
+    private static void LogStatus(string op, string name, string? to = null, string? after = null)
+    {
+        if (!Replaying.Value) StatusLog.Append(Actor(), op, name, to, after);
+    }
+
+    /// <summary>The status just before <paramref name="name"/> in the project's list (null when it is the first or not there).</summary>
+    private static string? Predecessor(string name)
+    {
+        IReadOnlyList<string> list = Queries.GetStatuses();
+        return list.ToList().IndexOf(name) is > 0 and int at ? list[at - 1] : null;
+    }
+
+    /// <summary>Puts <paramref name="name"/> right after <paramref name="after"/> (first when none, or when that status is not in the list).</summary>
+    private static (bool Success, string Message) PlaceAfter(string name, string? after) =>
+        EditStatuses(l =>
+        {
+            if (!l.Remove(name)) return $"This project has no status \"{name}\"";
+            int at = after is null ? -1 : l.IndexOf(after);
+            l.Insert(Math.Min(at + 1, l.Count), name);
+            return null;
+        });
+
+    internal static IReadOnlyList<StatusEvent> StatusEvents() => StatusLog.Read();
+
+    internal static void LogStatusMerge(string id, string name, IReadOnlyList<string> columns, IReadOnlyList<string> statuses) => StatusLog.Append(Actor(), "merged", name, statuses: statuses, columns: columns, id: id);
+
+    internal static void LogStatusUnmerge(string id, string name) => StatusLog.Append(Actor(), "unmerged", name, id: id);
+
+    /// <summary>
+    /// Replays the status events other computers wrote (an id that does not start with this computer's own) and that <paramref name="applied"/> does not name, oldest first, on the project's list: an added status is put
+    /// after the one it followed (a status that is there already stays), a rename moves the work items too, a removed status's work items go to the first status, a move puts the status after the one it followed.
+    /// Merge events change no list (<see cref="WorkItemsApi.StatusMergesOf"/> reads them). Returns the ids dealt with, which the caller remembers, and whether the list changed. An event that could not be carried out is left for the next time.
+    /// </summary>
+    internal static (IReadOnlyList<string> Done, bool Changed) ReplayStatusEvents(IReadOnlySet<string> applied)
+    {
+        string mine = StatusLog.Origin();
+        List<string> done = [];
+        IReadOnlyList<string> before = Queries.GetStatuses();
+        Replaying.Value = true;
+        try
+        {
+            foreach (StatusEvent e in StatusLog.Read().Where(e => e.Origin != mine && !applied.Contains(e.Id)).DistinctBy(e => e.Id))
+            {
+                IReadOnlyList<string> list = Queries.GetStatuses();
+                (bool ok, string _) = e.Op switch
+                {
+                    "added" when list.Contains(e.Name) => (true, ""),
+                    "added" => AddedAfter(e),
+                    "renamed" when e.To is null || !list.Contains(e.Name) => (true, ""),
+                    "renamed" => list.Contains(e.To) ? RemoveStatusMoving(e.Name, e.To) : RenameStatus(e.Name, e.To),
+                    "removed" when !list.Contains(e.Name) || WorkItemsApi.FixedStatuses.Contains(e.Name) => (true, ""),
+                    "removed" => RemoveStatus(e.Name),
+                    "moved" when !list.Contains(e.Name) => (true, ""),
+                    "moved" when e.After is not null && !list.Contains(e.After) => (true, ""),   // the status it followed is gone here: it stays where it is
+                    "moved" => PlaceAfter(e.Name, e.After),
+                    _ => (true, ""),   // merged, unmerged and kinds a newer version writes: nothing to do to the list
+                };
+                if (ok) done.Add(e.Id);
+            }
+        }
+        finally { Replaying.Value = false; }
+        return (done, !Queries.GetStatuses().SequenceEqual(before));
+    }
+
+    private static (bool Success, string Message) AddedAfter(StatusEvent e)
+    {
+        (bool ok, string message) = AddStatus(e.Name, beforeCompleted: true);
+        return ok && e.After is not null && Queries.GetStatuses().Contains(e.After) ? PlaceAfter(e.Name, e.After) : (ok, message);   // the status it followed may be gone here: it stays before Completed
+    }
+
+    /// <summary>
+    /// A project that has a list of its own and no status event of this computer yet writes what the list differs from the built-in one by as events (a status the built-in list lacks is added, one it has is removed), once,
+    /// so what was done before the log existed is carried too. Returns whether it wrote any.
+    /// </summary>
+    internal static bool SeedStatusEvents()
+    {
+        string origin = StatusLog.Origin();
+        if (StatusLog.Read().Any(e => e.Origin == origin)) return false;
+        if (OpenSpecStoreApi.ReadConfigSection<List<string>>("statuses") is not { Problem: null, Unavailable: false, Value: { Count: > 0 } } own) return false;
+        IReadOnlyList<string> list = Queries.Normalise(own.Value);
+        bool wrote = false;
+        foreach (string name in WorkItemsApi.Statuses.Where(s => !list.Contains(s))) { StatusLog.Append(Actor(), "removed", name); wrote = true; }
+        for (int i = 0; i < list.Count; i++)
+            if (!WorkItemsApi.Statuses.Contains(list[i])) { StatusLog.Append(Actor(), "added", list[i], after: i > 0 ? list[i - 1] : null); wrote = true; }
+        return wrote;
+    }
+
+    internal static (bool Success, string Message) StampAgent(int id, string agent)
+    {
+        string at = DateTime.Now.ToString("s", System.Globalization.CultureInfo.InvariantCulture);
+        (bool ok, string message) = Update(id, m => { m.AgentBy = agent; m.AgentAt = at; });
+        if (ok) Emit(id, "agent-stamped", new JsonObject { ["by"] = agent, ["at"] = at }, agent, session: true);   // every agent call stamps: one session is one stamp
+        return (ok, message);
+    }
+
+    /// <summary>Hides an item (the board's delete: the folder stays) or shows it again; an event records it with the <paramref name="reason"/> when there is one. Nothing is written when the item is already so.</summary>
+    internal static (bool Success, string Message) SetHidden(int id, bool hidden, string? reason = null)
+    {
+        bool was = Queries.Get(id)?.Hidden == true;
+        (bool ok, string message) = Update(id, m => m.Hidden = hidden ? true : null);
+        if (ok && was != hidden)
+        {
+            JsonObject fields = new() { ["hidden"] = hidden };
+            if (hidden && !string.IsNullOrWhiteSpace(reason)) fields["reason"] = reason.Trim();
+            Emit(id, hidden ? "hidden" : "shown", fields, HiddenSay(hidden, reason));
+        }
+        return (ok, message);
+    }
+
+    /// <summary>The worklog's line of a hidden or shown event: "hidden" (with ": reason" when there is one) or "shown".</summary>
+    internal static string HiddenSay(bool hidden, string? reason = null) =>
+        !hidden ? "shown" : string.IsNullOrWhiteSpace(reason) ? "hidden" : "hidden: " + reason.Trim();
 
     internal static (bool Success, string Message) SetDeltaSpec(int id, string capability, string? markdown)
     {
@@ -933,9 +1304,15 @@ internal static partial class Commands
         if (capability.Length == 0 || Path.IsPathRooted(capability) || capability.Split('/').Contains("..")) return (false, "A capability is a path under openspec/specs, like billing or functional/banking");
         if (Queries.Get(id) is not WorkItem item) return (false, NotFound);
         string dir = Path.Combine(item.Path, "specs", capability.Replace('/', Path.DirectorySeparatorChar));
+        string file = Path.Combine(dir, "spec.md"), was = markdown is null ? "" : OpenSpecStoreApi.ReadText(file);
+        string[] gone = markdown is null && Directory.Exists(dir) ? [.. Directory.EnumerateFiles(dir, "spec.md", SearchOption.AllDirectories).Select(f => Path.GetRelativePath(Path.Combine(item.Path, "specs"), f).Replace(Path.DirectorySeparatorChar, '/')).Order(StringComparer.Ordinal)] : [];
         (bool ok, string message) = markdown is null
             ? (Directory.Exists(dir) ? OpenSpecStoreApi.DeleteFolder(dir) : (true, ""))
-            : OpenSpecStoreApi.WriteText(Path.Combine(dir, "spec.md"), markdown.Replace("\r\n", "\n"));
+            : OpenSpecStoreApi.WriteText(file, markdown.Replace("\r\n", "\n"));
+        if (ok && markdown is not null && was.Replace("\r\n", "\n") != markdown.Replace("\r\n", "\n"))
+            Emit(id, "spec-edited", new JsonObject { ["cap"] = capability, ["text"] = markdown.Replace("\r\n", "\n") }, $"specs/{capability}/spec.md", session: true);
+        if (ok)   // one per spec taken out, as DeleteDelta writes them, so a sync knows the file is gone on purpose
+            foreach (string g in gone) Emit(id, "spec-removed", new JsonObject { ["cap"] = Path.GetDirectoryName(g)!.Replace('\\', '/') }, "specs/" + g);
         return ok ? SyncSkipSpecs(item.Path) : (ok, message);
     }
 

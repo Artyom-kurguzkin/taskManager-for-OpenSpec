@@ -102,7 +102,7 @@
                     <article class="wk-e wk-desc" data-kind="description" tabindex="0" data-sk title="Shift-click to edit" @onkeydown="DescriptionKey">
                         <div class="wk-main">
                             <div class="wk-line"><span class="wk-label">Description</span></div>
-                            @if (descriptionHtml is MarkupString text) { <div class="desc wk-body">@text</div> }
+                            @if (descriptionHtml is MarkupString text) { <div class="desc wk-body" data-outline>@text</div> }
                             else { <p class="muted wk-empty">Shift-click to add a description</p> }
                         </div>
                     </article>
@@ -481,6 +481,7 @@
             case "plan-linked": <span>linked a plan: @DocLink(r.Text)</span> break;
             case "plan-unlinked": <span>unlinked a plan: @r.Text</span> break;
             case "description-edited": <span>edited the description</span> break;
+            case "hidden" or "shown": <span>@HiddenLine(r)</span> break;
             case "attachment-added": <span>attached @AttachedText(r.Text)</span> break;
             case "commit": <span>commit <span class="mono">@r.Commit!.Hash</span> @r.Commit.Subject</span> break;
             case "mention": <span>mentions #wi@(r.Mention) <span class="mono">@r.Commit!.Hash</span> @r.Commit.Subject</span> break;
@@ -493,6 +494,10 @@
     </text>;
 
     /// <summary>An attachment event's text, <c>n7: shot.png</c>, as "shot.png to #n7".</summary>
+    /// <summary>A hidden or shown event: its own line ("hidden: reason", "shown"); older events carry an empty line or the bare reason.</summary>
+    private static string HiddenLine(Row r) =>
+        r.Text.StartsWith(r.Kind, StringComparison.Ordinal) ? r.Text : string.IsNullOrWhiteSpace(r.Text) ? r.Kind : r.Kind + ": " + r.Text;
+
     private static string AttachedText(string text)
     {
         int colon = text.IndexOf(": ", StringComparison.Ordinal);
@@ -607,6 +612,7 @@
     {
         description = text;
         descriptionHtml = string.IsNullOrWhiteSpace(text) ? null : Ui.Markdown(text, Root ?? Workspace.Root);
+        Popups.SetOutline(this, Pane, MarkdownOutline.Of(text));   // the side menu's Outline lists the description's headings
     }
 
     private void DescriptionKey(KeyboardEventArgs e)
@@ -910,6 +916,7 @@
             "plan-linked" => "linked a plan: " + r.Text,
             "plan-unlinked" => "unlinked a plan: " + r.Text,
             "description-edited" => "edited the description",
+            "hidden" or "shown" => HiddenLine(r),
             "attachment-added" => "attached " + AttachedText(r.Text),
             "commit" => "commit " + r.Commit?.Hash + " " + r.Commit?.Subject,
             "mention" => "mentions #wi" + r.Mention + " " + r.Commit?.Hash + " " + r.Commit?.Subject,
@@ -1045,6 +1052,7 @@
         base.Dispose();
         Popups.WorklogChanged -= OnFilters;
         if (actions is not null) Popups.CloseWorklog(actions);   // the side menu's Worklog block goes
+        Popups.ClearOutline(this);
         SaveEdit(leaving: true);   // leaving the view with the editor open keeps what was typed (no page left to draw first)
         if (self is null) return;
         if (pasting.Length > 0) _ = StopPaste(pasting);

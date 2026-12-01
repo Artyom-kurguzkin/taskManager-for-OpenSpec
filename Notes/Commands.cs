@@ -19,6 +19,7 @@ internal static class Commands
         NoteMeta meta = new() { Id = id, By = by, Created = created.ToString("s", CultureInfo.InvariantCulture), Title = kind == NoteKinds.Decision ? "Decision" : kind == NoteKinds.Bug ? "Bug" : "New note", Kind = kind };
         string file = Path.Combine(wi.Path, "notes", $"n{id}.md");
         (bool ok, string message) = OpenSpecStoreApi.WriteText(file, NoteFile.Compose(meta, ""));
+        if (ok) Events.Added(workItemId, id, file, by);
         return ok ? (true, "", id) : (false, message, 0);
     }
 
@@ -26,8 +27,11 @@ internal static class Commands
     internal static (bool Success, string Message) SaveBody(int id, string body)
     {
         if (NotesApi.Get(id) is not Note note) return (false, NotFound);
-        (string front, string _) = NoteFile.Split(OpenSpecStoreApi.ReadText(note.Path));
-        return OpenSpecStoreApi.WriteText(note.Path, front + body.Replace("\r\n", "\n"));
+        (string front, string old) = NoteFile.Split(OpenSpecStoreApi.ReadText(note.Path));
+        string text = body.Replace("\r\n", "\n");
+        (bool ok, string message) = OpenSpecStoreApi.WriteText(note.Path, front + text);
+        if (ok && text != old) Events.Edit(note.WorkItemId, id, new() { ["body"] = text }, $"n{id}: text edited");
+        return (ok, message);
     }
 
     private const string Promoted = "(created subtask)";
@@ -63,6 +67,8 @@ internal static class Commands
             }
             (bool ok, string message) = OpenSpecStoreApi.WriteText(note.Path, whole);
             if (!ok) return (false, message, []);
+            if (text != old) Events.Edit(note.WorkItemId, id, new() { ["body"] = text }, $"n{id}: text edited");
+            if (title is not null && title != note.Title) Events.Edit(note.WorkItemId, id, new() { ["title"] = title }, $"n{id}: titled \"{title}\"");
             note = note with { Body = text };
         }
         return PromoteSubtasks(note);
@@ -128,7 +134,9 @@ internal static class Commands
         if (meta.Problem is not null) return (false, $"This note's {meta.Problem}; fix the file and try again");   // never written over
         meta.Id = id;
         (meta.Links ??= []).Add(link.Trim());
-        return OpenSpecStoreApi.WriteText(note.Path, NoteFile.Compose(meta, body));
+        (bool ok, string message) = OpenSpecStoreApi.WriteText(note.Path, NoteFile.Compose(meta, body));
+        if (ok) Events.Edit(note.WorkItemId, id, new() { ["links"] = Events.Array(meta.Links) }, $"n{id}: link {link.Trim()}");
+        return (ok, message);
     }
 
     /// <summary>The user has looked at what an agent wrote here: reviewedAt = now. Text and the agent's stamp stay.</summary>
@@ -142,7 +150,9 @@ internal static class Commands
         DateTime at = DateTime.Now;   // after what it reviews, even when the agent's clock was ahead
         if (DateTime.TryParse(meta.AgentAt, CultureInfo.InvariantCulture, DateTimeStyles.None, out DateTime a) && a >= at) at = a.AddSeconds(1);
         meta.ReviewedAt = at.ToString("s", CultureInfo.InvariantCulture);
-        return OpenSpecStoreApi.WriteText(note.Path, NoteFile.Compose(meta, body));
+        (bool ok, string message) = OpenSpecStoreApi.WriteText(note.Path, NoteFile.Compose(meta, body));
+        if (ok) Events.Edit(note.WorkItemId, id, new() { ["reviewedAt"] = meta.ReviewedAt }, $"n{id}: reviewed");
+        return (ok, message);
     }
 
     internal const string DefaultAttachmentsDir = OpenSpecStoreApi.DefaultAttachmentsDir;
@@ -188,7 +198,9 @@ internal static class Commands
         if (meta.Problem is not null) return (false, $"This note's {meta.Problem}; fix the file and try again");
         meta.Id = id;
         meta.Kind = kind;
-        return OpenSpecStoreApi.WriteText(note.Path, NoteFile.Compose(meta, body));
+        (bool ok, string message) = OpenSpecStoreApi.WriteText(note.Path, NoteFile.Compose(meta, body));
+        if (ok) Events.Edit(note.WorkItemId, id, new() { ["kind"] = Events.Noun(kind) }, $"n{id}: {Events.Noun(kind)}");   // ConvertKind is quiet here and writes its converted event instead
+        return (ok, message);
     }
 
     /// <summary>Marks a bug resolved (<c>resolvedAt:</c> now) or open again (the key removed): the frontmatter only.</summary>
@@ -201,7 +213,9 @@ internal static class Commands
         if (meta.Problem is not null) return (false, $"This note's {meta.Problem}; fix the file and try again");
         meta.Id = id;
         meta.ResolvedAt = resolved ? DateTime.Now.ToString("s", CultureInfo.InvariantCulture) : null;
-        return OpenSpecStoreApi.WriteText(note.Path, NoteFile.Compose(meta, body));
+        (bool ok, string message) = OpenSpecStoreApi.WriteText(note.Path, NoteFile.Compose(meta, body));
+        if (ok) Events.Act(note.WorkItemId, resolved ? "bug-resolved" : "bug-reopened", id, new() { ["at"] = meta.ResolvedAt }, $"n{id}: {note.Title}");
+        return (ok, message);
     }
 
     /// <summary>Titles the note: writes the frontmatter <c>title:</c> only, the body (and any heading in it) is left alone.</summary>
@@ -214,8 +228,11 @@ internal static class Commands
         NoteMeta meta = NoteFile.Meta(front);
         if (meta.Problem is not null) return (false, $"This note's {meta.Problem}; fix the file and try again");   // never written over
         meta.Id = id;
+        string before = meta.Title ?? "";
         meta.Title = title;
-        return OpenSpecStoreApi.WriteText(note.Path, NoteFile.Compose(meta, body));
+        (bool ok, string message) = OpenSpecStoreApi.WriteText(note.Path, NoteFile.Compose(meta, body));
+        if (ok && title != before) Events.Edit(note.WorkItemId, id, new() { ["title"] = title }, $"n{id}: titled \"{title}\"");
+        return (ok, message);
     }
 
     internal static (bool Success, string Message) Store(int id, string name, Action<string> write)
@@ -268,7 +285,7 @@ internal static class Commands
         meta.Id = id;
         if (meta.Attachments?.Remove(entry) != true) return (false, "That attachment is already gone");
         (bool ok, string message) = OpenSpecStoreApi.WriteText(note.Path, NoteFile.Compose(meta, body));
-        if (ok) WorkItemsApi.LogEvent(note.WorkItemId, "attachment-removed", $"n{id}: {AttachmentLabel(entry)}");   // a sync that finds it missing knows it was removed on purpose
+        if (ok) Events.Act(note.WorkItemId, "attachment-removed", id, new() { ["path"] = entry }, $"n{id}: {AttachmentLabel(entry)}");   // a sync that finds it missing knows it was removed on purpose
         // a file we copied: <any folder>/wi<item>/n<note>/<name>, so one from before the attachments folder was moved goes too
         if (ok && !entry.Contains("..") && !entry.StartsWith('/') && System.Text.RegularExpressions.Regex.IsMatch(entry, $@"^[^:]+/wi{note.WorkItemId}/n{id}/[^/]+$") && RootOf(note) is string root)
             try { File.Delete(Path.Combine(root, entry.Replace('/', Path.DirectorySeparatorChar))); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
@@ -286,8 +303,24 @@ internal static class Commands
         meta.Id = note.Id;
         (meta.Attachments ??= []).Add(entry);
         (bool ok, string message) = OpenSpecStoreApi.WriteText(note.Path, NoteFile.Compose(meta, body));
-        if (ok) WorkItemsApi.LogEvent(note.WorkItemId, "attachment-added", $"n{note.Id}: {AttachmentLabel(entry)}");
+        if (ok) Events.Act(note.WorkItemId, "attachment-added", note.Id, AttachmentFields(note, entry), $"n{note.Id}: {AttachmentLabel(entry)}");
         return (ok, message);
+    }
+
+    /// <summary>What the event of an attached entry says: its path, and for a file copied under the repository its size and SHA-256 (the bytes travel in the attachments sync).</summary>
+    private static System.Text.Json.Nodes.JsonObject AttachmentFields(Note note, string entry)
+    {
+        System.Text.Json.Nodes.JsonObject f = new() { ["path"] = entry };
+        try
+        {
+            if (!entry.Contains("..") && !entry.StartsWith('/') && RootOf(note) is string root && Path.Combine(root, entry.Replace('/', Path.DirectorySeparatorChar)) is string file && File.Exists(file))
+            {
+                f["size"] = new FileInfo(file).Length;
+                f["sha256"] = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(file))).ToLowerInvariant();
+            }
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        return f;
     }
 
     /// <summary>Appends "local/" to the repository's .gitignore unless a line already says so.</summary>
@@ -309,8 +342,11 @@ internal static class Commands
         NoteMeta meta = NoteFile.Meta(front);
         if (meta.Problem is not null) return (false, $"This note's {meta.Problem}; fix the file and try again");   // never written over
         meta.Id = id;
+        List<string> before = meta.Commits ?? [];
         meta.Commits = hashes.Distinct().ToList();
-        return OpenSpecStoreApi.WriteText(note.Path, NoteFile.Compose(meta, body));
+        (bool ok, string message) = OpenSpecStoreApi.WriteText(note.Path, NoteFile.Compose(meta, body));
+        if (ok && !before.SequenceEqual(meta.Commits)) Events.Edit(note.WorkItemId, id, new() { ["commits"] = Events.Array(meta.Commits) }, $"n{id}: commits {string.Join(", ", meta.Commits)}");
+        return (ok, message);
     }
 
     internal static (bool Success, string Message) StampAgent(int id, string agent)
@@ -322,6 +358,8 @@ internal static class Commands
         meta.Id = id;
         meta.AgentBy = agent;
         meta.AgentAt = DateTime.Now.ToString("s", CultureInfo.InvariantCulture);
-        return OpenSpecStoreApi.WriteText(note.Path, NoteFile.Compose(meta, body));
+        (bool ok, string message) = OpenSpecStoreApi.WriteText(note.Path, NoteFile.Compose(meta, body));
+        if (ok) Events.Edit(note.WorkItemId, id, new() { ["agentBy"] = agent, ["agentAt"] = meta.AgentAt }, $"n{id}: stamped by {agent}");
+        return (ok, message);
     }
 }

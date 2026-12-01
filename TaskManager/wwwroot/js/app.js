@@ -965,6 +965,53 @@ rtm.autoGrow = function (ta, dotnet) {
 // Worklog: the side menu's Days list scrolls the feed to a day (or to "Linked earlier"), once the page has drawn it.
 rtm.scrollToDay = function (selector) { requestAnimationFrame(() => document.querySelector(selector)?.scrollIntoView({ block: "start", behavior: "smooth" })); };
 
+// Outline (#wi243): the side menu lists the headings of the markdown the active pane shows. The text sits in an element marked data-outline (its headings carry ids).
+// jumpToHeading scrolls the pane's heading into view; watchOutline marks, in the menu, the heading nearest the top of the pane while it scrolls (class is-cur on the row).
+rtm.outlineRoot = (pane) => (pane ? document.querySelector(`section.pane[data-pane="${pane}"]`) : null) ?? document;
+rtm.outlineHeadings = (pane) => [...rtm.outlineRoot(pane).querySelectorAll("[data-outline] :is(h1,h2,h3,h4)[id]")];
+rtm.markOutline = (id) => document.querySelectorAll("nav.side .nav-outline .nav-out").forEach((r) => r.classList.toggle("is-cur", r.dataset.id === id));
+rtm.jumpToHeading = function (pane, id) {
+  const h = rtm.outlineHeadings(pane).find((x) => x.id === id);
+  if (!h) return;
+  h.scrollIntoView({ block: "start", behavior: "smooth" });
+  rtm.markOutline(id);
+};
+rtm.unwatchOutline = function () {
+  rtm.outlineWatch?.stop();
+  rtm.outlineWatch = null;
+  rtm.markOutline(null);
+};
+rtm.watchOutline = function (pane) {
+  rtm.unwatchOutline();
+  let io = null, mo = null, raf = 0, tries = 0, stopped = false;
+  // the heading at or above a line near the top of the pane is the current one; before the first heading, the first
+  const update = () => {
+    const hs = rtm.outlineHeadings(pane);
+    if (!hs.length) return;
+    const root = rtm.outlineRoot(pane);
+    const top = root === document ? 0 : root.getBoundingClientRect().top;
+    const line = top + Math.max(60, (root === document ? innerHeight : root.clientHeight) * 0.2);
+    let cur = hs[0];
+    for (const h of hs) { if (h.getBoundingClientRect().top <= line) cur = h; else break; }
+    rtm.markOutline(cur.id);
+  };
+  // IntersectionObserver fires when a heading crosses the top fifth of the window; each event recomputes the current heading
+  const observe = () => {
+    io?.disconnect();
+    const hs = rtm.outlineHeadings(pane);
+    if (!hs.length) { if (!stopped && tries++ < 30) raf = requestAnimationFrame(observe); return; }   // the page has not drawn its text yet
+    io = new IntersectionObserver(update, { rootMargin: "0px 0px -80% 0px", threshold: [0, 1] });
+    hs.forEach((h) => io.observe(h));
+    update();
+  };
+  // the text is drawn again (an edit): watch the new heading elements
+  const container = rtm.outlineRoot(pane);
+  mo = new MutationObserver(() => { cancelAnimationFrame(raf); raf = requestAnimationFrame(observe); });
+  mo.observe(container === document ? document.body : container, { childList: true, subtree: true });
+  observe();
+  rtm.outlineWatch = { stop() { stopped = true; cancelAnimationFrame(raf); io?.disconnect(); mo?.disconnect(); } };
+};
+
 // Page errors (#wi178): a script error or an unhandled promise rejection is handed to the app (PageErrors.Report), which logs it at Warning, at most 20 a minute.
 // Until Blazor can take a call the errors wait in a short queue; a failed hand-over is dropped, never reported again (it would only be a new error to report).
 (function () {

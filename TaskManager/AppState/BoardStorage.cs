@@ -379,8 +379,41 @@ public sealed class BoardStorageSettings(string dataFolder, IReadOnlyList<Storag
         }
     }
 
-    private (bool Success, string Message) Save(string root, Dictionary<string, string> values) =>
-        WriteSection(root, values.ToDictionary(v => v.Key, v => v.Key == AttachmentsKey && v.Value == "false" ? (object)false : v.Value));   // the writer quotes the text "false"; the file says a plain false
+    private (bool Success, string Message) Save(string root, Dictionary<string, string> values)
+    {
+        Dictionary<string, string>? was = Complete(Config(root));
+        (bool ok, string message) = WriteSection(root, values.ToDictionary(v => v.Key, v => v.Key == AttachmentsKey && v.Value == "false" ? (object)false : v.Value));   // the writer quotes the text "false"; the file says a plain false
+        if (ok && was is not null) ProposeAddress(root, values, was);
+        return (ok, message);
+    }
+
+    /// <summary>The address part of a saved choice (provider and its repository fields) when every field it needs is filled in; null for none or an address still being typed.</summary>
+    private Dictionary<string, string>? Complete(BoardStorageConfig? config)
+    {
+        if (config is null || Find(config.Provider) is not { } provider) return null;
+        if (provider.Fields.Any(f => !f.OnThisComputer && !f.Optional && string.IsNullOrEmpty(config.Values.GetValueOrDefault(f.Key)))) return null;
+        return AddressOf(provider, config.Values);
+    }
+
+    private static Dictionary<string, string> AddressOf(StorageProvider provider, IReadOnlyDictionary<string, string> values)
+    {
+        Dictionary<string, string> address = new() { ["provider"] = provider.Id };
+        foreach (StorageField f in provider.Fields.Where(f => !f.OnThisComputer && !f.Secret)) address[f.Key] = values.GetValueOrDefault(f.Key) ?? "";
+        return address;
+    }
+
+    /// <summary>
+    /// A storage that was in use moved: the address now in config.yaml goes to the project's log as a proposal (<c>storage-address-proposed</c>): the provider and the provider's repository fields, empty when unset. Never a key, a secret or the approval:
+    /// another computer reads it as something to be asked about, not as something allowed. A first connection (no complete address before) proposes nothing: the only computers that could read the event
+    /// through that storage are connected to it already, so it would only be a change every one of them receives for nothing.
+    /// </summary>
+    private void ProposeAddress(string root, Dictionary<string, string> values, Dictionary<string, string> was)
+    {
+        if (!values.TryGetValue("provider", out string? id) || Find(id) is not { } provider) return;
+        Dictionary<string, string> address = AddressOf(provider, values);
+        if (address.Count == was.Count && address.All(a => was.GetValueOrDefault(a.Key) == a.Value)) return;   // the address did not move (a key, the attachments switch)
+        global::WorkItems.WorkItemsApi.StorageAddressProposed(root, address);
+    }
 
     // ── this computer's part: the approval ──
 

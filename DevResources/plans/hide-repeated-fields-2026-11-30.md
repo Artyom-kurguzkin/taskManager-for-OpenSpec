@@ -1,6 +1,6 @@
 # Hide the field the view already groups or colours by (#wi240)
 
-Status: in progress 2026-11-30
+Status: done 2026-11-30 — staged; touched classes 312 passed; checked in the real app (#wi240 In Review)
 
 ## Why
 
