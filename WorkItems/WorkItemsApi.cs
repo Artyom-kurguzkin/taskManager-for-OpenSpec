@@ -201,6 +201,9 @@ public static partial class WorkItemsApi
     /// <summary>Records the events the code running from here writes as <paramref name="who"/> (an agent's tool call) until the scope is disposed. Only this call is affected: the actor <see cref="ConfigureActor"/> set (the app's user), and the actor of every other call, stay.</summary>
     public static IDisposable ActingAs(string who) => WorkItemsModule.ActingAs(who);
 
+    /// <summary>The board events the code running from here writes carry <paramref name="via"/>, the chat prompt that caused them (<c>chat:&lt;chatId&gt;#p&lt;promptNo&gt;</c>, #wi247), until disposed.</summary>
+    public static IDisposable Via(string? via) => Infrastructure.EventLog.UseVia(via);
+
     /// <summary>
     /// What happened to the item, oldest first, from events.log in its change folder (empty for an unknown item or no log). The app records, with
     /// these kinds and texts: <c>created</c> (the title), <c>status</c> ("Old -> New"), <c>commit-linked</c> / <c>commit-unlinked</c> (the hash),

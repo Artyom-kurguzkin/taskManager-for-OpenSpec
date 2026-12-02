@@ -1,0 +1,222 @@
+using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
+using AngleSharp.Dom;
+using Bunit;
+using Microsoft.AspNetCore.Components;
+using Microsoft.Extensions.DependencyInjection;
+using OpenSpecStore;
+using Radzen;
+using TaskManager.Agents;
+using TaskManager.Agents.Acp;
+using TaskManager.AppState;
+using TaskManager.Components.Chat;
+using TaskManager.Components.Pages;
+using TaskManager.Tests.Fakes;
+using WorkItems;
+using WorkItems.PublicDTOs;
+
+namespace TaskManager.Tests;
+
+/// <summary>
+/// #wi247 C4: the chat column. A turn of the scripted fake agent (its "all" script: board events of each kind, a file edit behind a permission) is drawn as bubbles by kind,
+/// permissions are answered in the column, and an event bubble opens its entry in the item's worklog. Every board here is a temporary demo repository.
+/// </summary>
+public sealed class ShowingWhatTheAgentDidTests : IDisposable
+{
+    private static readonly TimeSpan Wait = TimeSpan.FromSeconds(20);
+    private const string Prompt = "log it and edit the readme";
+    private readonly DemoRepo repo = new();
+    private readonly string settingsFile = Path.Combine(Path.GetTempPath(), "rtm-c4-settings-" + Guid.NewGuid().ToString("N")[..8] + ".json");
+
+    public void Dispose()
+    {
+        repo.Dispose();
+        try { File.Delete(settingsFile); } catch (IOException) { }
+    }
+
+    private BunitContext NewContext(bool workspace = false)
+    {
+        BunitContext ctx = new();
+        ctx.JSInterop.Mode = JSRuntimeMode.Loose;
+        ctx.Services.AddSingleton<UiService>();
+        ctx.Services.AddRadzenComponents();
+        ctx.Services.AddSingleton(new SettingsStore(settingsFile));
+        ctx.Services.AddSingleton<Workspace>();
+        if (workspace) Assert.True(ctx.Services.GetRequiredService<Workspace>().Open(repo.Path).Success);
+        return ctx;
+    }
+
+    private static IRenderedComponent<ChatStream> Column(BunitContext ctx, ChatSession chat, string? root) => ctx.Render<ChatStream>(p => p
+        .Add(c => c.Turns, chat.Turns)
+        .Add(c => c.Root, root)
+        .Add(c => c.OnAnswer, EventCallback.Factory.Create<(PermissionPart Part, string? OptionId)>(chat, a => chat.AnswerAsync(a.Part, a.OptionId))));
+
+    /// <summary>The colour chat.css gives a bubble class: the theme variable its <c>--bub</c> is set to.</summary>
+    private static string ColourOf(string bubbleClass)
+    {
+        string? dir = AppContext.BaseDirectory;
+        while (dir is not null && !File.Exists(Path.Combine(dir, "TaskManager", "wwwroot", "css", "chat.css"))) dir = Path.GetDirectoryName(dir);
+        Assert.NotNull(dir);
+        string css = File.ReadAllText(Path.Combine(dir!, "TaskManager", "wwwroot", "css", "chat.css"));
+        Match rule = Regex.Match(css, @"\.bubble\." + Regex.Escape(bubbleClass) + @"\s*\{[^}]*--bub:\s*var\((--[a-z-]+)\)");
+        Assert.True(rule.Success, $"chat.css has no --bub for .bubble.{bubbleClass}");
+        return rule.Groups[1].Value;
+    }
+
+    [Fact(DisplayName = "Note, decision and other board events show yellow, red and grey")]
+    public async Task EventsByColour()
+    {
+        int item = repo.CreateItem("Demo item for the column");
+        await using FakeAcpAgent agent = new("all") { BoardItem = item };
+        await using ChatSession chat = new(agent, new BoardBridge());
+        await ChatTurns.AnsweredAsync(chat, Prompt, repo.Path, Wait);
+        await using BunitContext ctx = NewContext();
+
+        IRenderedComponent<ChatStream> column = Column(ctx, chat, repo.Path);
+
+        IElement note = column.Find(".bubble.ev-note"), decision = column.Find(".bubble.ev-decision"), other = column.Find(".bubble.ev-board");
+        Assert.Empty(column.FindAll(".bubble.ev-created"));   // #wi248: an agent no longer creates items
+        // the kind is said in words, not by colour alone
+        Assert.Contains("event: logged a note", note.TextContent);
+        Assert.Contains(FakeAcpAgent.All.Note(Prompt), note.TextContent);
+        Assert.Contains("event: logged a decision", decision.TextContent);
+        Assert.Contains("event: changed the board", other.TextContent);
+        Assert.Contains(FakeAcpAgent.All.Subtask, other.TextContent);
+        Assert.Equal([note, decision, other], column.FindAll(".bubble.ev"));   // in the order they happened
+        // blue (a created item, kept for items made in a turn), yellow, red and the app's neutral grey, from the theme (each theme sets them for light and dark)
+        Assert.Equal(("--sky", "--sun", "--rose", "--stone"), (ColourOf("ev-created"), ColourOf("ev-note"), ColourOf("ev-decision"), ColourOf("ev-board")));
+        // each bubble can be reached by the keyboard, and opens its menu from it
+        Assert.All(column.FindAll(".bubble.ev"), b => Assert.Equal("0", b.GetAttribute("tabindex")));
+    }
+
+    [Fact(DisplayName = "A file edit shows as a purple tool bubble and is not written to the board")]
+    public async Task FileEditIsAToolBubble()
+    {
+        int item = repo.CreateItem("Demo item for a file edit");
+        await using FakeAcpAgent agent = new("all") { BoardItem = item };
+        await using ChatSession chat = new(agent, new BoardBridge());
+        await ChatTurns.AnsweredAsync(chat, Prompt, repo.Path, Wait);
+        await using BunitContext ctx = NewContext();
+
+        IRenderedComponent<ChatStream> column = Column(ctx, chat, repo.Path);
+
+        IElement tool = Assert.Single(column.FindAll(".bubble.tool"));   // the three board calls show as their events, not as tool bubbles
+        Assert.Contains("event: edited a file or used a tool", tool.TextContent);
+        Assert.Contains(FakeAcpAgent.All.EditTitle, tool.TextContent);
+        Assert.Contains("completed", tool.TextContent);
+        Assert.Contains(Path.Combine(repo.Path, "README.md"), tool.TextContent);   // a host path
+        IElement diff = tool.QuerySelector("details")!;
+        Assert.False(diff.HasAttribute("open"));   // the diff is there, collapsed
+        Assert.Contains("Edited by the chat.", diff.TextContent);
+        Assert.Equal("--lilac", ColourOf("tool"));
+        // the board's logs know nothing of it: only the board changes are events
+        foreach (string log in Directory.EnumerateFiles(Path.Combine(repo.Path, "openspec"), "events.log", SearchOption.AllDirectories))
+        {
+            string text = File.ReadAllText(log);
+            Assert.DoesNotContain("README.md", text);
+            Assert.DoesNotContain(FakeAcpAgent.All.EditId, text);
+        }
+    }
+
+    [Fact(DisplayName = "A permission request shows its options and sends the one clicked")]
+    public async Task PermissionAnsweredInline()
+    {
+        await using FakeAcpAgent agent = new("permission");
+        await using ChatSession chat = new(agent);
+        Task send = chat.SendAsync("edit the readme", repo.Path);
+        await ChatTurns.WaitingPermissionAsync(chat, Wait);
+        await using BunitContext ctx = NewContext();
+
+        IRenderedComponent<ChatStream> column = Column(ctx, chat, repo.Path);
+
+        IElement ask = column.Find(".bubble.perm");
+        Assert.Contains("The agent asks to: Edit README.md", ask.TextContent);
+        Assert.Equal(["Allow once", "Reject"], ask.QuerySelectorAll("button").Select(b => b.TextContent.Trim()));
+        Assert.Equal("--lilac", ColourOf("perm"));   // the purple of the tool call it is about
+        Assert.False(send.IsCompleted);   // nothing is answered for the owner
+
+        await column.InvokeAsync(() => column.Find(".bubble.perm button:first-of-type").Click());
+
+        JsonObject answer = await agent.PermissionAnswer.Task.WaitAsync(Wait);
+        Assert.Equal("selected", (string?)answer["result"]!["outcome"]!["outcome"]);
+        Assert.Equal("allow", (string?)answer["result"]!["outcome"]!["optionId"]);
+        await send.WaitAsync(Wait);   // the turn went on and ended
+        Assert.Equal(StopReason.EndTurn, chat.Turns[0].StopReason);
+        column.Render(p => p.Add(c => c.Turns, chat.Turns));
+        IElement answered = column.Find(".bubble.perm");
+        Assert.Empty(answered.QuerySelectorAll("button"));
+        Assert.Contains("Answered: Allow once", answered.TextContent);
+    }
+
+    [Fact(DisplayName = "Open within work item's feed opens the item and flashes the event")]
+    public async Task OpenWithinFeed()
+    {
+        int item = repo.CreateItem("Demo item for the feed");
+        await using FakeAcpAgent agent = new("all") { BoardItem = item };
+        await using ChatSession chat = new(agent, new BoardBridge());
+        ChatSession.Turn turn = await ChatTurns.AnsweredAsync(chat, Prompt, repo.Path, Wait);
+        await using BunitContext ctx = NewContext(workspace: true);
+        UiService ui = ctx.Services.GetRequiredService<UiService>();
+        IRenderedComponent<ChatStream> column = Column(ctx, chat, repo.Path);
+        EventPart decision = turn.Parts.OfType<EventPart>().Single(e => e.Bubble == EventPart.Decision);
+        EventPart subtask = turn.Parts.OfType<EventPart>().Single(e => e.Bubble == EventPart.Board);
+
+        // a left click on the decision bubble opens its menu; its one entry opens the item at the entry
+        await column.InvokeAsync(() => column.Find(".bubble.ev-decision").Click());
+        IElement open = Assert.Single(column.FindAll("[role=menu] [role=menuitem]"));
+        Assert.Equal("Open within work item's feed", open.TextContent.Trim());
+        await column.InvokeAsync(() => open.Click());
+
+        Assert.Equal($"item/{item}", ui.Panes.Active.Path);
+        WorkItem shown;
+        using (OpenSpecStoreApi.InRepo(repo.Path)) shown = WorkItemsApi.Get(item)!;
+        IRenderedComponent<Worklog> feed = ctx.Render<Worklog>(p => p.Add(c => c.Item, shown).Add(c => c.Root, repo.Path));
+        feed.WaitForAssertion(() => Assert.Contains("flash", feed.Find($".wk-e[data-note='{decision.Note}']").ClassList));   // the decision is a note: its entry is the note
+        Assert.Single(feed.FindAll(".wk-e.flash"));
+
+        // a JSON event's own row: by its id, while the item is already open
+        await column.InvokeAsync(() => column.Find(".bubble.ev-board").Click());
+        await column.InvokeAsync(() => column.Find("[role=menu] [role=menuitem]").Click());
+        feed.WaitForAssertion(() => Assert.Contains("flash", feed.Find($".wk-e[data-event='{subtask.EventId}']").ClassList));
+        Assert.Single(feed.FindAll(".wk-e.flash"));
+        feed.WaitForAssertion(() => Assert.Equal($".wk-e[data-event='{subtask.EventId}']", ctx.JSInterop.Invocations["rtm.scrollToDay"].Last().Arguments[0]));
+    }
+
+    [Fact(DisplayName = "A turn that needs Claude's login says so, with Log in beside Try again")]
+    public async Task AuthRequiredShowsLogIn()
+    {
+        await using FakeAcpAgent agent = new("auth");
+        await using ChatSession chat = new(agent);
+        await chat.SendAsync("hello, are you working?", repo.Path).WaitAsync(Wait);
+        await using BunitContext ctx = NewContext();
+        ctx.Services.AddSingleton(chat);
+        ctx.Services.AddSingleton(new ChatStore(new BoardStorageSettings(Path.Combine(Path.GetTempPath(), "rtm-c4-data-" + Guid.NewGuid().ToString("N")[..8]), StorageProviders.Builtin)) { Secrets = () => [] });   // the panel's prompt overlay reads the stored chats
+        string? loggedInTo = null;
+        ctx.Services.AddSingleton<TaskManager.Agents.Sandbox.LoginTerminal>(r => loggedInTo = r);   // not a real terminal here
+        Assert.True(ctx.Services.GetRequiredService<Workspace>().Open(repo.Path).Success);
+
+        IRenderedComponent<ChatPanel> panel = ctx.Render<ChatPanel>();
+
+        IElement line = panel.Find(".chat-turns .chat-error");
+        Assert.Equal("alert", line.GetAttribute("role"));
+        Assert.Contains("Log in to Claude in the sandbox, then try again.", line.TextContent);   // said in words
+        Assert.DoesNotContain("Authentication required", line.TextContent);                      // not the adapter's raw text
+        Assert.Equal(["Log in", "Try again"], line.QuerySelectorAll("button").Select(b => b.TextContent.Trim()));
+        Assert.All(line.QuerySelectorAll("button"), b => Assert.False(b.HasAttribute("disabled")));   // real buttons: the keyboard reaches both
+
+        await panel.InvokeAsync(() => panel.FindAll(".chat-turns .chat-error button").First(b => b.TextContent.Trim() == "Log in").Click());   // found again: the panel may have drawn since
+
+        Assert.Equal(repo.Path, loggedInTo);   // the login of this project's sandbox
+        Assert.Single(chat.Turns);               // opening the terminal sent nothing
+
+        // unsandboxed there is no sandbox to log in to: the same line, said for this computer, and no Log in button
+        File.WriteAllText(settingsFile + ".chat", "{\"unsandboxed\": true}");
+        await using FakeAcpAgent hostAgent = new("auth");
+        await using ChatSession host = new(hostAgent) { SettingsPath = settingsFile + ".chat" };
+        await host.SendAsync("hello", repo.Path).WaitAsync(Wait);
+        IRenderedComponent<ChatStream> column = Column(ctx, host, repo.Path);
+        IElement hostLine = column.Find(".chat-error");
+        Assert.Contains("Log in to Claude on this computer (run claude auth login in a terminal), then try again.", hostLine.TextContent);
+        Assert.Equal(["Try again"], hostLine.QuerySelectorAll("button").Select(b => b.TextContent.Trim()));
+    }
+}

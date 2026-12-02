@@ -105,15 +105,14 @@ Versions are semantic and come from [Nerdbank.GitVersioning](https://github.com/
 
 ## Agents over MCP
 
-The app can serve the board to coding agents (Claude Code and other [MCP](https://modelcontextprotocol.io/) clients) as eight tools: `board_list`, `board_get`, `board_features`, `board_create`, `board_update`, `board_note`, `board_log` and `board_validate`. They sit on the same code the app uses, so ids are allocated under a lock, what an agent writes is signed with its name, and test names and OpenSpec validity are checked, instead of an agent following the conventions in `openspec/REPO-TASKS.md` by hand (that file stays as the fallback and is rewritten with the instructions for the tools). With the tools loaded they are the only way to touch the board, and the supervisor and every subagent log as they go: one short `board_note` per event while the work is in progress (chunk started, tests red, a blocker, a command and its result, chunk finished), and each decision as a decision note (`kind: "decision"`: what was decided, why, what it rules out), which the worklog emphasises.
+The app can serve the board to coding agents (Claude Code and other [MCP](https://modelcontextprotocol.io/) clients) as seven tools: `board_list`, `board_get`, `board_features`, `board_update`, `board_note`, `board_log` and `board_validate`. The owner creates work items and moves them between statuses, in the app; an agent works inside the item it was given and, when it thinks an item should move or a new one is needed, asks the owner. They sit on the same code the app uses, so ids are allocated under a lock, what an agent writes is signed with its name, and test names and OpenSpec validity are checked, instead of an agent following the conventions in `openspec/REPO-TASKS.md` by hand (that file stays as the fallback and is rewritten with the instructions for the tools). With the tools loaded they are the only way to touch the board, and the supervisor and every subagent log as they go: one short `board_note` per event while the work is in progress (chunk started, tests red, a blocker, a command and its result, chunk finished), and each decision as a decision note (`kind: "decision"`: what was decided, why, what it rules out), which the worklog emphasises.
 
 | Tool | What it does |
 |---|---|
 | `board_list` | work items filtered by status, feature, label, contributor, title text or `ready` (can be started now), in pages |
 | `board_get` | one item in full: description, subtasks, notes, the worklog (notes and events, newest first), delta specs, linked tests with their outcome, commits, documents, dependencies, and its `revision` |
 | `board_features` | the features with the open items on each |
-| `board_create` | a new work item with the next id: proposal, subtasks, delta specs, plan and dependencies, signed and validated; the change folder is `folder` or the first words of the title (at most 6 words and 48 characters) |
-| `board_update` | status, priority, label, feature, dates, plan, dependencies, contributors, description, tests, commits, documents, subtasks and specs of an item; `testsAdd`, `testsRemove`, `docsAdd`, `docsRemove` and `commitsAdd` change a list without re-sending it; `note` writes a worklog note in the same call; `resolution` (`cancelled`, `duplicate of #wiN`, `superseded by #wiN`) hides the item and writes the decision note |
+| `board_update` | priority, label, feature, dates, plan, dependencies, contributors, description, tests, commits, documents, subtasks and specs of an item; `testsAdd`, `testsRemove`, `docsAdd`, `docsRemove` and `commitsAdd` change a list without re-sending it; `note` writes a worklog note in the same call; `resolution` (`cancelled`, `duplicate of #wiN`, `superseded by #wiN`) hides the item and writes the decision note; not the status: a call that sends `status` is refused and told to ask the owner |
 | `board_note` | a worklog entry on an item (a note, with the next note id) and the item's new `revision`; the title is optional |
 | `board_log` | one line in an item's worklog (`kind: log`, at most 300 characters, no note file), for events like "ran the suite: 525 passed"; returns the new `revision` |
 | `board_validate` | `openspec validate --strict` for one item or every open one, plus the app's own warnings |
@@ -122,8 +121,8 @@ What the tools guarantee:
 
 - **No two items share a number.** Work-item and note ids come from one counter under a file lock in `.git/rtm/`, shared by every git worktree of the repository and by the desktop app. A deleted item's number is not handed out again.
 - **No lost edits.** `board_get` returns a `revision`; `board_update` and `board_note` refuse a write that carries an older one and say the current one. A write without a revision goes through unchecked.
-- **Agents never archive.** Status `Completed` is refused: set `In Review` and archive from the app.
-- **The worklog keeps itself.** What a tool call changes (status, links, subtasks, dependencies) is recorded in the item's worklog under the agent's name; the agent writes a `board_note` only for what the tools cannot see, such as a command it ran and what came back.
+- **Agents never create or move items.** There is no tool to create one, and `board_update` has no `status`: the owner creates, moves and archives items from the app; an agent asks the owner.
+- **The worklog keeps itself.** What a tool call changes (links, subtasks, dependencies) is recorded in the item's worklog under the agent's name; the agent writes a `board_note` only for what the tools cannot see, such as a command it ran and what came back.
 
 The app serves every repository on the machine, from its own process: there is no separate server. The same exe runs in two ways:
 

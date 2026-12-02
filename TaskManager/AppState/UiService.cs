@@ -51,7 +51,8 @@ public sealed record WorklogDay(DateTime Date, string Label, int Count, string? 
     public const string DescriptionEntry = "description";
 }
 
-public sealed record Toast(int Id, string Text, ToastKind Kind);
+/// <summary>A toast; with <paramref name="ActionLabel"/> it carries one button ("Undo") that runs <paramref name="OnAction"/> and closes it.</summary>
+public sealed record Toast(int Id, string Text, ToastKind Kind, string? ActionLabel = null, Action? OnAction = null);
 
 /// <summary>A confirm or a one-line prompt; <see cref="Result"/> completes with the typed text / "yes", or null when cancelled.</summary>
 public sealed record DialogRequest(string Title, string Text, string Yes, string No, bool IsPrompt, string Placeholder, TaskCompletionSource<string?> Result,
@@ -102,6 +103,29 @@ public sealed class UiService
 
     /// <summary>The panes of this window (Alt+\ splits, Ctrl+W closes); one when not split.</summary>
     public Panes Panes { get; } = new();
+
+    /// <summary>An entry of a work item's worklog to show: the active pane goes to the item, and its worklog scrolls to the entry and flashes it (#wi247 C4, the chat's "Open within work item's feed").</summary>
+    public sealed record FeedEntry(int Item, string? EventId, int? Note);
+
+    /// <summary>The entry asked for and not shown yet: the item's worklog takes it (<see cref="TakeFeedEntry"/>) when it opens, or at <see cref="FeedEntryAsked"/> when it is open already.</summary>
+    public FeedEntry? FeedEntryWanted { get; private set; }
+    public event Action? FeedEntryAsked;
+
+    /// <summary>Opens the item in the active pane at one entry: a JSON event by its id, or a note (a note-added event shows as its note).</summary>
+    public void OpenInFeed(int item, string? eventId, int? note)
+    {
+        FeedEntryWanted = new FeedEntry(item, eventId, note);
+        Panes.Navigate(Panes.Active, $"item/{item}");
+        FeedEntryAsked?.Invoke();
+    }
+
+    /// <summary>The worklog of <paramref name="item"/> takes the entry asked for, once; null when none is asked for that item.</summary>
+    public FeedEntry? TakeFeedEntry(int item)
+    {
+        if (FeedEntryWanted is not { } wanted || wanted.Item != item) return null;
+        FeedEntryWanted = null;
+        return wanted;
+    }
 
     /// <summary>The window is too narrow for side-by-side panes: only the active one is shown.</summary>
     public bool NarrowWindow { get; private set; }
@@ -330,18 +354,32 @@ public sealed class UiService
         Toast("Saved", ToastKind.Success);
     }
 
-    public void Toast(string text, ToastKind kind = ToastKind.Info)
+    public void Toast(string text, ToastKind kind = ToastKind.Info) => Show(text, kind, null, null, ToastLifetime);
+
+    /// <summary>A toast with one action (#wi247 C7: "Undo" after a chat reply became a note): its button runs <paramref name="action"/> and closes the toast. It stays twice as long.</summary>
+    public void Toast(string text, ToastKind kind, string actionLabel, Action action) => Show(text, kind, actionLabel, action, ToastLifetime == Timeout.InfiniteTimeSpan ? ToastLifetime : ToastLifetime * 2);
+
+    /// <summary>The toast's action was clicked: it runs once and the toast goes.</summary>
+    public void RunToast(Toast t)
+    {
+        bool had;
+        lock (toasts) had = toasts.Remove(t);
+        Changed?.Invoke();
+        if (had) t.OnAction?.Invoke();
+    }
+
+    private void Show(string text, ToastKind kind, string? actionLabel, Action? action, TimeSpan lifetime)
     {
         Toast t;
         lock (toasts)
         {
             if (text != "Saved") toasts.RemoveAll(x => x.Text == "Saved");   // the specific message replaces the plain one
             lastToast = DateTime.UtcNow;
-            toasts.Add(t = new Toast(++nextToast, text, kind));
+            toasts.Add(t = new Toast(++nextToast, text, kind, actionLabel, action));
         }
         Changed?.Invoke();
-        if (ToastLifetime == Timeout.InfiniteTimeSpan) return;
-        _ = Task.Delay(ToastLifetime).ContinueWith(_ =>
+        if (lifetime == Timeout.InfiniteTimeSpan) return;
+        _ = Task.Delay(lifetime).ContinueWith(_ =>
         {
             lock (toasts) toasts.Remove(t);
             Changed?.Invoke();

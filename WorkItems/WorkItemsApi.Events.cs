@@ -32,4 +32,11 @@ public static partial class WorkItemsApi
 
     /// <summary>The arrangements this computer's settings held before they were events (name to options' JSON), written as events except a name the log already knows. Answers how many were written.</summary>
     public static int MigrateArrangements(string repo, IReadOnlyDictionary<string, string> legacy) => ProjectEvents.MigrateArrangements(repo, legacy);
+
+    /// <summary>The human line (<c>say</c>) of the JSON event <paramref name="eventId"/> in the item's events.log as it is now; null when the item or the event is not on this computer (not synced yet). What a stored chat shows for an event it names.</summary>
+    public static string? EventSay(int id, string eventId) => Queries.PathOf(id) is { } dir ? Infrastructure.EventLog.ReadEvents(dir).Events.FirstOrDefault(e => e.Id == eventId)?.Say : null;
+
+    /// <summary>The JSON events in the item's events.log that carry <paramref name="via"/> (one chat prompt, #wi247), oldest first: what a chat records as its <c>event</c> lines. Empty for an unknown item.</summary>
+    public static IReadOnlyList<(string Id, string Kind, string Say)> EventsVia(int id, string via) =>
+        Queries.PathOf(id) is { } dir ? [.. Infrastructure.EventLog.ReadEvents(dir).Events.Where(e => e.Via == via && e.Id is not null).Select(e => (e.Id!, e.Kind, e.Say))] : [];
 }

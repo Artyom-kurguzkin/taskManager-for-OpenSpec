@@ -1,0 +1,205 @@
+@using TaskManager.Agents
+@using System.Text.RegularExpressions
+@using WorkItems.PublicDTOs
+@inject UiService Popups
+@inject IJSRuntime Js
+@inject IServiceProvider Services
+@* One part of a turn as a bubble (#wi247 C4, plan 2.2). Its kind is said in words on its first line, the colour only repeats it: board events blue (made an item), yellow (a note),
+   red (a decision) or grey (any other board change); tool calls and permissions purple; the plan neutral; a reply is plain text. A left click (or Enter) on an event opens its menu,
+   "Open within work item's feed"; on a reply, "Turn into note", "Turn into decision" (C7, plan 2.4: on the active pane's item, else the examined one, else the chat's last-touched one,
+   else the item picker asks) and "Copy". A reply made into a note shows "→ #nN". *@
+@switch (Part)
+{
+    case ReplyPart reply:
+        <div class="bubble-wrap">
+            @if (reply.Text.Length > 0)
+            {
+                <Menu @ref="menu" Label="Reply" Class="bubble-menu" IgnoreModifiedClick>
+                    <Activator>
+                        <div class="bubble reply desc" tabindex="0" aria-haspopup="menu" data-reply="@reply.Index" @onkeydown="Key">@Ui.Markdown(reply.Text, Root)</div>
+                    </Activator>
+                    <Items>
+                        @if (Chat is not null && Live)
+                        {
+                            <MenuItem OnClick="() => TurnIntoNote(reply, false)">Turn into note</MenuItem>
+                            <MenuItem OnClick="() => TurnIntoNote(reply, true)">Turn into decision</MenuItem>
+                        }
+                        <MenuItem OnClick="() => Copy(reply.Text)">Copy</MenuItem>
+                    </Items>
+                </Menu>
+                @if (reply.Note is int noted)
+                {
+                    <a class="wl bubble-note" href="note/@noted" title="@($"This reply is note #n{noted}")">→ #n@(noted)</a>
+                }
+                @if (picking is { } pick)
+                {   @* no item to put it on: the item picker asks, as the worklog's pickers do *@
+                    <PickerMenu TItem="WorkItem" Label="Put the note on a work item" ButtonText="" ButtonClass="bubble-pick" Placeholder="Filter work items…" OpenAtOnce
+                                Items="OpenItems" Text="@(w => [$"#wi{w.Id}", w.Title, w.Status])" OnPick="w => Write(pick.Reply, w.Id, pick.Decision)" OnClosed="() => picking = null">
+                        <ItemTemplate Context="w"><span class="mono">#wi@(w.Id)</span> @w.Title <span class="muted">· @w.Status</span></ItemTemplate>
+                    </PickerMenu>
+                }
+            }
+            @if (reply.Thought.Length > 0)
+            {
+                <details class="thought"><summary>Thinking</summary><div class="thought-text">@reply.Thought</div></details>
+            }
+        </div>
+        break;
+    case EventPart ev:
+        <Menu @ref="menu" Label="@($"Event on #wi{ev.Item}")" Class="bubble-menu" IgnoreModifiedClick>
+            <Activator>
+                <div class="bubble ev ev-@ev.Bubble @(ev.NotSynced ? "not-synced" : null)" tabindex="0" aria-haspopup="menu" data-event="@ev.EventId" @onkeydown="Key">
+                    <div class="bubble-kind">event: @EventLabel(ev)@(ev.NotSynced ? " (not on this computer yet)" : null)</div>
+                    <div class="bubble-text">@(ev.Note is int note ? SayOfNote(ev.Say, note) : ev.Bubble == EventPart.Created ? ev.Say : $"{ev.Kind.Replace('-', ' ')}: {ev.Say.Replace(" -> ", " → ")}")</div>
+                </div>
+            </Activator>
+            <Items>
+                <MenuItem OnClick="() => Popups.OpenInFeed(ev.Item, ev.EventId, ev.Note)">Open within work item's feed</MenuItem>
+            </Items>
+        </Menu>
+        break;
+    case ToolPart tool:
+        <div class="bubble tool" tabindex="0" role="group" aria-label="@($"Tool call: {tool.Title ?? tool.Kind ?? "tool"}, {tool.Status ?? "pending"}")">
+            <div class="bubble-kind">event: edited a file or used a tool</div>
+            <div class="bubble-text"><span class="tool-title">@(tool.Title ?? tool.Kind ?? "A tool")</span> <span class="tool-status">@(tool.Status ?? "pending")</span></div>
+            @if (tool.Paths.Count > 0)
+            {
+                <ul class="tool-paths">@foreach (string path in tool.Paths) { <li class="mono">@path</li> }</ul>
+            }
+            @foreach (ToolDiff diff in tool.Diffs)
+            {
+                <details class="tool-diff">
+                    <summary>Diff of @System.IO.Path.GetFileName(diff.Path)</summary>
+                    <pre class="mono">@DiffText(diff)</pre>
+                </details>
+            }
+        </div>
+        break;
+    case PlanPart plan:
+        <div class="bubble plan" tabindex="0" role="group" aria-label="The agent's plan">
+            <div class="bubble-kind">plan</div>
+            <ol class="plan-list">
+                @foreach (PlanEntry entry in plan.Entries)
+                {
+                    <li class="plan-@entry.Status"><span class="plan-status">@entry.Status.Replace('_', ' ')</span> @entry.Content</li>
+                }
+            </ol>
+        </div>
+        break;
+    case PermissionPart ask:
+        <div class="bubble perm @(ask.Waiting ? "waiting" : null)" role="group" aria-label="Permission request">
+            <div class="bubble-kind">permission</div>
+            <div class="bubble-text">The agent asks to: @(ask.Title ?? "use a tool")</div>
+            @if (ask.Waiting)
+            {
+                <div class="perm-options">
+                    @foreach (TaskManager.Agents.Acp.PermissionOption option in ask.Options)
+                    {
+                        <button type="button" class="perm-option" data-option="@option.OptionId" @onclick="() => OnAnswer.InvokeAsync((ask, option.OptionId))">@option.Name</button>
+                    }
+                </div>
+                <div class="perm-hint">Esc cancels the turn.</div>
+            }
+            else
+            {
+                <div class="perm-answer">Answered: @(ask.Options.FirstOrDefault(o => o.OptionId == ask.Answer)?.Name ?? ask.Answer)</div>
+            }
+        </div>
+        break;
+}
+
+@code {
+    [Parameter, EditorRequired] public ChatPart Part { get; set; } = default!;
+    /// <summary>The repository the reply's links and pictures are read from.</summary>
+    [Parameter] public string? Root { get; set; }
+    /// <summary>A permission option was clicked: the part and the option's id.</summary>
+    [Parameter] public EventCallback<(PermissionPart Part, string? OptionId)> OnAnswer { get; set; }
+    /// <summary>The part is the live chat's: false for a stored chat, whose reply offers Copy only (a note made from it could not be shown on a chat file this run did not write).</summary>
+    [Parameter] public bool Live { get; set; } = true;
+
+    private Menu? menu;
+    private (ReplyPart Reply, bool Decision)? picking;
+
+    /// <summary>The window's chat, when there is one (the column is also drawn without it).</summary>
+    private ChatSession? Chat => Services.GetService(typeof(ChatSession)) as ChatSession;
+    private Workspace? Workspace => Services.GetService(typeof(Workspace)) as Workspace;
+
+    /// <summary>
+    /// Where a reply's note goes (plan 2.4): the work item the active pane shows, else the examined item (in this project), else the chat's last-touched item; null: the picker asks.
+    /// </summary>
+    private int? TargetItem()
+    {
+        if (Regex.Match(Popups.Panes.Active.Path, @"^item/(\d+)(?:$|[/?#])") is { Success: true } m) return int.Parse(m.Groups[1].Value);
+        if (Popups.Examined is { } examined && Root is not null && ChatSettings.Key(examined.Root) == ChatSettings.Key(Root)) return examined.Id;
+        return Chat?.LastTouchedItem;
+    }
+
+    private void TurnIntoNote(ReplyPart reply, bool decision)
+    {
+        if (TargetItem() is int item) Write(reply, item, decision);
+        else picking = (reply, decision);
+    }
+
+    /// <summary>Writes the note and names the item in a one-line toast with Undo.</summary>
+    private void Write(ReplyPart reply, int item, bool decision)
+    {
+        picking = null;
+        if (Chat is not { } chat || Root is not { } root) return;
+        string owner = Workspace?.Me ?? Environment.UserName;
+        (bool ok, string message, int note) = chat.TurnIntoNote(reply, item, decision, root, owner);
+        if (!ok) { Popups.Toast($"The reply could not be turned into a note: {message}", ToastKind.Warning); return; }
+        Workspace?.Notify();
+        Popups.Toast($"{(decision ? "Decision" : "Note")} #n{note} on #wi{item}", ToastKind.Success, "Undo", () =>
+        {
+            (bool undone, string why) = chat.UndoNote(note, root);
+            if (!undone) Popups.Toast($"The note could not be taken back: {why}", ToastKind.Warning);
+            Workspace?.Notify();
+        });
+    }
+
+    /// <summary>The project's work items that are not archived, newest first: what the picker offers.</summary>
+    private IEnumerable<WorkItem> OpenItems
+    {
+        get
+        {
+            if (Root is null) yield break;
+            IReadOnlyList<WorkItem> all;
+            using (OpenSpecStore.OpenSpecStoreApi.InRepo(Root)) all = WorkItems.WorkItemsApi.GetAll();
+            foreach (WorkItem w in all.Where(w => !w.Archived).OrderByDescending(w => w.Id)) yield return w;
+        }
+    }
+
+    /// <summary>Enter or Space on a bubble opens its menu, as a click does.</summary>
+    private void Key(KeyboardEventArgs e)
+    {
+        if (e.Key is "Enter" or " ") menu?.Open();
+    }
+
+    private static string EventLabel(EventPart e) => e.Bubble switch
+    {
+        EventPart.Created => $"created a task #wi{e.Item}",
+        EventPart.NoteBubble => $"logged a note on #wi{e.Item}",
+        EventPart.Decision => $"logged a decision on #wi{e.Item}",
+        _ => $"changed the board, #wi{e.Item}",
+    };
+
+    /// <summary>A note-added event's say is <c>nN: title</c>: shown as the title with its note link text.</summary>
+    private static string SayOfNote(string say, int note)
+    {
+        string prefix = $"n{note}: ";
+        return say.StartsWith(prefix, StringComparison.Ordinal) ? $"{say[prefix.Length..]} (#n{note})" : say;
+    }
+
+    private static string DiffText(ToolDiff d) =>
+        string.Join("\n", (d.OldText ?? "").Split('\n').Where(_ => d.OldText is { Length: > 0 }).Select(l => "- " + l).Concat(d.NewText.Split('\n').Select(l => "+ " + l)));
+
+    private async Task Copy(string text)
+    {
+        try
+        {
+            await Js.InvokeVoidAsync("navigator.clipboard.writeText", text);
+            Popups.Toast("Copied the reply", ToastKind.Info);
+        }
+        catch (Exception e) when (e is JSException or JSDisconnectedException or InvalidOperationException) { Popups.Toast("The reply could not be copied", ToastKind.Warning); }
+    }
+}

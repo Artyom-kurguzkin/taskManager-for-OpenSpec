@@ -895,12 +895,9 @@ main.panes.tabbed > .pane { grid-row: 2; }
 .pane-tab.active { color: var(--ink); border-bottom-color: var(--accent); }
 
 /* ───────── right panel: Ctrl+Shift+> (MainLayout), empty for now; the surface of the side menu, in a third column of the window ───────── */
-#app:has(> aside.right-panel) { grid-template-columns: auto minmax(0, 1fr) var(--right-w, 280px); }   /* --right-w: dragged to (app.js, 200-600) */
+#app:has(> aside.right-panel) { grid-template-columns: auto minmax(0, 1fr) minmax(0, min(var(--right-w, 280px), 45vw)); }   /* --right-w: dragged to (app.js, 200-600); never more than 45% of the window, so the panes keep the rest */
 aside.right-panel { position: sticky; top: 0; height: 100vh; overflow: hidden auto; padding: 6px 12px; background: var(--paper); border-left: 2px solid var(--line-soft); }
-aside.right-panel h2 { margin: 0; font: 600 var(--t-md) var(--f-body); color: var(--ink-2); }
-@media (max-width: 1399px) {
-  aside.right-panel { display: none; }
-}
+/* the agent chat (#wi247): its rules are in chat.css */
 
 /* ───────── splitters (#wi239): a thin strip on a border between panels; only a 2px accent line shows, on hover, focus and drag (app.js, rtm splitters) ───────── */
 .splitter { position: absolute; top: 0; bottom: 0; z-index: 21; width: 8px; cursor: col-resize; touch-action: none; outline: none; }
@@ -912,6 +909,13 @@ main.panes > .splitter { grid-row: 1 / -1; right: -4px; }
 nav.side:not(.expanded) ~ .splitter[data-split="menu"] { display: none; }   /* the icon rail has one width */
 body.is-splitting { cursor: col-resize; user-select: none; }
 @media (max-width: 900px) { #app > .splitter[data-split="menu"] { display: none; } }   /* the menu is a bar on top */
+@media (max-width: 900px) {   /* the menu is a bar on top (#app is a column there): the panel takes the bar's place beside the page, not under it */
+  #app:has(> aside.right-panel) { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, min(var(--right-w, 280px), 45vw)); grid-template-rows: auto minmax(0, 1fr); }
+  #app:has(> aside.right-panel) > nav.side { grid-column: 1 / -1; }
+  #app:has(> aside.right-panel) > main { grid-column: 1; grid-row: 2; }
+  #app > aside.right-panel { grid-column: 2; grid-row: 2; height: auto; }
+  #app > .splitter[data-split="right"] { grid-column: 2 / 3; grid-row: 2 / 3; }
+}
 
 @layer page {
   /* merged items: a task group / a merged source's notes as a collapsible header with its count */
@@ -954,7 +958,8 @@ body.is-splitting { cursor: col-resize; user-select: none; }
   .wk-first.filling textarea.desc-in { flex: 1 1 auto; resize: none; }
   /* every entry has the same 2px edge (transparent unless it is a card or hovered, see .hov) so times and markers line up */
   .wk-e { --stroke: transparent; --fill: transparent; position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; gap: 2px 16px; padding: 5px 12px; border: 2px solid var(--stroke); border-radius: 10px; background: var(--fill); }
-  .wk-e.hov:hover, .wk-e.hov:focus-visible { --stroke: var(--line); --fill: var(--hover); color: var(--on-fill); outline: none; }   /* an entry with a menu: outlined when pointed at */
+  .wk-e.hov:hover { --stroke: transparent; --fill: transparent; color: inherit; }   /* an entry with a menu does not change when pointed at (the generic .hov:hover would fill it) */
+  .wk-e.hov:focus-visible { --stroke: var(--line); --fill: var(--hover); color: var(--on-fill); outline: none; }   /* ...but the keyboard focus still shows: outlined and filled */
   .wk-e:focus-visible { outline-offset: 2px; }
   .wk-mark { position: absolute; left: -29px; top: 11px; width: 12px; height: 12px; border-radius: 50%; background: var(--stone); border: 2px solid var(--paper); box-shadow: 0 0 0 1.5px var(--line-soft); }
   .wk-e[data-kind="note"] .wk-mark { top: 14px; background: var(--sun); box-shadow: 0 0 0 1.5px var(--line); }

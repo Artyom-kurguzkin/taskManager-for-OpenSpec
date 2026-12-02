@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The new tests (#wi247 onwards): one class per behaviour, shared fakes in Fakes/. -->
+  <PropertyGroup>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
+    <PackageReference Include="xunit" Version="2.9.3" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="3.1.4" />
+    <PackageReference Include="bunit" Version="2.11.3" />   <!-- the chat column's rendered facts (#wi247 C4), as the old project had it -->
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../TaskManager/TaskManager.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <Using Include="Xunit" />
+  </ItemGroup>
+</Project>

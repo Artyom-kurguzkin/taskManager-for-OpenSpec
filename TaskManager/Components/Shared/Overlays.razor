@@ -35,7 +35,10 @@
 @if (Ui.Toasts.Count > 0)
 {
     <div class="toasts" aria-live="polite">
-        @foreach (Toast t in Ui.Toasts) { <div class="toast @t.Kind.ToString().ToLowerInvariant()" data-sk>@t.Text</div> }
+        @foreach (Toast t in Ui.Toasts)
+        {
+            <div class="toast @t.Kind.ToString().ToLowerInvariant()" data-sk>@t.Text@if (t.ActionLabel is { } label) { <button type="button" class="toast-action" @onclick="() => Ui.RunToast(t)">@label</button> }</div>
+        }
     </div>
 }
 

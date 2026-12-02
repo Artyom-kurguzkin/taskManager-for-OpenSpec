@@ -1,0 +1,180 @@
+@using TaskManager.Agents
+@using TaskManager.Agents.Sandbox
+@inject ChatSession Chat
+@inject UiService Popups
+@inject IServiceProvider Services
+@* The chat's Settings (#wi247 C7, plan 2.6 and 2.8), opened from the bottom bar. Everything here stays on this computer (chat-settings.json; per project for the security ones):
+   - Connection: the agent command; the project's sandbox, its state and image read on request (sbx inspect, sbx template ls); Log in (a visible terminal running
+     `sbx exec -it <sandbox> claude auth login`); Remove and Rebuild of this project's sandbox, each after a confirmation, since a remove loses the login.
+   - "Run agents without a sandbox": only this click turns it on, after a confirmation.
+   - The board tools the agent may use: a checkbox per board_* tool, all on by default, kept per project; the session reads them at each call.
+   - Auto-answer: allow file edits and commands without asking inside the sandbox (off by default; never unsandboxed).
+   - Chat retention in days. *@
+<div class="chat-settings">
+    <section class="chat-set-group" aria-labelledby="chat-set-conn">
+        <h3 id="chat-set-conn">Connection</h3>
+        <label class="chat-set-row">
+            <span>Agent command</span>
+            <input class="chat-set-command mono" value="@settings.AgentCommand" disabled="@ReadOnly" aria-label="Agent command" @onchange="SetCommand" />
+        </label>
+        @if (Environment.GetEnvironmentVariable(ChatSettings.CommandVariable) is { Length: > 0 } over)
+        {
+            <p class="chat-set-note">@ChatSettings.CommandVariable overrides it now: <span class="mono">@over</span></p>
+        }
+        @if (Root is not null)
+        {
+            <div class="chat-set-row">
+                <span>Sandbox</span>
+                <span class="mono chat-set-name">@SandboxLauncher.SandboxName(Root)</span>
+            </div>
+            <p class="chat-set-note" role="status">@(state is null ? "Not checked yet." : StateText(state))</p>
+            @if (Launcher is not null)
+            {
+                <div class="chat-set-actions">
+                    <button type="button" class="chat-set-btn" disabled="@busy" @onclick="Check">Check</button>
+                    <button type="button" class="chat-set-btn" disabled="@(busy || settings.Unsandboxed)" @onclick="LogIn" title="Opens a terminal: sbx exec -it @SandboxLauncher.SandboxName(Root) claude auth login">Log in</button>
+                    <button type="button" class="chat-set-btn" disabled="@(busy || Chat.Running)" @onclick="Remove">Remove</button>
+                    <button type="button" class="chat-set-btn" disabled="@(busy || Chat.Running)" @onclick="Rebuild">Rebuild</button>
+                </div>
+            }
+            else
+            {
+                <p class="chat-set-note">The sandbox actions are not available in this window.</p>
+            }
+        }
+        <label class="chat-set-check">
+            <input type="checkbox" class="chat-set-unsandboxed" @key="redraw" checked="@settings.Unsandboxed" disabled="@ReadOnly" @onchange="e => SetUnsandboxed((bool)e.Value!)" />
+            <span>Run agents without a sandbox on this computer @if (settings.Unsandboxed) { <strong class="chat-unsandboxed">unsandboxed</strong> }</span>
+        </label>
+    </section>
+
+    @if (Root is not null)
+    {
+        <fieldset class="chat-set-group">
+            <legend>Board tools the agent may use in this project</legend>
+            @foreach (string tool in Tools)
+            {
+                <label class="chat-set-check">
+                    <input type="checkbox" data-tool="@tool" checked="@(!project.BoardToolsOff.Contains(tool))" disabled="@ReadOnly" @onchange="e => SetTool(tool, (bool)e.Value!)" />
+                    <span class="mono">@tool</span>
+                </label>
+            }
+        </fieldset>
+
+        <section class="chat-set-group" aria-label="Auto-answer">
+            <label class="chat-set-check">
+                <input type="checkbox" class="chat-set-auto" checked="@project.AutoAnswer" disabled="@(ReadOnly || settings.Unsandboxed)" aria-describedby="chat-set-auto-note" @onchange="e => SaveProject(project with { AutoAnswer = (bool)e.Value! })" />
+                <span>Allow file edits and commands without asking inside the sandbox</span>
+            </label>
+            <p class="chat-set-note" id="chat-set-auto-note">Answers "allow once" for edits and commands only; anything else still asks. @(settings.Unsandboxed ? "Off while the agent runs unsandboxed." : "")</p>
+        </section>
+    }
+
+    <label class="chat-set-row chat-set-group">
+        <span>Keep chats for</span>
+        <span><input type="number" class="chat-set-days" min="1" max="3650" value="@settings.RetentionDays" disabled="@ReadOnly" aria-label="Keep chats for this many days" @onchange="SetRetention" /> days</span>
+    </label>
+</div>
+
+@code {
+    /// <summary>The project the per-project settings are for (the open one).</summary>
+    [Parameter] public string? Root { get; set; }
+    /// <summary>Something was saved (the bar shows the unsandboxed word again).</summary>
+    [Parameter] public EventCallback OnChanged { get; set; }
+
+    private ChatSettings settings = new();
+    private ProjectChatSettings project = new();
+    private SandboxState? state;
+    private bool busy;
+    private int redraw;
+
+    private bool ReadOnly => Chat.SettingsPath is null;
+    private SandboxLauncher? Launcher => Services.GetService(typeof(IAgentLauncher)) as SandboxLauncher;
+    private IReadOnlyList<string> Tools => (Services.GetService(typeof(BoardBridge)) as BoardBridge)?.ToolNames ?? [];
+
+    protected override void OnParametersSet()
+    {
+        settings = Chat.SettingsPath is { } path ? ChatSettings.LoadFile(path) : new();
+        project = Root is null ? new() : settings.For(Root);
+    }
+
+    private async Task Save(ChatSettings next)
+    {
+        if (Chat.SettingsPath is not { } path) return;
+        try { next.Save(path); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Popups.Toast($"The chat settings could not be saved: {e.Message}", ToastKind.Warning); return; }
+        settings = next;
+        project = Root is null ? new() : next.For(Root);
+        await OnChanged.InvokeAsync();
+    }
+
+    private Task SetCommand(ChangeEventArgs e)
+    {
+        string command = (e.Value?.ToString() ?? "").Trim();
+        return Save(settings with { AgentCommand = command.Length > 0 ? command : ChatSettings.DefaultCommand });
+    }
+
+    private Task SaveProject(ProjectChatSettings next) => Root is null ? Task.CompletedTask : Save(settings.With(Root, next));
+
+    private Task SetTool(string tool, bool on) =>
+        SaveProject(project with { BoardToolsOff = on ? [.. project.BoardToolsOff.Where(t => t != tool)] : [.. project.BoardToolsOff.Append(tool).Distinct().Order(StringComparer.Ordinal)] });
+
+    /// <summary>The switch is turned on only by this click, and only after the owner confirms.</summary>
+    private async Task SetUnsandboxed(bool on)
+    {
+        if (on && !await Popups.Confirm("Run agents without a sandbox?",
+                "The next chat's agent runs on this computer, as you: it can read and change any file you can, and auto-answer stays off. The sandbox is the safe default.", "Run unsandboxed"))
+        {
+            redraw++;   // a new box, drawn unchecked (the browser had already ticked the old one)
+            return;
+        }
+        await Save(settings with { Unsandboxed = on });
+    }
+
+    private async Task SetRetention(ChangeEventArgs e)
+    {
+        if (!int.TryParse(e.Value?.ToString(), out int days)) return;
+        days = Math.Clamp(days, 1, 3650);
+        await Save(settings with { RetentionDays = days });
+        if (Services.GetService(typeof(ChatStore)) is ChatStore store) store.Retention = settings.Retention;
+    }
+
+    private static string StateText(SandboxState s) => s.Problem ??
+        $"{(s.Exists ? "The sandbox exists" : "No sandbox yet (the first chat creates it)")}; the image is {(s.ImageBuilt ? "built" : "not built yet (the first chat builds it, a few minutes)")}.";
+
+    private async Task Check()
+    {
+        if (Launcher is not { } launcher || Root is null) return;
+        busy = true;
+        try { state = await launcher.StateAsync(Root, CancellationToken.None); }
+        finally { busy = false; }
+    }
+
+    private void LogIn()
+    {
+        if (Root is null) return;
+        try { SandboxLauncher.OpenLoginTerminal(Root); }
+        catch (Exception e) when (e is System.ComponentModel.Win32Exception or InvalidOperationException) { Popups.Toast($"The login terminal did not open: {e.Message}", ToastKind.Warning); }
+    }
+
+    private Task Remove() => Act("Remove", "Remove this project's sandbox? Its Claude login is lost; the next chat creates the sandbox again and you log in again.",
+        (launcher, root) => launcher.RemoveAsync(root, CancellationToken.None));
+
+    private Task Rebuild() => Act("Rebuild", "Rebuild this project's sandbox? It is removed with its Claude login and created again from the current image; you log in again.",
+        (launcher, root) => launcher.RebuildAsync(root, CancellationToken.None));
+
+    private async Task Act(string what, string text, Func<SandboxLauncher, string, Task<(bool Success, string Message)>> run)
+    {
+        if (Launcher is not { } launcher || Root is not { } root) return;
+        if (!await Popups.Confirm($"{what} the sandbox {SandboxLauncher.SandboxName(root)}?", text, what)) return;
+        busy = true;
+        StateHasChanged();
+        try
+        {
+            (bool ok, string message) = await run(launcher, root);
+            Popups.Toast(message, ok ? ToastKind.Success : ToastKind.Warning);
+            state = null;
+        }
+        finally { busy = false; }
+    }
+}

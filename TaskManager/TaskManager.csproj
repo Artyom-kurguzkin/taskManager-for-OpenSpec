@@ -35,4 +35,10 @@
   <ItemGroup>
     <Content Update="wwwroot/**" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
+  <!-- #wi247 C2: the sandbox template the chat agent runs in, built by SandboxLauncher from these two files -->
+  <ItemGroup>
+    <Content Remove="Agents/Sandbox/managed-settings.json" />
+    <EmbeddedResource Include="Agents/Sandbox/Dockerfile" LogicalName="Sandbox.Dockerfile" />
+    <EmbeddedResource Include="Agents/Sandbox/managed-settings.json" LogicalName="Sandbox.managed-settings.json" />
+  </ItemGroup>
 </Project>

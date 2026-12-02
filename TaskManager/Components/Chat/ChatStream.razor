@@ -1,0 +1,52 @@
+@using TaskManager.Agents
+@* The chat's column (#wi247 C4): each turn as the owner's prompt and then its parts in the order they happened, one ChatBubble each. A turn that failed says why, with Try again;
+   the running turn's last line says what it is doing (the sandbox starting, or "Working…"). A log region: a screen reader hears what is added. It draws only what it is given,
+   so a stored chat (C6) can be shown the same way. *@
+<div class="chat-turns" role="log" aria-label="Chat with the agent" aria-live="polite" aria-relevant="additions">
+    @foreach (ChatSession.Turn turn in Turns)
+    {
+        <div class="chat-turn">
+            <div class="chat-prompt">@turn.Prompt</div>
+            @if (turn.Attachments.Count > 0)
+            {
+                <div class="chat-prompt-att">attached: @string.Join(", ", turn.Attachments.Select(a => a.Name))</div>
+            }
+            @foreach (ChatPart part in turn.Parts)
+            {
+                <ChatBubble Part="part" Root="@Root" OnAnswer="OnAnswer" Live="Live" />
+            }
+            @if (turn.Error is { } error)
+            {
+                <div class="chat-line chat-error" role="alert">
+                    <span>@error</span>
+                    @if (turn.CanLogIn)
+                    {
+                        <button type="button" class="chat-retry" @onclick="() => OnLogIn.InvokeAsync(turn)" title="Opens a terminal: sbx exec -it ... claude auth login">Log in</button>
+                    }
+                    <button type="button" class="chat-retry" disabled="@Running" @onclick="() => OnRetry.InvokeAsync(turn)">Try again</button>
+                </div>
+            }
+        </div>
+    }
+    @if (Running && Live && Turns.Count > 0)
+    {
+        <div class="chat-line chat-status" role="status">@(Turns[^1].Status ?? "Working… Esc stops it.")</div>
+    }
+</div>
+
+@code {
+    /// <summary>The turns to draw, oldest first.</summary>
+    [Parameter, EditorRequired] public IReadOnlyList<ChatSession.Turn> Turns { get; set; } = [];
+    /// <summary>The live chat's turn is still running: its status line shows (on the live chat), and Try again waits for it to end.</summary>
+    [Parameter] public bool Running { get; set; }
+    /// <summary>The turns are the live chat's; false for a stored chat (#wi247 C6), whose replies are not turned into notes here.</summary>
+    [Parameter] public bool Live { get; set; } = true;
+    /// <summary>The repository the replies' links and pictures are read from.</summary>
+    [Parameter] public string? Root { get; set; }
+    /// <summary>A permission option was clicked: the part and the option's id.</summary>
+    [Parameter] public EventCallback<(PermissionPart Part, string? OptionId)> OnAnswer { get; set; }
+    /// <summary>Try again on a failed turn: send its prompt again.</summary>
+    [Parameter] public EventCallback<ChatSession.Turn> OnRetry { get; set; }
+    /// <summary>Log in on a turn that needs Claude's login (a visible terminal in the project's sandbox).</summary>
+    [Parameter] public EventCallback<ChatSession.Turn> OnLogIn { get; set; }
+}

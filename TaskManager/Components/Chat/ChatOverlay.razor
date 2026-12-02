@@ -1,0 +1,232 @@
+@using TaskManager.Agents
+@using OpenSpecStore
+@implements IDisposable
+@inject ChatSession Chat
+@inject ChatStore Store
+@inject Workspace Workspace
+@inject SettingsStore Settings
+@inject IJSRuntime Js
+@* The prompt strip's overlay (#wi247 C6, plan 2.7), drawn over the chat's column as the overlay drawing shows, top to bottom: "select prompts" (a click selects, the context menu
+   jumps), a divider (chat.js drags it; its height is kept on this computer), "filters: event type" and the search box (the column behind shows only what matches; nothing selected
+   searches every prompt), and "Chats": the project's stored chats, newest first, a click loads one into the column. Esc (chat.js), the close button or a double-click on the strip
+   closes it. Also the line over the column that says a stored chat is shown, with the way back to the live chat, and that a filter is on while the overlay is closed. *@
+@if (Finder.Stored is { } stored)
+{
+    <div class="chat-banner chat-stored" role="status">
+        <span>Stored chat, @PromptFinder.When(stored.Summary.Created)@(stored.Summary.ReadOnly ? ": ran on another computer, read only here" : "")</span>
+        <button type="button" class="chat-back" @onclick="BackToLive">Back to the live chat</button>
+    </div>
+}
+@if (!Finder.Open && Finder.Active)
+{
+    <div class="chat-banner chat-filtered" role="status">
+        <span>Showing only: @Narrowed()</span>
+        <button type="button" class="chat-back" @onclick="ShowAll">Show all</button>
+    </div>
+}
+@if (Finder.Open)
+{
+    IReadOnlyList<ChatSession.Turn> turns = Finder.Source(Chat.Turns);
+    <div class="chat-overlay" role="dialog" aria-label="Find prompts and chats" data-own-esc style="@(Settings.Current.ChatOverlaySplit is int h ? $"--ov-sel-h: {h}px" : null)" @ref="overlay">
+        <button type="button" class="ov-close" aria-label="Close" @onclick="Close">×</button>
+        <section class="ov-sel" aria-labelledby="ov-sel-h-@id">
+            <h3 class="ov-h" id="ov-sel-h-@id">select prompts</h3>
+            @if (turns.Count == 0) { <p class="ov-empty">No prompts yet.</p> }
+            <ul class="ov-prompts">
+                @for (int i = 0; i < turns.Count; i++)
+                {
+                    int at = i;
+                    ChatSession.Turn turn = turns[i];
+                    bool on = Finder.Selected.Contains(i);
+                    <li @oncontextmenu="() => menus[at]?.Open()" @oncontextmenu:preventDefault>
+                        <Menu @ref="menus[at]" Label="Prompt" Class="ov-menu" ShiftClick>
+                            <Activator>
+                                <button type="button" class="ov-prompt @(on ? "on" : null)" aria-pressed="@(on ? "true" : "false")" @onclick="() => Select(at)">
+                                    <span class="ov-text">@PromptFinder.Head(turn.Prompt)</span>
+                                    <span class="ov-when">@PromptFinder.When(turn.At)</span>
+                                </button>
+                            </Activator>
+                            <Items>
+                                <MenuItem OnClick="() => Jump(at)">Jump</MenuItem>
+                            </Items>
+                        </Menu>
+                    </li>
+                }
+            </ul>
+        </section>
+        <div class="ov-divider" role="separator" aria-orientation="horizontal" aria-label="Resize the prompts list" tabindex="0" data-chat-split></div>
+        <section class="ov-filters" aria-labelledby="ov-f-h-@id">
+            <h3 class="ov-h" id="ov-f-h-@id">filters: event type</h3>
+            <div class="ov-kinds" role="group" aria-labelledby="ov-f-h-@id">
+                @foreach ((string key, string label) in PromptFinder.Kinds)
+                {
+                    bool on = Finder.Shown.Contains(key);
+                    <button type="button" class="ov-kind ov-kind-@key @(on ? "on" : null)" aria-pressed="@(on ? "true" : "false")" @onclick="() => Kind(key)">@label</button>
+                }
+            </div>
+            <input type="search" class="ov-search" placeholder="search" aria-label="Search words in prompts and replies" value="@Finder.Words" @oninput="Search" />
+            <p class="ov-hint">@(Finder.Selected.Count == 0 ? "Nothing selected: every prompt is searched." : $"{Finder.Selected.Count} selected.")</p>
+        </section>
+        <section class="ov-chats-sec" aria-labelledby="ov-c-h-@id">
+            <h3 class="ov-h" id="ov-c-h-@id">Chats</h3>
+            @if (chats.Count == 0) { <p class="ov-empty">No stored chats in this project yet.</p> }
+            <ul class="ov-chats">
+                @foreach (ChatSummary c in chats)
+                {
+                    bool live = c.Id == Chat.Id, shown = Finder.Stored?.Summary.Id == c.Id || (live && Finder.Stored is null);
+                    <li>
+                        <button type="button" class="ov-chat @(shown ? "on" : null)" aria-current="@(shown ? "true" : null)" @onclick="() => Pick(c)">
+                            <span class="ov-text">@PromptFinder.Head(c.FirstPrompt ?? "(no prompt)")</span>
+                            <span class="ov-when">@PromptFinder.When(c.Created)</span>
+                            @if (live) { <span class="ov-tag">this chat</span> }
+                            @if (c.ReadOnly) { <span class="ov-tag">read only</span> }
+                            @if (c.Items.Count > 0) { <span class="ov-chips">@foreach (int item in c.Items) { <span class="chip">#wi@(item)</span> }</span> }
+                        </button>
+                    </li>
+                }
+            </ul>
+        </section>
+    </div>
+}
+
+@code {
+    [Parameter, EditorRequired] public PromptFinder Finder { get; set; } = default!;
+
+    private static int next;
+    private readonly int id = Interlocked.Increment(ref next);
+    private readonly Dictionary<int, Menu?> menus = [];
+    private IReadOnlyList<ChatSummary> chats = [];
+    private bool wasOpen;
+    private int turnsSeen;   // the live chat's turns when last raised: one more is a new turn
+    private ElementReference overlay;
+    private DotNetObjectReference<ChatOverlay>? self;
+
+    protected override void OnInitialized()
+    {
+        if (!Finder.Primed)
+        {
+            Finder.Primed = true;
+            Finder.Shown.UnionWith((Settings.Current.ChatKinds ?? []).Where(k => PromptFinder.Kinds.Any(x => x.Key == k)));
+        }
+        turnsSeen = Chat.Turns.Count;
+        Chat.Changed += OnChat;
+    }
+
+    /// <summary>The chats list is read when the overlay opens.</summary>
+    protected override void OnParametersSet()
+    {
+        if (Finder.Open && !wasOpen) chats = Workspace.Root is { } root ? Store.List(root) : [];
+        wasOpen = Finder.Open;
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!Finder.Open) return;
+        self ??= DotNetObjectReference.Create(this);
+        try { await Js.InvokeVoidAsync("rtmChat.overlay", overlay, self); }
+        catch (Exception e) when (e is JSException or JSDisconnectedException or InvalidOperationException) { }
+    }
+
+    /// <summary>
+    /// A new live turn while a stored chat is shown (sent from the input or by Try again): the column goes back to the live chat, where it runs. Only a new turn: a running one's
+    /// chunks leave the stored chat shown.
+    /// </summary>
+    private void OnChat()
+    {
+        int count = Chat.Turns.Count;
+        if (Interlocked.Exchange(ref turnsSeen, count) < count && Finder.Stored is not null) _ = InvokeAsync(() => { Finder.Live(); Finder.Raise(); });
+    }
+
+    private void Select(int i)
+    {
+        if (!Finder.Selected.Remove(i)) Finder.Selected.Add(i);
+        Finder.Raise();
+    }
+
+    private void Kind(string key)
+    {
+        if (!Finder.Shown.Remove(key)) Finder.Shown.Add(key);
+        Save();
+        Finder.Raise();
+    }
+
+    /// <summary>What narrows the column, in words: the event types, the words searched, the prompts selected.</summary>
+    private string Narrowed() => string.Join("; ", new[]
+    {
+        string.Join(", ", PromptFinder.Kinds.Where(k => Finder.Shown.Contains(k.Key)).Select(k => k.Label)),
+        Finder.Words.Trim().Length > 0 ? $"prompts and replies with \"{Finder.Words.Trim()}\"" : "",
+        Finder.Selected.Count > 0 ? $"{Finder.Selected.Count} selected prompt{(Finder.Selected.Count == 1 ? "" : "s")}" : "",
+    }.Where(s => s.Length > 0));
+
+    /// <summary>"Show all": no event type, no words, no selection.</summary>
+    private void ShowAll()
+    {
+        Finder.Shown.Clear();
+        Finder.Selected.Clear();
+        Finder.Words = "";
+        Save();
+        Finder.Raise();
+    }
+
+    private void Save()
+    {
+        List<string>? kinds = Finder.Shown.Count == 0 ? null : [.. PromptFinder.Kinds.Select(k => k.Key).Where(Finder.Shown.Contains)];
+        Settings.Update(s => s with { ChatKinds = kinds });
+    }
+
+    private void Search(ChangeEventArgs e)
+    {
+        Finder.Words = e.Value?.ToString() ?? "";
+        Finder.Raise();
+    }
+
+    /// <summary>"Jump": the column scrolls to the prompt (behind the overlay), and the overlay closes.</summary>
+    private async Task Jump(int i)
+    {
+        if (Finder.ShownAt(Finder.Source(Chat.Turns), i) is int at)
+            try { await Js.InvokeVoidAsync("rtmChat.jump", overlay, at); }
+            catch (Exception e) when (e is JSException or JSDisconnectedException or InvalidOperationException) { }
+        Close();
+    }
+
+    private void Pick(ChatSummary c)
+    {
+        if (c.Id == Chat.Id) Finder.Live();
+        else if (Workspace.Root is { } root && Store.Load(root, c.Id) is { } chat)
+        {
+            IReadOnlyList<ChatSession.Turn> turns;
+            using (OpenSpecStoreApi.InRepo(root)) turns = StoredTurns.From(chat, n => Notes.NotesApi.Get(n)?.IsDecision == true);
+            Finder.Load(chat, turns);
+        }
+        Finder.Open = false;
+        Finder.Raise();
+    }
+
+    private void BackToLive()
+    {
+        Finder.Live();
+        Finder.Raise();
+    }
+
+    private void Close()
+    {
+        Finder.Open = false;
+        Finder.Raise();
+    }
+
+    /// <summary>chat.js: Esc in the overlay.</summary>
+    [JSInvokable] public void CloseOverlay() { if (Finder.Open) Close(); }
+
+    /// <summary>chat.js: the divider was dragged (the prompts list's height in px; null: back to the default). Kept on this computer.</summary>
+    [JSInvokable]
+    public void SplitChanged(int? px)
+    {
+        if (Settings.Current.ChatOverlaySplit != px) Settings.Update(s => s with { ChatOverlaySplit = px });
+    }
+
+    public void Dispose()
+    {
+        Chat.Changed -= OnChat;
+        self?.Dispose();
+    }
+}

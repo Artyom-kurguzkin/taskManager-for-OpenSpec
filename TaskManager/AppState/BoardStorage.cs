@@ -426,6 +426,12 @@ public sealed class BoardStorageSettings(string dataFolder, IReadOnlyList<Storag
     /// <summary>The state of the attachments sync: its own folder, never the board's (the engine keeps one manifest state per synced folder).</summary>
     public string AttachmentsStateFolder(string root) => Path.Combine(ProjectFolder(root), "state-attachments");
 
+    /// <summary>Where this project's chats are kept (#wi247): <c>chats/&lt;the project's key&gt;</c> in the data folder, never the repository. Synced whole to the storage's <c>chats/</c>.</summary>
+    public string ChatsFolder(string root) => Path.Combine(DataFolder, "chats", Path.GetFileName(ProjectFolder(root)));
+
+    /// <summary>The state (and trash) of the chats sync: its own folder, as the attachments have theirs.</summary>
+    public string ChatsStateFolder(string root) => Path.Combine(ProjectFolder(root), "state-chats");
+
     /// <summary>
     /// Whether the project's attachments folder syncs beside the board (the switch "Sync attachments too"). On unless <c>attachments: false</c> stands under
     /// <c>x-rtm.boardStorage</c>. It is no part of the address, so turning it off or on never asks for an approval again.
@@ -450,7 +456,7 @@ public sealed class BoardStorageSettings(string dataFolder, IReadOnlyList<Storag
             {
                 string? before = DataFile.ReadText(marker)?.Trim();
                 if (before == hash) return;
-                if (before is not null) { ForgetSyncState(StateFolder(root)); ForgetSyncState(AttachmentsStateFolder(root)); }
+                if (before is not null) { ForgetSyncState(StateFolder(root)); ForgetSyncState(AttachmentsStateFolder(root)); ForgetSyncState(ChatsStateFolder(root)); }
                 Directory.CreateDirectory(ProjectFolder(root));
                 DataFile.WriteAtomic(marker, hash);
             }

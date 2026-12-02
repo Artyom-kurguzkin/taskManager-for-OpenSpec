@@ -158,6 +158,8 @@ internal static class Program
         main.Run();
         watchdog?.Dispose();   // the window is gone: a ping that cannot be answered is no freeze
         log.LogInformation("The window closed; saving and stopping");
+        try { main.Services.GetService<Agents.ChatSession>()?.DisposeAsync().AsTask().Wait(TimeSpan.FromSeconds(5)); }   // the agent is cancelled, then its process killed after 3 s
+        catch (Exception e) { LogCrash("Stopping the agent chat failed; the app closes anyway. " + e); }
         try { updates.ApplyOnExit(); }   // a downloaded release that "Later" left is installed by the helper once this process has ended
         catch (Exception e) { LogCrash("Starting the update on exit failed; the app closes anyway. " + e); }
         try { starting.Wait(TimeSpan.FromSeconds(3)); }   // a load or an endpoint start still running at exit is given a moment, then left: the process ends it
@@ -200,6 +202,10 @@ internal static class Program
         builder.Services.AddSingleton<FolderPicker>(title => self?.MainWindow.ShowOpenFolder(title ?? "Choose a repository with an openspec/ folder")?.FirstOrDefault());
         builder.Services.AddSingleton<FilePicker>(title => self?.MainWindow.ShowOpenFile(title)?.FirstOrDefault());
         builder.Services.AddSingleton(new WindowFrame(() => self?.MainWindow.WindowHandle ?? IntPtr.Zero));
+        builder.Services.AddSingleton<Agents.IAgentLauncher>(Agents.Sandbox.SandboxLauncher.Create());   // #wi247: the chat agent runs in the project's sbx sandbox (or unsandboxed when chat-settings.json says so)
+        builder.Services.AddSingleton(sp => new Agents.ChatStore(sp.GetRequiredService<BoardStorageSettings>()) { Retention = Agents.ChatSettings.Load(Agents.ChatSettings.DefaultPath).Retention });   // #wi247 C5: the chats kept in the data folder (C7: their retention is a setting)
+        builder.Services.AddSingleton(sp => new Agents.ChatSession(sp.GetRequiredService<Agents.IAgentLauncher>(), sp.GetService<Agents.BoardBridge>(), sp.GetService<Agents.ChatStore>()) { SettingsPath = Agents.ChatSettings.DefaultPath });   // the window's agent chat: it outlives the panel being closed; its project settings (allowlist, auto-answer) are read from chat-settings.json
+        builder.Services.AddSingleton(sp => new Agents.BoardBridge(new Mcp.BoardHost(() => sp.GetService<Workspace>()?.NotifyWritten(), DefaultToWorkingDirectory: false)));   // #wi247 C3: the board served to the chat's agent over its ACP pipe
         if (first is null) appWide(builder);
         else
             foreach (Type shared in new[] { typeof(SettingsStore), typeof(BoardStorageSettings), typeof(SyncSetup), typeof(BoardSyncService), typeof(Workspace), typeof(EditorLauncher), typeof(FolderOpener), typeof(WindowLauncher), typeof(MainWindowLauncher), typeof(AgentStatus), typeof(AppUpdates) })

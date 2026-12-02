@@ -70,8 +70,9 @@ internal static class EventLog
         string text = Unescape(parts[3]);
         int? from = null;
         if (FromMarker.Match(text) is { Success: true } m) { from = int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture); text = text[..m.Index]; }
-        if (text.Length > 0 && text[0] == '{' && BoardEvent.TryObject(text) is { } body && BoardEvent.ReadEnvelope(body) is { } envelope) text = envelope.Say;   // a JSON event shows its human line, so the worklog reads as before
-        return TimeOf(parts[0]) is DateTime at ? new WorkItemEvent(at, parts[1], parts[2], text, from) : null;
+        string? via = null, id = null;
+        if (text.Length > 0 && text[0] == '{' && BoardEvent.TryObject(text) is { } body && BoardEvent.ReadEnvelope(body) is { } envelope) (text, via, id) = (envelope.Say, envelope.Via, envelope.Id);   // a JSON event shows its human line, so the worklog reads as before
+        return TimeOf(parts[0]) is DateTime at ? new WorkItemEvent(at, parts[1], parts[2], text, from, via, id) : null;
     }
 
     // ---- board events: the JSON envelope (see BoardEvent) ----
@@ -98,6 +99,16 @@ internal static class EventLog
     }
 
     internal static DateTimeOffset Now() => Clock.Value?.Invoke() ?? DateTimeOffset.Now;
+
+    private static readonly AsyncLocal<string?> Via = new();
+
+    /// <summary>Every JSON event the code running from here writes carries <paramref name="via"/> (the chat prompt that caused it, #wi247) until disposed; this flow only.</summary>
+    internal static IDisposable UseVia(string? via)
+    {
+        string? before = Via.Value;
+        Via.Value = via;
+        return new Scope(() => Via.Value = before);
+    }
 
     private sealed class Scope(Action end) : IDisposable
     {
@@ -152,7 +163,7 @@ internal static class EventLog
             DateTime nowUtc = now.UtcDateTime;
             Hlc clock = Hlc.Next(nowUtc, origin, Hlc.Newest(held.Select(h => h.Event.Clock), nowUtc));
             string id = origin + "-" + Guid.NewGuid().ToString("N")[..10];
-            string line = Format(now, by, kind, BoardEvent.Serialize(id, clock, target, fields, say, causedBy));
+            string line = Format(now, by, kind, BoardEvent.Serialize(id, clock, target, fields, say, causedBy, Via.Value));
 
             if (window is { } w && SessionBefore(held, target, kind, by, origin, fields, nowUtc, w) is { } replaced) lines.RemoveAt(replaced);
             lines.Add(line);
@@ -209,7 +220,7 @@ internal static class EventLog
         {
             if (BoardEvent.TryObject(text) is not { } body) { corrupt = true; return null; }   // a half-written JSON line
             if (BoardEvent.ReadEnvelope(body) is { } env)
-                return new BoardEvent(at, by, kind, env.Say, env.Id, env.Clock, env.Target, env.Fields, env.Version, EventSource.Json, from, line, env.CausedBy);
+                return new BoardEvent(at, by, kind, env.Say, env.Id, env.Clock, env.Target, env.Fields, env.Version, EventSource.Json, from, line, env.CausedBy, env.Via);
             if (StatusLog.Upcast(kind, body) is { } status)
             {
                 string origin = status.Id.Contains('-') ? status.Id[..status.Id.IndexOf('-')] : "";

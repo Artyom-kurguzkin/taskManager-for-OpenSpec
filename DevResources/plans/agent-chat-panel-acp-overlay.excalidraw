@@ -1,0 +1,574 @@
+{
+ "type": "excalidraw",
+ "version": 2,
+ "source": "repo-tasks",
+ "elements": [
+  {
+   "type": "text",
+   "id": "title",
+   "x": 20,
+   "y": 14,
+   "text": "Double-click the strip: the overlay over the column",
+   "fontSize": 22,
+   "width": 617.1,
+   "height": 27.5
+  },
+  {
+   "type": "rectangle",
+   "id": "frame",
+   "x": 20,
+   "y": 60,
+   "width": 580,
+   "height": 570
+  },
+  {
+   "type": "text",
+   "id": "hPrompts",
+   "x": 36,
+   "y": 70,
+   "text": "select prompts",
+   "fontSize": 18,
+   "strokeColor": "#1971c2",
+   "width": 138.60000000000002,
+   "height": 22.5
+  },
+  {
+   "type": "rectangle",
+   "id": "p1",
+   "x": 36,
+   "y": 100,
+   "width": 548,
+   "height": 40,
+   "backgroundColor": "#a5d8ff",
+   "roundness": {
+    "type": 3
+   },
+   "boundElements": [
+    {
+     "type": "text",
+     "id": "p1-label"
+    }
+   ]
+  },
+  {
+   "type": "text",
+   "id": "p1-label",
+   "containerId": "p1",
+   "text": "fix the sync bug ...  [Mon 10:02]",
+   "originalText": "fix the sync bug ...  [Mon 10:02]",
+   "fontSize": 18,
+   "x": 146.64999999999998,
+   "y": 108.75,
+   "width": 326.70000000000005,
+   "height": 22.5,
+   "textAlign": "center",
+   "verticalAlign": "middle",
+   "strokeColor": "#1e1e1e"
+  },
+  {
+   "type": "rectangle",
+   "id": "p2",
+   "x": 36,
+   "y": 148,
+   "width": 548,
+   "height": 40,
+   "roundness": {
+    "type": 3
+   },
+   "strokeColor": "#868e96",
+   "boundElements": [
+    {
+     "type": "text",
+     "id": "p2-label"
+    }
+   ]
+  },
+  {
+   "type": "text",
+   "id": "p2-label",
+   "containerId": "p2",
+   "text": "add a test for it ...  [Mon 10:15]",
+   "originalText": "add a test for it ...  [Mon 10:15]",
+   "fontSize": 18,
+   "x": 141.7,
+   "y": 156.75,
+   "width": 336.6,
+   "height": 22.5,
+   "textAlign": "center",
+   "verticalAlign": "middle",
+   "strokeColor": "#1e1e1e"
+  },
+  {
+   "type": "rectangle",
+   "id": "p3",
+   "x": 36,
+   "y": 196,
+   "width": 548,
+   "height": 40,
+   "backgroundColor": "#a5d8ff",
+   "roundness": {
+    "type": 3
+   },
+   "boundElements": [
+    {
+     "type": "text",
+     "id": "p3-label"
+    }
+   ]
+  },
+  {
+   "type": "text",
+   "id": "p3-label",
+   "containerId": "p3",
+   "text": "why is it slow? ...  [Mon 11:40]",
+   "originalText": "why is it slow? ...  [Mon 11:40]",
+   "fontSize": 18,
+   "x": 151.6,
+   "y": 204.75,
+   "width": 316.8,
+   "height": 22.5,
+   "textAlign": "center",
+   "verticalAlign": "middle",
+   "strokeColor": "#1e1e1e"
+  },
+  {
+   "type": "text",
+   "id": "nPrompts",
+   "x": 630,
+   "y": 100,
+   "text": "click = select (highlighted)\nnothing selected = search all",
+   "fontSize": 18,
+   "strokeColor": "#495057",
+   "width": 287.1,
+   "height": 45
+  },
+  {
+   "type": "line",
+   "id": "divider",
+   "x": 20,
+   "y": 250,
+   "width": 580,
+   "height": 0,
+   "points": [
+    [
+     0,
+     0
+    ],
+    [
+     580,
+     0
+    ]
+   ],
+   "strokeStyle": "dashed",
+   "strokeColor": "#868e96"
+  },
+  {
+   "type": "text",
+   "id": "nDivider",
+   "x": 630,
+   "y": 238,
+   "text": "drag: divider",
+   "fontSize": 18,
+   "strokeColor": "#495057",
+   "width": 128.70000000000002,
+   "height": 22.5
+  },
+  {
+   "type": "text",
+   "id": "hFilters",
+   "x": 36,
+   "y": 262,
+   "text": "filters: event type",
+   "fontSize": 18,
+   "strokeColor": "#1971c2",
+   "width": 188.10000000000002,
+   "height": 22.5
+  },
+  {
+   "type": "rectangle",
+   "id": "f1",
+   "x": 36,
+   "y": 296,
+   "width": 156,
+   "height": 36,
+   "backgroundColor": "#a5d8ff",
+   "roundness": {
+    "type": 3
+   },
+   "boundElements": [
+    {
+     "type": "text",
+     "id": "f1-label"
+    }
+   ]
+  },
+  {
+   "type": "text",
+   "id": "f1-label",
+   "containerId": "f1",
+   "text": "created a task",
+   "originalText": "created a task",
+   "fontSize": 18,
+   "x": 44.69999999999999,
+   "y": 302.75,
+   "width": 138.60000000000002,
+   "height": 22.5,
+   "textAlign": "center",
+   "verticalAlign": "middle",
+   "strokeColor": "#1e1e1e"
+  },
+  {
+   "type": "rectangle",
+   "id": "f2",
+   "x": 200,
+   "y": 296,
+   "width": 146,
+   "height": 36,
+   "backgroundColor": "#fff3bf",
+   "roundness": {
+    "type": 3
+   },
+   "boundElements": [
+    {
+     "type": "text",
+     "id": "f2-label"
+    }
+   ]
+  },
+  {
+   "type": "text",
+   "id": "f2-label",
+   "containerId": "f2",
+   "text": "logged a note",
+   "originalText": "logged a note",
+   "fontSize": 18,
+   "x": 208.64999999999998,
+   "y": 302.75,
+   "width": 128.70000000000002,
+   "height": 22.5,
+   "textAlign": "center",
+   "verticalAlign": "middle",
+   "strokeColor": "#1e1e1e"
+  },
+  {
+   "type": "rectangle",
+   "id": "f3",
+   "x": 354,
+   "y": 296,
+   "width": 186,
+   "height": 36,
+   "backgroundColor": "#ffc9c9",
+   "roundness": {
+    "type": 3
+   },
+   "boundElements": [
+    {
+     "type": "text",
+     "id": "f3-label"
+    }
+   ]
+  },
+  {
+   "type": "text",
+   "id": "f3-label",
+   "containerId": "f3",
+   "text": "logged a decision",
+   "originalText": "logged a decision",
+   "fontSize": 18,
+   "x": 362.85,
+   "y": 302.75,
+   "width": 168.3,
+   "height": 22.5,
+   "textAlign": "center",
+   "verticalAlign": "middle",
+   "strokeColor": "#1e1e1e"
+  },
+  {
+   "type": "rectangle",
+   "id": "f4",
+   "x": 36,
+   "y": 340,
+   "width": 136,
+   "height": 36,
+   "backgroundColor": "#d0bfff",
+   "roundness": {
+    "type": 3
+   },
+   "boundElements": [
+    {
+     "type": "text",
+     "id": "f4-label"
+    }
+   ]
+  },
+  {
+   "type": "text",
+   "id": "f4-label",
+   "containerId": "f4",
+   "text": "tool or file",
+   "originalText": "tool or file",
+   "fontSize": 18,
+   "x": 44.599999999999994,
+   "y": 346.75,
+   "width": 118.80000000000001,
+   "height": 22.5,
+   "textAlign": "center",
+   "verticalAlign": "middle",
+   "strokeColor": "#1e1e1e"
+  },
+  {
+   "type": "rectangle",
+   "id": "f5",
+   "x": 180,
+   "y": 340,
+   "width": 196,
+   "height": 36,
+   "backgroundColor": "#e9ecef",
+   "roundness": {
+    "type": 3
+   },
+   "boundElements": [
+    {
+     "type": "text",
+     "id": "f5-label"
+    }
+   ]
+  },
+  {
+   "type": "text",
+   "id": "f5-label",
+   "containerId": "f5",
+   "text": "other board events",
+   "originalText": "other board events",
+   "fontSize": 18,
+   "x": 188.89999999999998,
+   "y": 346.75,
+   "width": 178.20000000000002,
+   "height": 22.5,
+   "textAlign": "center",
+   "verticalAlign": "middle",
+   "strokeColor": "#1e1e1e"
+  },
+  {
+   "type": "rectangle",
+   "id": "f6",
+   "x": 384,
+   "y": 340,
+   "width": 100,
+   "height": 36,
+   "roundness": {
+    "type": 3
+   },
+   "strokeColor": "#868e96",
+   "boundElements": [
+    {
+     "type": "text",
+     "id": "f6-label"
+    }
+   ]
+  },
+  {
+   "type": "text",
+   "id": "f6-label",
+   "containerId": "f6",
+   "text": "replies",
+   "originalText": "replies",
+   "fontSize": 18,
+   "x": 399.35,
+   "y": 346.75,
+   "width": 69.30000000000001,
+   "height": 22.5,
+   "textAlign": "center",
+   "verticalAlign": "middle",
+   "strokeColor": "#1e1e1e"
+  },
+  {
+   "type": "text",
+   "id": "nFilters",
+   "x": 630,
+   "y": 290,
+   "text": "the column behind shows only\nmatching bubbles of the\nselected prompts",
+   "fontSize": 18,
+   "strokeColor": "#495057",
+   "width": 277.20000000000005,
+   "height": 67.5
+  },
+  {
+   "type": "rectangle",
+   "id": "search",
+   "x": 36,
+   "y": 388,
+   "width": 548,
+   "height": 40,
+   "strokeColor": "#868e96",
+   "boundElements": [
+    {
+     "type": "text",
+     "id": "search-label"
+    }
+   ]
+  },
+  {
+   "type": "text",
+   "id": "search-label",
+   "containerId": "search",
+   "text": "search words in prompts and replies",
+   "originalText": "search words in prompts and replies",
+   "fontSize": 18,
+   "x": 136.75,
+   "y": 396.75,
+   "width": 346.5,
+   "height": 22.5,
+   "textAlign": "center",
+   "verticalAlign": "middle",
+   "strokeColor": "#757575"
+  },
+  {
+   "type": "text",
+   "id": "nSearch",
+   "x": 630,
+   "y": 386,
+   "text": "click a result:\nOpen within work item's feed",
+   "fontSize": 18,
+   "strokeColor": "#495057",
+   "width": 277.20000000000005,
+   "height": 45
+  },
+  {
+   "type": "text",
+   "id": "hChats",
+   "x": 36,
+   "y": 442,
+   "text": "Chats",
+   "fontSize": 18,
+   "strokeColor": "#1971c2",
+   "width": 49.50000000000001,
+   "height": 22.5
+  },
+  {
+   "type": "rectangle",
+   "id": "c1",
+   "x": 36,
+   "y": 472,
+   "width": 548,
+   "height": 40,
+   "roundness": {
+    "type": 3
+   },
+   "strokeColor": "#868e96",
+   "boundElements": [
+    {
+     "type": "text",
+     "id": "c1-label"
+    }
+   ]
+  },
+  {
+   "type": "text",
+   "id": "c1-label",
+   "containerId": "c1",
+   "text": "first prompt of chat 3 ...  [Tue 09:10]",
+   "originalText": "first prompt of chat 3 ...  [Tue 09:10]",
+   "fontSize": 18,
+   "x": 116.94999999999999,
+   "y": 480.75,
+   "width": 386.1,
+   "height": 22.5,
+   "textAlign": "center",
+   "verticalAlign": "middle",
+   "strokeColor": "#1e1e1e"
+  },
+  {
+   "type": "rectangle",
+   "id": "c2",
+   "x": 36,
+   "y": 520,
+   "width": 548,
+   "height": 40,
+   "roundness": {
+    "type": 3
+   },
+   "strokeColor": "#868e96",
+   "boundElements": [
+    {
+     "type": "text",
+     "id": "c2-label"
+    }
+   ]
+  },
+  {
+   "type": "text",
+   "id": "c2-label",
+   "containerId": "c2",
+   "text": "first prompt of chat 2 ...  [Mon 10:02]",
+   "originalText": "first prompt of chat 2 ...  [Mon 10:02]",
+   "fontSize": 18,
+   "x": 116.94999999999999,
+   "y": 528.75,
+   "width": 386.1,
+   "height": 22.5,
+   "textAlign": "center",
+   "verticalAlign": "middle",
+   "strokeColor": "#1e1e1e"
+  },
+  {
+   "type": "rectangle",
+   "id": "c3",
+   "x": 36,
+   "y": 568,
+   "width": 548,
+   "height": 40,
+   "roundness": {
+    "type": 3
+   },
+   "strokeColor": "#868e96",
+   "boundElements": [
+    {
+     "type": "text",
+     "id": "c3-label"
+    }
+   ]
+  },
+  {
+   "type": "text",
+   "id": "c3-label",
+   "containerId": "c3",
+   "text": "first prompt of chat 1 ...  [Sun 18:30]",
+   "originalText": "first prompt of chat 1 ...  [Sun 18:30]",
+   "fontSize": 18,
+   "x": 116.94999999999999,
+   "y": 576.75,
+   "width": 386.1,
+   "height": 22.5,
+   "textAlign": "center",
+   "verticalAlign": "middle",
+   "strokeColor": "#1e1e1e"
+  },
+  {
+   "type": "text",
+   "id": "nChats",
+   "x": 630,
+   "y": 478,
+   "text": "newest first;\nclick loads the chat",
+   "fontSize": 18,
+   "strokeColor": "#495057",
+   "width": 198.00000000000003,
+   "height": 45
+  },
+  {
+   "type": "text",
+   "id": "nClose",
+   "x": 630,
+   "y": 596,
+   "text": "Esc or double-click closes",
+   "fontSize": 18,
+   "strokeColor": "#495057",
+   "width": 257.40000000000003,
+   "height": 22.5
+  }
+ ],
+ "appState": {
+  "viewBackgroundColor": "#ffffff"
+ },
+ "files": {}
+}

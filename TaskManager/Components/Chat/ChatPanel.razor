@@ -1,0 +1,44 @@
+@implements IDisposable
+@using TaskManager.Agents
+@* The agent chat (#wi247 C1): the turns, replies as markdown, and the input. The chat itself is the window's ChatSession, so closing the panel keeps it. The column is ChatStream
+   (C4: bubbles by kind, permissions answered there), with the prompt strip and its overlay beside and over it (C6: PromptFinder says what the column shows, the live chat or a stored
+   one). The input pane under its drag line and the bottom bar are ChatInput and ChatBottomBar (C7: Enter sends, Shift+Enter is a newline, Esc cancels a running turn; a permission
+   waiting keeps the input taking text, and Enter does not send while the turn runs). *@
+<div class="chat">
+    <div class="chat-main">
+        @{ IReadOnlyList<ChatSession.Turn> shown = finder.Filter(finder.Source(Chat.Turns)); }
+        <ChatStream Turns="shown" Running="Chat.Running" Live="finder.Stored is null" Root="@Workspace.Root" OnAnswer="Answer" OnRetry="Retry" OnLogIn="LogIn" />
+        <PromptStrip Turns="shown" Finder="finder" />
+        <ChatOverlay Finder="finder" />
+    </div>
+    <ChatInput Root="@Workspace.Root" />
+</div>
+
+@code {
+    [Inject] private ChatSession Chat { get; set; } = default!;
+    [Inject] private Workspace Workspace { get; set; } = default!;
+    [Inject] private UiService Popups { get; set; } = default!;
+    [Inject] private IServiceProvider Services { get; set; } = default!;
+
+    private readonly PromptFinder finder = new();   // C6: what the column shows (the strip and its overlay)
+
+    protected override void OnInitialized() { Chat.Changed += Invalidate; finder.Changed += Invalidate; }
+
+    private Task Answer((PermissionPart Part, string? OptionId) a) => Chat.AnswerAsync(a.Part, a.OptionId);
+
+    /// <summary>Try again on a failed turn: the same prompt, sent again (a new turn).</summary>
+    private async Task Retry(ChatSession.Turn turn)
+    {
+        if (Workspace.Root is { } root) await Chat.SendAsync(turn.Prompt, root);
+    }
+
+    /// <summary>Log in on a turn the agent refused for login: the visible terminal of this project's sandbox (the same as Settings' Log in; the app never sees the credential).</summary>
+    private void LogIn(ChatSession.Turn turn)
+    {
+        if ((turn.Repo ?? Workspace.Root) is not { } root) return;   // the project the turn was sent for (the open one may have changed since)
+        try { ((Services.GetService(typeof(TaskManager.Agents.Sandbox.LoginTerminal)) as TaskManager.Agents.Sandbox.LoginTerminal) ?? TaskManager.Agents.Sandbox.SandboxLauncher.OpenLoginTerminal)(root); }
+        catch (Exception e) when (e is System.ComponentModel.Win32Exception or InvalidOperationException) { Popups.Toast($"The login terminal did not open: {e.Message}", ToastKind.Warning); }
+    }
+
+    public void Dispose() => Chat.Changed -= Invalidate;
+}

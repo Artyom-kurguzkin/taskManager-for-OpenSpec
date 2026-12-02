@@ -1,0 +1,129 @@
+@implements IDisposable
+@using System.Globalization
+@using TaskManager.Agents
+@inject ChatSession Chat
+@inject UiService Popups
+@inject IJSRuntime Js
+@* The chat's bottom bar (#wi247 C7, plan 2.6): attachments | model | mode | Settings, as drawn. Model and mode list the agent's own config options (categories model and mode,
+   never a list of ours): disabled until the agent has said them, redrawn on each config_option_update; a pick is session/set_config_option. The model button's tooltip says
+   the context used of its size and the cost. A red word "unsandboxed" (a word, not only a colour) shows while the agent runs without a sandbox. *@
+<div class="chat-bar" role="toolbar" aria-label="Chat options">
+    <button type="button" class="chat-bar-btn chat-attach" disabled="@(Root is null)" title="Attach a file (or paste an image into the message box)" @onclick="() => OnAttach.InvokeAsync()">
+        attachments@(Attachments > 0 ? $" ({Attachments})" : "")
+    </button>
+    <span class="chat-bar-sep" aria-hidden="true">|</span>
+    @Choice(Model, "Model", "chat-model", UsageText)
+    <span class="chat-bar-sep" aria-hidden="true">|</span>
+    @Choice(Mode, "Mode", "chat-mode", null)
+    <span class="chat-bar-sep" aria-hidden="true">|</span>
+    <div class="chat-settings-wrap">
+        <button type="button" @ref="settingsButton" class="chat-bar-btn chat-settings-btn" aria-haspopup="dialog" aria-expanded="@(settingsOpen ? "true" : "false")" @onclick="ToggleSettings">Settings</button>
+        @if (settingsOpen)
+        {
+            <div class="menu-backdrop" @onclick="CloseSettings"></div>
+            <div @ref="settingsPop" class="menu-pop chat-settings-pop" role="dialog" aria-label="Chat settings" tabindex="-1" @onkeydown="SettingsKey">
+                <ChatSettingsPopover Root="@Root" OnChanged="ReadSettings" />
+            </div>
+        }
+    </div>
+    @if (unsandboxed)
+    {
+        <span class="chat-unsandboxed" title="The agent runs on this computer without a sandbox (Settings)">unsandboxed</span>
+    }
+</div>
+
+@code {
+    /// <summary>The open project (the Settings' per-project part is its).</summary>
+    [Parameter] public string? Root { get; set; }
+    /// <summary>How many attachments wait in the input.</summary>
+    [Parameter] public int Attachments { get; set; }
+    /// <summary>The attachments button: the input opens its file picker.</summary>
+    [Parameter] public EventCallback OnAttach { get; set; }
+
+    private bool settingsOpen, place, unsandboxed;
+    private ElementReference settingsButton, settingsPop;
+
+    protected override void OnInitialized()
+    {
+        Chat.Changed += Invalidate;
+        ReadSettings();
+    }
+
+
+    private void ReadSettings() => unsandboxed = Chat.Settings().Unsandboxed;
+
+    private ConfigOption? Model => Chat.ConfigOptions.FirstOrDefault(o => o.Category == "model") ?? Chat.ConfigOptions.FirstOrDefault(o => o.Id == "model");
+    private ConfigOption? Mode => Chat.ConfigOptions.FirstOrDefault(o => o.Category == "mode") ?? Chat.ConfigOptions.FirstOrDefault(o => o.Id == "mode");
+
+    /// <summary>"Context: 5,000 of 200,000 tokens used · cost 0.25 USD" from the last usage_update, or null.</summary>
+    private string? UsageText => Chat.Usage is { } u
+        ? string.Join(" · ", new[]
+        {
+            u.Used is long used ? $"Context: {used.ToString("N0", CultureInfo.InvariantCulture)}{(u.Size is long size ? " of " + size.ToString("N0", CultureInfo.InvariantCulture) : "")} tokens used" : null,
+            u.Cost is decimal cost ? $"cost {cost.ToString("0.00##", CultureInfo.InvariantCulture)}{(u.Currency is { } c ? " " + c : "")}" : null,
+        }.OfType<string>())
+        : null;
+
+    /// <summary>One option's button: its current value, and a menu of the agent's values. Disabled (named so) while the agent has not said them.</summary>
+    private RenderFragment Choice(ConfigOption? option, string label, string css, string? tip) => __builder =>
+    {
+        if (option is null || option.Choices.Count == 0)
+        {
+            <button type="button" class="chat-bar-btn @css" disabled title="@($"{label}: the agent lists them once it has started")">@label.ToLowerInvariant()</button>
+            return;
+        }
+        string current = option.Choices.FirstOrDefault(c => c.Value == option.Current)?.Name ?? option.Current ?? label;
+        <Menu Label="@label" Class="chat-choice">
+            <Activator>
+                <button type="button" class="chat-bar-btn @css" aria-haspopup="menu" aria-label="@($"{label}: {current}")" title="@(tip is null ? $"{label}: {current}" : $"{label}: {current}. {tip}")">@current</button>
+            </Activator>
+            <Items>
+                @foreach (ConfigChoice c in option.Choices)
+                {
+                    bool on = c.Value == option.Current;
+                    <MenuItem Class="@(on ? "cur" : "")" OnClick="() => Pick(option, c)">
+                        <span class="choice-name">@c.Name</span>@if (on) { <span class="chat-sr"> (current)</span> }
+                    </MenuItem>
+                }
+            </Items>
+        </Menu>
+    };
+
+    private async Task Pick(ConfigOption option, ConfigChoice choice)
+    {
+        try { await Chat.SetConfigOptionAsync(option.Id, choice.Value); }
+        catch (Exception e) { Popups.Toast($"The agent did not take {choice.Name}: {e.Message}", ToastKind.Warning); }
+    }
+
+    private void ToggleSettings()
+    {
+        settingsOpen = !settingsOpen;
+        place = settingsOpen;
+    }
+
+    private async Task CloseSettings()
+    {
+        settingsOpen = false;
+        ReadSettings();
+        try { await settingsButton.FocusAsync(); } catch (Exception e) when (e is JSException or InvalidOperationException) { }
+    }
+
+    private async Task SettingsKey(KeyboardEventArgs e)
+    {
+        if (e.Key == "Escape") await CloseSettings();
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!place) return;
+        place = false;
+        try
+        {
+            await Js.InvokeVoidAsync("rtm.place", settingsButton, settingsPop);
+            await settingsPop.FocusAsync();
+        }
+        catch (Exception e) when (e is JSException or InvalidOperationException) { }
+    }
+
+    public void Dispose() => Chat.Changed -= Invalidate;
+}

@@ -50,10 +50,10 @@ else
         }
     </main>
 }
-@if (rightPanelOpen && !narrowWindow)
+@if (rightPanelOpen)
 {
-    @* Ctrl+Shift+>: a column at the window's right edge, empty for now. It pushes the panes (the #app grid gets a third column), it does not cover them. *@
-    <aside class="right-panel" aria-label="Panel"><h2>Panel</h2></aside>
+    @* Ctrl+Shift+>: a column at the window's right edge holding the agent chat (#wi247). It pushes the panes (the #app grid gets a third column), it does not cover them. *@
+    <aside class="right-panel" aria-label="Agent chat"><TaskManager.Components.Chat.ChatPanel /></aside>
     <div class="splitter" data-split="right" role="separator" aria-orientation="vertical" aria-label="Panel width" tabindex="0" title="Drag to resize the panel; double-click to reset"></div>
 }
 }
@@ -183,7 +183,7 @@ else
     [JSInvokable]
     public Task PanelWidthsChanged(int? menu, int? right) => InvokeAsync(() => { if (!Detached) Settings.SavePanelWidths(menu, right); });
 
-    private bool narrowWindow;   // under the 1399px breakpoint: the right panel is hidden by the CSS, so it is not built
+    private bool narrowWindow;   // under the 1399px breakpoint (UiService.NarrowWindow); the right panel opens at any width
 
     [JSInvokable]
     public Task NarrowChanged(bool narrow) => InvokeAsync(() => { narrowWindow = narrow; Popups.SetNarrowWindow(narrow); StateHasChanged(); });

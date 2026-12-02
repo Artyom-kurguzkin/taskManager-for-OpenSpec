@@ -32,20 +32,13 @@ What is not off the shelf: there is no official .NET ACP SDK [25]; hiding `opens
 
 The panel replaces today's empty `aside.right-panel` in MainLayout. It is drawn as the owner drew it, with no extra frames:
 
-```
- ...panes...  |<-> | prompt text ............ [date/time]   |o|  <- strip: one dot per prompt;
-              |    | [event: created a task #wi250]  blue   |o|     hover = the prompt,
-              |    | [event: logged a note]          yellow |o|     click = jump,
-              |    | [event: logged a decision]      red    | |     double-click = expand
-              |    | [event: edited a file or used a tool]  | |
-              |    |  purple                                | |
-              |    | a normal reply, rendered as markdown   | |
-              |    |----------------- (drag: input height) -|-|
-              |    | input text                             | |
-              |    | attachments | model | mode | Settings  | |
-```
+![The chat panel: the column of prompt, event bubbles and reply, the prompt strip at the right edge, the input pane under a drag line, and the bottom bar](agent-chat-panel-acp-layout.excalidraw.svg)
 
-Read it like this: the `<->` on the left border is the existing `data-split="right"` splitter. The column holds the turns in order, and the strip is a thin column at the right edge. The input pane sits under a horizontal drag line, and the bottom bar is the last row.
+Read it like this: the grey bar on the panel's left border is the existing `data-split="right"` splitter. The column holds the turns in order, and the strip is a thin column at the right edge. The input pane sits under a horizontal drag line, and the bottom bar is the last row.
+
+How the parts connect for one prompt (sections 2.1, 2.2, 2.5 and 2.8 give the detail):
+
+![One prompt: the chat panel talks ACP to the adapter in the sandbox; the agent's board tool calls come back to the app's board tools, which write events the panel reads back as bubbles](agent-chat-panel-acp-runtime.excalidraw.svg)
 
 ### 2.1 The ACP client in the app
 
@@ -230,7 +223,11 @@ interface IAgentConnection : IAsyncDisposable
 - Hover shows a tooltip with the prompt's first 200 characters and its time. A click scrolls the column to that prompt.
 - A dot with a waiting permission or a failed turn has a mark.
 
-**Expanded overlay.** A double-click on the strip opens it over the column, the way the second drawing shows. It has no frame beyond the overlay's own edge. Top to bottom:
+**Expanded overlay.** A double-click on the strip opens it over the column, the way the second drawing shows. It has no frame beyond the overlay's own edge.
+
+![The overlay: select prompts, a draggable divider, event-type filters with a search box, and the list of chats](agent-chat-panel-acp-overlay.excalidraw.svg)
+
+Top to bottom:
 1. **"select prompts"**: the prompts of this chat with their times. A click toggles selection (highlighted), and a click with the context menu offers "jump".
 2. **A draggable divider** (horizontal, the same splitter as the input pane).
 3. **"filters": event type.** A picker with the kinds of 2.2: created a task, logged a note, logged a decision, other board events, edited a file or used a tool, replies.
@@ -365,4 +362,4 @@ Real-app checks use `tests/hidden-app.ps1` (`New-DemoRepo`, `Start-HiddenApp`, `
 
 - This plan, and [agent-chat-panel-acp-research-2026-12-01.md](agent-chat-panel-acp-research-2026-12-01.md) (sources A1-A38).
 - Inputs: [activegraph-acp-research-2026-12-01.md](activegraph-acp-research-2026-12-01.md), [board-from-event-log-2026-12-01.md](board-from-event-log-2026-12-01.md) (#wi246), [acp-dotnet-libraries-research-2026-12-01.md](acp-dotnet-libraries-research-2026-12-01.md) (written by another agent; it settles the library), C:\Users\artyo\Documents\5-mine\agent-sandbox.
-- No diagrams, by request: the layout sketch in section 2 mirrors the owner's wireframe.
+- Diagrams (excalidraw, each with its `.svg`): `agent-chat-panel-acp-layout.excalidraw` (the panel, mirroring the owner's wireframe), `agent-chat-panel-acp-runtime.excalidraw` (one prompt end to end), `agent-chat-panel-acp-overlay.excalidraw` (the expanded strip).

@@ -1,4 +1,4 @@
-<!-- repo-tasks-guide v19 plans=DevResources/plans attachments=local/task-tracking -->
+<!-- repo-tasks-guide v20 plans=DevResources/plans attachments=local/task-tracking -->
 # Repo Tasks: conventions for agents
 
 This repository's `openspec/` folder is shown and edited by the **Repo Tasks** app, a board of work items.
@@ -7,9 +7,9 @@ The app writes this file and refreshes it when it ships a newer version or the u
 
 ## 0. Use the `repo-tasks` tools when you have them
 
-The Repo Tasks app serves this board to agents over MCP (Model Context Protocol). The tools allocate ids under a lock, sign what they write, check test names and run the validator, so none of the hand rules below can be got wrong. **When they are loaded they are the only way to touch the board.** Never edit anything under `openspec/` by hand while they load: create, update, note and validate through them.
+The Repo Tasks app serves this board to agents over MCP (Model Context Protocol). The tools allocate ids under a lock, sign what they write, check test names and run the validator, so none of the hand rules below can be got wrong. **When they are loaded they are the only way to touch the board.** Never edit anything under `openspec/` by hand while they load: update, note, log and validate through them.
 
-**Are they loaded?** Look for the eight `board_*` tools in your tool list (a client may prefix them with the server name, `mcp__repo-tasks__board_list`), or call `board_list`. In a terminal, `claude mcp list` shows `repo-tasks` and whether it is connected. If they answer, go to "Use them" below.
+**Are they loaded?** Look for the seven `board_*` tools in your tool list (a client may prefix them with the server name, `mcp__repo-tasks__board_list`), or call `board_list`. In a terminal, `claude mcp list` shows `repo-tasks` and whether it is connected. If they answer, go to "Use them" below.
 
 **Turn them on** when they are not loaded. Add this entry to `.mcp.json` at the repository root (or merge it into the `mcpServers` you already have), then restart the session or approve the server when the client asks:
 
@@ -18,7 +18,7 @@ The Repo Tasks app serves this board to agents over MCP (Model Context Protocol)
   "mcpServers": {
     "repo-tasks": {
       "type": "stdio",
-      "command": "C:/Users/artyo/Documents/5-mine/repo-task-manager/TaskManager/bin/Debug/net10.0/TaskManager.exe",
+      "command": "C:/Users/artyo/Documents/5-mine/repo-task-manager/dist/TaskManager.exe",
       "args": ["--mcp"],
       "env": { "RTM_AGENT": "Claude" }
     }
@@ -26,8 +26,8 @@ The Repo Tasks app serves this board to agents over MCP (Model Context Protocol)
 }
 ```
 
-- That path is the Repo Tasks exe **on the machine that wrote this file**; it is not the same on another machine. A `.mcp.json` that is committed can name an override: `"command": "${RTM_APP:-C:/Users/artyo/Documents/5-mine/repo-task-manager/TaskManager/bin/Debug/net10.0/TaskManager.exe}"` runs the exe that the `RTM_APP` environment variable names, and this one otherwise.
-- The same in one command: `claude mcp add repo-tasks -- C:/Users/artyo/Documents/5-mine/repo-task-manager/TaskManager/bin/Debug/net10.0/TaskManager.exe --mcp` (add `--scope project` to write `.mcp.json`, and `--env RTM_AGENT=<your name>` before the name to sign as yourself).
+- That path is the Repo Tasks exe **on the machine that wrote this file**; it is not the same on another machine. A `.mcp.json` that is committed can name an override: `"command": "${RTM_APP:-C:/Users/artyo/Documents/5-mine/repo-task-manager/dist/TaskManager.exe}"` runs the exe that the `RTM_APP` environment variable names, and this one otherwise.
+- The same in one command: `claude mcp add repo-tasks -- C:/Users/artyo/Documents/5-mine/repo-task-manager/dist/TaskManager.exe --mcp` (add `--scope project` to write `.mcp.json`, and `--env RTM_AGENT=<your name>` before the name to sign as yourself).
 - `RTM_AGENT` is the name the tools sign with (section 1); a tool's `agent` argument overrides it.
 - The app's server runs while the app is open; the stdio entry only connects to it, so the user has to open the app first (a tool call made while it is closed returns an error saying so). The app serves agents itself, in its own process (there is no separate server to start). A client that only speaks HTTP: point it at `http://127.0.0.1:7431/mcp` while the app is open, with the header `Authorization: Bearer <token>`, where the token is the content of the file `%LOCALAPPDATA%/RepoTaskManager/token` (created on first use, yours alone: never commit or paste it).
 
@@ -36,21 +36,21 @@ The Repo Tasks app serves this board to agents over MCP (Model Context Protocol)
 - `board_list`: the work items, filtered by status, feature, label, contributor, text, or `ready` (not blocked, not started); concise rows with id, title, status and `revision`.
 - `board_get`: one item in full: description, subtasks with their numbers, notes, delta specs, linked tests (passing or failing in the latest results) and commits, what it depends on and blocks, and its `revision`.
 - `board_features`: the features (capabilities under `openspec/specs/` plus the ones named in `config.yaml`) with their open items; read it before you pick the feature of a new item.
-- `board_create`: a new work item (section 3 done for you): title, why, what changes, feature, status, plan, `dependsOn`, grouped subtasks, delta specs. It takes the next id under the lock, signs it, validates it and returns the id.
-- `board_update`: change status, priority, label, feature, dates, plan, dependencies, contributors, description, tests, commits, subtasks (tick, add) and specs of an item.
+- `board_update`: change the priority, label, feature, dates, plan, dependencies, contributors, description, tests, commits, subtasks (tick, add) and specs of the item you work in. Not its status: the owner moves items.
 - `board_note`: add a change-log note to an item (title, body, links, commits, attachments); it takes the next note id and signs it.
+- `board_log`: one short progress event on an item's worklog (see "Log as you go").
 - `board_validate`: the OpenSpec validator (`--strict`) plus the app's own warnings (duplicate ids, wrong statuses, test names not in the results), for one item or every open one.
 
-The order is `board_create` (or `board_get` for an item that exists) → `board_update` while you work → `board_note` when a piece of work lands → `board_validate` before you stop. Rules for the calls:
+The order is `board_get` the item you were given → `board_update` while you work → `board_note` when a piece of work lands → `board_validate` before you stop. Rules for the calls:
 
 - Pass the `revision` that `board_get` returned into `board_update` and `board_note`; if the item changed since, the call is refused with the current revision, so read again and retry. Without one the write goes through unchecked.
-- Set `In Progress` when you start and `In Review` when you are done. **Never set `Completed`**: the tools refuse it, because the user archives from the app.
+- **The owner creates work items and moves them between statuses**; you work inside the item you were given and keep its feed. When you think it should move (for example, the work is done) or that a new item is needed, ask the owner: say so in your reply and, where useful, in a `board_note`. The tools do neither, and you never do it by hand either.
 - Update every open item your work touches, not only the one you were given (section 2 says which), and write `#wi<id>` / `#n<id>` links in the text.
 - An error message says what to fix; fix that and call again.
 
 **Looking through items.** When you are asked to look through the In Progress items (or any set of items), `board_get` each in detailed format and read its worklog, not only its description: the notes, decisions and events added since you last looked are part of the brief; say what is new before acting.
 
-**Log as you go.** An item's page shows its worklog: its notes and a log of events, newest first. Status changes, links (commits, tests, `docs`, dependencies) and ticked subtasks are logged for you, under your name, whenever you use these tools, so do not write a note to say them. The supervisor and every subagent write one short `board_note` per event while the work is in progress, not one summary at the end. Two sentences each, for:
+**Log as you go.** An item's page shows its worklog: its notes and a log of events, newest first. Links (commits, tests, `docs`, dependencies) and ticked subtasks are logged for you, under your name, whenever you use these tools, so do not write a note to say them. The supervisor and every subagent write one short `board_note` per event while the work is in progress, not one summary at the end. Two sentences each, for:
 
 - chunk started: what and where;
 - tests red: which ones;
@@ -59,7 +59,7 @@ The order is `board_create` (or `board_get` for an item that exists) → `board_
 - chunk finished: the `Passed!` line;
 - integration done.
 
-A subagent in a worktree passes `repo` = the main repository's path, so its entries land there and not in its copy, and its own name as `agent`. An event (`ran the suite: 525 passed`) goes in `board_log`: multi-line text up to 4,000 characters and an optional `kind` from the event standard (started, found, decision, tests-red, tests-green, verified, blocked, done; the worklog labels it), no note file and no revision, one-line answer; longer text becomes a note by the same call. `board_update`'s `note` writes the hand-off note in the same call as the status, tests and commits. `title` is optional (the first line of the body is used); link documents with `board_update`'s `docs` (repo-relative paths).
+A subagent in a worktree passes `repo` = the main repository's path, so its entries land there and not in its copy, and its own name as `agent`. An event (`ran the suite: 525 passed`) goes in `board_log`: multi-line text up to 4,000 characters and an optional `kind` from the event standard (started, found, decision, tests-red, tests-green, verified, blocked, done; the worklog labels it), no note file and no revision, one-line answer; longer text becomes a note by the same call. `board_update`'s `note` writes the hand-off note in the same call as the subtasks, tests and commits. `title` is optional (the first line of the body is used); link documents with `board_update`'s `docs` (repo-relative paths).
 
 **Decisions.** Record each decision as its own decision note: `board_note` with `kind: "decision"` (by hand: `kind: decision` in the note's frontmatter). Keep it clear and brief: line one what was decided, line two why, at most a third line with what it rules out. The app emphasises decision notes in the worklog. For example:
 
@@ -74,7 +74,7 @@ board_note(id: 142, kind: "decision",
 
 1. **Research** how similar problems are solved in the industry before designing; note the sources.
 2. **Write a plan** in `DevResources/plans/<title-slug>-<yyyy-MM-dd>.md`: why, what others do, decisions, the chunks below, how it will be verified. Each decision of the plan also goes to the worklog as a decision note (section 0), one per decision. Link it from the work item with `x-rtm.plan: DevResources/plans/<file>.md`; the app opens it from the item page.
-3. **Split** the work into discrete chunks that can each be tested on their own (a unit test and a black-box check), as subtasks in `tasks.md` or as dependent work items (`x-rtm.dependsOn`).
+3. **Split** the work into discrete chunks that can each be tested on their own (a unit test and a black-box check), as subtasks of the item you were given. When a chunk needs a work item of its own, ask the owner to create it.
 4. **Delegate** the chunks to cheaper models, each in its own git worktree so they never edit the same files. Keep the design decisions in the coordinating session. **Poll them** every few minutes (the worktree's `git status`) and ask a silent one for its status: completion notices get lost.
 5. When they come back, **verify** each chunk, merge it into the current branch and run the whole test suite for integration.
 6. **Update the board** (section 2) as you go, and leave the result **uncommitted** in the working tree for the user's review. Never commit unless the user asked.
@@ -90,8 +90,7 @@ The app flags work done by an agent until the user has looked at it. So every ti
   Never write `reviewedAt`: only the user does, by clicking the chip in the app.
 - **Note** (`notes/n<N>.md`): `by: <your name>` plus the same two keys in its frontmatter.
 - **Subtask** (a `tasks.md` checkbox): end the line with `<!-- agent: <your name> -->`.
-- When you **create** a work item or subtask, also add your name to its `contributors` (people and agents who did the work), e.g. `contributors: [artyom, Claude]`.
-- `contributors` are who did the work, people and agents. Add yourself when you create something; do not add yourself for a small edit of someone else's item.
+- `contributors` are who did the work, people and agents, e.g. `contributors: [artyom, Claude]`. Add yourself when you did a real part of an item's work; not for a small edit.
 
 ```yaml
 x-rtm:
@@ -134,22 +133,20 @@ When work lands, update **every** open work item it touches: the one you worked 
 - **Attachments** on a note: `attachments: [<path or URL>, …]` in its frontmatter. Files go under `local/task-tracking/wi<item>/n<note>/`; that folder is gitignored (the app adds it), so put nothing there that others need. Links are plain `https://` URLs.
 - **Subtasks**: tick what you finished (`- [x]`), add what you found out is still needed (signed, see 1).
 - **Spec and tasks text** of those items, where you changed the behaviour they describe.
-- **Status** and **dates**: set `status` to where the work is; `x-rtm.started: yyyy-MM-dd` is the day work began (the app stamps it on the first move to In Progress), `x-rtm.due: yyyy-MM-dd` the due day, `x-rtm.moved: yyyy-MM-dd` the day it last moved to its status (the app stamps it on creation and on every status change; set it yourself only when you change `status` in the file).
+- **Status** is the owner's: never change `status` or `moved`. When you think the item should move, ask the owner (section 0). **Dates**: `x-rtm.started: yyyy-MM-dd` is the day work began, `x-rtm.due: yyyy-MM-dd` the due day.
 
 ### Keep the worklog current by hand
 
 The `board_*` tools do this for you; when you edit files, you do it yourself. The worklog of an item is its notes plus `events.log` in the change folder (`openspec/changes/<folder>/events.log`, beside `.openspec.yaml`): one line per thing that happened, appended in time order. `events.log` must be tracked by git (commit it with the change): the app adds `!openspec/**/events.log` to `.gitignore` when a rule such as `*.log` would ignore it.
 
 ```
-yyyy-MM-ddTHH:mm:ss | <who> | <kind> | <text>
-2026-11-09T10:15:00 | Claude | status | Planned -> In Progress
-2026-11-09T10:40:00 | Claude | subtask-done | 1.1 Count requests per API key
+yyyy-MM-ddTHH:mm:sszzz | <who> | <kind> | <text>
+2026-11-09T10:15:00+11:00 | Claude | subtask-added | 1.2 Refuse the 101st
+2026-11-09T10:40:00+11:00 | Claude | subtask-done | 1.1 Count requests per API key
 ```
 
-- **Append, never rewrite**: add your lines at the end, keep every line that is there, and keep the order by time. `<who>` is your agent name (section 1), never the user's. Local time, to the second; one line each, no ` | ` in the text.
+- **Append, never rewrite**: add your lines at the end, keep every line that is there, and keep the order by time. `<who>` is your agent name (section 1), never the user's. Local time to the second, with its offset from UTC (`+11:00`; lines without one are read as this computer's time); one line each, no ` | ` in the text.
 - Log what you change, with these kinds and texts:
-  - `created`: the title (when you create the item).
-  - `status`: `Old -> New`, e.g. `Planned -> In Progress`.
   - `commit-linked` / `commit-unlinked`: the commit hash, when you add or remove it in `x-rtm.commits`.
   - `test-linked` / `test-unlinked`: `Suite / Test`, when you add or remove it in `x-rtm.tests`.
   - `doc-linked` / `doc-unlinked`: the repo-relative path, when you add or remove it in `x-rtm.docs`.
@@ -161,29 +158,30 @@ yyyy-MM-ddTHH:mm:ss | <who> | <kind> | <text>
   - `plan-linked` / `plan-unlinked`: the repo-relative path of the plan.
   - `description-edited`: `proposal.md`.
   - `attachment-added`: `n<note>: <file>`, e.g. `n44: screenshot.png`.
-  - `merged-from`: on the item that survives a merge, one line per item merged into it, `#wi<id> <its title>`.
+  - `spec-removed`: `specs/<capability>/spec.md`, when you delete a delta spec; `spec-moved`: `specs/<old> -> specs/<new>`, when you rename a feature's spec folder. Without the line, a sync takes the missing file for an accident and puts it back.
+  - `attachment-removed`: `n<note>: <file>`, when you take an attachment off a note (same reason).
+  - `sync`: written by the app's sync, never by you: what it put back or followed on its own, e.g. `put back tasks.md: it was missing on this computer and nothing says it was removed on purpose`.
 - Linked documents are `x-rtm.docs: [<path>, …]` in the `x-rtm:` block: repo-relative paths, on one line.
 - What the log cannot say, a command you ran and what came back, a decision, a blocker, the result of a chunk of work, goes in a note (section 2), one short note per event, as you go.
 
-## 3. Create a work item
+## 3. What a work item holds
 
-**Work item or subtask?** A work item is one result that can be finished and archived on its own; it is one card on the board. A subtask is a step towards that result. So when you are asked to add tasks, or your plan has several milestones or deliverables, each one is its own work item, not a group of subtasks inside one item: an item with more than about ten subtasks should be several items. An item that has to wait for another lists it, `dependsOn: [<id>]`, and has `status: Blocked`.
+**The owner creates work items; you never do**, with the tools or by hand. When you think one is needed, ask the owner to create it. A work item is one result that can be finished and archived on its own; a subtask is a step towards it. So when your work turns out to hold several deliverables, or the item you work in would need more than about ten subtasks, ask the owner to split it; the steps of your own item you add as subtasks. This section says what an item's files hold, so you can keep the one you work in valid.
 
-A work item is one folder, `openspec/changes/<folder>/`, holding the files of the example below. Write them yourself, step by step; do not copy another item's folder.
+A work item is one folder, `openspec/changes/<folder>/`, holding the files of the example below:
 
-1. **Folder name**: a short kebab-case name from the title (`rate-limit-the-api`). It must be new: not a folder under `openspec/changes/`, and not one under `openspec/changes/archive/` either (ignore the `yyyy-MM-dd-` prefix there). If it is taken, add `-2`.
-2. **Number**: `x-rtm.id` is the highest `id` in every `.openspec.yaml` under `openspec/changes/`, archived ones included, plus 1. Read them when you write the file, not earlier (section 5).
-3. **Feature**: one per item, the capability the work belongs to. The features that exist are the folders under `openspec/specs/` (`features: [billing]`, nested: `[functional/banking]`) and the names under `x-rtm.features` in `openspec/config.yaml` (features with no spec yet). Use one of those when it fits. The item's delta spec (step 5) goes under that same name, `specs/<feature>/spec.md`, never under another one. Make up a new kebab-case name only for a capability that is really new, and use it in both places.
-4. **Status**: `Backlog` or `Planned` for work not started; `In Progress` with `started: <today>` when you are doing it now. `label` is `bug`, `feature`, `enhancement`, or left out.
-5. **Specs or not**: when the work changes what the product does, write a delta spec (below). When it does not (a refactoring, a chore), write no `specs/` folder and put `skip_specs: true` on the line after `schema:`; without one of the two the item is invalid.
-6. **Links**: what the item points to is a key in its `x-rtm:` block, each on one line. Leave out what you do not have.
+1. **Number**: `x-rtm.id`, unique across all items, archived ones included. The owner's: never change it.
+2. **Feature**: one per item, the capability the work belongs to: a folder under `openspec/specs/` (`features: [billing]`, nested: `[functional/banking]`) or a name under `x-rtm.features` in `openspec/config.yaml`. The item's delta spec goes under that same name, `specs/<feature>/spec.md`, never under another one.
+3. **Status**: the owner's (section 2). `label` is `bug`, `feature`, `enhancement`, or left out.
+4. **Specs or not**: when the work changes what the product does, the item has a delta spec (below). When it does not (a refactoring, a chore), it has no `specs/` folder and `skip_specs: true` on the line after `schema:`; without one of the two the item is invalid.
+5. **Links**: what the item points to is a key in its `x-rtm:` block, each on one line.
    - `plan: DevResources/plans/<title-slug>-<yyyy-MM-dd>.md`: the plan you wrote for the item (section 0a), as a path from the repository root. Write the file first; the item page opens it.
    - `dependsOn: [<id>, …]`: the items this one waits for.
    - `tests: [{suite: <test class>, test: "<test display name>"}]`: the tests that prove the work, and `commits: [<7-char hash>, …]`: the commits that made it (section 2 has the rules for both).
    - `started: yyyy-MM-dd` and `due: yyyy-MM-dd`.
    - In any text of the item, write `#wi<id>` for another item and `#n<id>` for a note.
    - Anything longer, and files and web links, go in a note of the item, `notes/n<id>.md`, with `links:`, `commits:` and `attachments:` in its frontmatter (section 2).
-7. **Sign it** (section 1) and **validate** it (section 4) before you stop.
+6. **Sign** what you change (section 1) and **validate** the item (section 4) before you stop.
 
 A complete, valid item:
 
@@ -250,12 +248,12 @@ The API SHALL refuse a key's requests beyond 100 in one minute with status 429.
 
 - Validate before you stop: `npx -y @fission-ai/openspec@1.14.3 validate <change-name> --strict`.
 - A wrong heading (section 3) or a MODIFIED block that lacks a scenario the main spec has since gained makes the item invalid. The app repairs both when the user completes the item, but until then every reader of the item sees it wrong: get it right when you write it.
-- Statuses: Backlog, Planned, Confirmed, In Progress, Blocked, In Review, Completed unless the project lists its own under `x-rtm.statuses` in `openspec/config.yaml` (Backlog, In Progress and Completed are always there; the tools' error names the project's list). `Completed` means archived: archive with the OpenSpec CLI (`openspec archive <change-name> --yes`), never set it by hand.
+- Statuses are the owner's: they move items between them and archive them (`Completed`) from the app. Never change an item's `status`.
 - Keep `x-rtm` keys, comments and formatting you did not change. Lists stay on one line: `features: [a, b]`. A work item has one feature.
 - Quote a value that contains `:` or `#`, or that starts with a special character (`-`, `*`, `&`, `!`, `[`, `{`, `"`, `'`, `%`, `@`), or that is `yes`, `no`, `null` or a number: `title: "Fix: the thing"`. An unquoted one is not valid YAML; the app reads the common cases as text and quotes them on its next save, but the OpenSpec CLI does not.
 - Subtasks keep their `1.1`, `1.2`… numbers; add new ones at the end of their group.
 
 ## 5. Numbers
 
-- A work item's `x-rtm.id` is unique: use the highest `id` across **all** `.openspec.yaml` files, archived ones included, plus 1. The user creates and merges items at the same time, so compute it when you write, not earlier.
+- Work items and their numbers are the owner's: never create, merge or renumber one. A note's `id` is the highest across all notes plus 1 (section 2), computed when you write it.
 - Refer to work items as `#wi<id>` and notes as `#n<id>`.

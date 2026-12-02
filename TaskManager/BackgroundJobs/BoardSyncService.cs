@@ -655,6 +655,7 @@ public sealed class BoardSyncService : IDisposable
             runs.AddOrUpdate(key, 1, (_, n) => n + 1);
             if (report.Message is { Length: > 0 } message) report = report with { Message = settings.Scrub(root, message) };   // a key id is only ever shown as its last four characters
             SyncReport? attachments = report.Outcome is SyncOutcome.Synced or SyncOutcome.NothingToDo ? await SyncAttachments(l, storage) : null;   // after a board sync that did not fail or pause
+            if (report.Outcome is SyncOutcome.Synced or SyncOutcome.NothingToDo) await SyncChats(l, storage);   // #wi247: the agent chats, whole files, after the attachments
             if (report.Outcome is SyncOutcome.Synced or SyncOutcome.NothingToDo) ReplayStatusEvents(l);   // after the items: a status an item arrived with is on the list
             if (report.Outcome is SyncOutcome.Synced or SyncOutcome.NothingToDo) ReplayBoard(l, report);  // then every item's log and the project's: the files say what the events say
             Handle(l, report, sent, attachments, attachmentsRan: report.Outcome is SyncOutcome.Synced or SyncOutcome.NothingToDo);
@@ -953,6 +954,26 @@ public sealed class BoardSyncService : IDisposable
         if (report.Message is { Length: > 0 } message) report = report with { Message = settings.Scrub(root, message) };
         return report;
     }
+
+    // ── the agent chats (#wi247): a third sync beside the board's and the attachments', into the same storage under "chats/" ──
+
+    /// <summary>
+    /// Syncs the project's chats folder (<see cref="BoardStorageSettings.ChatsFolder"/>) whole-file, through the storage the board sync just used. A chat is written by one computer only, so there is never a merge;
+    /// the others receive it read-only. Nothing is made or written to the storage for a project with no chats yet. Chats have no line in the state or toasts: a failure waits for the next pass.
+    /// </summary>
+    private async Task SyncChats(Link l, IBoardStorage storage)
+    {
+        string dir = settings.ChatsFolder(l.Root), state = settings.ChatsStateFolder(l.Root);
+        IBoardStorage view = BoardSyncApi.Under(storage, ChatsPrefix);
+        try
+        {
+            if (!Directory.Exists(dir) && (File.Exists(Path.Combine(state, "state.json")) || await view.Get("manifest.json") is null)) return;   // as the attachments: no folder and nothing to bring or to guard
+            await Engine(new SyncOptions(dir, state, view, settings.DeviceId(), setup.UtcNow, null, null, WholeFilesOnly: true, SettleWindow: setup.SettleWindow));
+        }
+        catch (BoardStorageException) { }
+    }
+
+    private const string ChatsPrefix = "chats";
 
     // ── the attachments folder is a project setting: it can change under this computer ──
 

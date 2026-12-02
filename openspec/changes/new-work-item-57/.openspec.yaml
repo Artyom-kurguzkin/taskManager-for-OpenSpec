@@ -1,0 +1,14 @@
+schema: spec-driven
+created: 2026-12-02
+x-rtm:
+  id: 248
+  title: 'MCP: agents cannot move or create work items'
+  status: In Progress
+  priority: high
+  contributors: [Artyom-kurguzkin]
+  features: [integration-with-agents]
+  label: bug
+  started: 2026-12-02
+  moved: 2026-12-02
+  agentBy: Claude
+  agentAt: 2026-12-02T11:03:40

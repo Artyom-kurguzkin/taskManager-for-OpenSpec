@@ -22,7 +22,7 @@ using WorkItems.PublicDTOs;
 namespace TaskManager.Mcp;
 
 /// <summary>
-/// The board as eight tools over the module facades, split by what they do: <c>BoardTools.Read.cs</c> (list, get, features), <c>BoardTools.Write.cs</c> (create, update, note, log) and here validate with the plumbing.
+/// The board as seven tools over the module facades, split by what they do: <c>BoardTools.Read.cs</c> (list, get, features), <c>BoardTools.Write.cs</c> (update, note, log) and here validate with the plumbing.
 /// Every call resolves its repository, takes the one global lock, works in that repository (a scope of this call, nothing process-wide changes) and, when it wrote, tells the host.
 /// </summary>
 [McpServerToolType]
@@ -76,7 +76,7 @@ public sealed partial class BoardTools(BoardHost? host = null)
         {
             // The call's own repository, repository history and actor: nothing process-wide changes, so the app that hosts this server keeps its active project and signs its edits as the user.
             // The repository is a guest unless the app has it open: it is never added to the open set (the tabs).
-            using IDisposable repository = OpenSpecStoreApi.InRepo(root), history = GitHistoryApi.InRepo(root), actor = WorkItemsApi.ActingAs("Board tools");
+            using IDisposable repository = OpenSpecStoreApi.InRepo(root), history = GitHistoryApi.InRepo(root), actor = WorkItemsApi.ActingAs("Board tools"), via = WorkItemsApi.Via(BoardMcp.ViaOf(BoardMcp.Session.Value));
             // What this call read is its own: the window keeps what it read, so an edit made there on an older read still finds that the file changed (see OpenSpecStoreApi.AsCaller).
             using IDisposable seen = OpenSpecStoreApi.AsCaller();
             int listed = OpenSpecStoreApi.Listings;   // not a blanket re-read: one listing compared to the held stamps, only what differs is read again, and none at all within 2 s of the last look

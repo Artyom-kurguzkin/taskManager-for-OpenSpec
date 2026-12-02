@@ -146,6 +146,7 @@
         public int? From;            // an event a merge carried over from that work item
         public string? Unlink;       // "commit:abc1234", "test:Suite / Test" or "doc:path" when a Shift-click may unlink it
         public bool Linked;          // a link event whose link still stands
+        public string? EventId;      // a JSON event's id: the chat's "Open within work item's feed" finds the row by it (#wi247 C4)
     }
 
     private sealed record Day(DateTime Date, List<Row> Rows);
@@ -191,6 +192,7 @@
             JumpToDescription: () => Later(JumpToDescription));
         Popups.OpenWorklog(actions, Pane);
         Popups.WorklogChanged += OnFilters;
+        Popups.FeedEntryAsked += OnFeedEntryAsked;
     }
 
     private WorklogActions actions = default!;
@@ -199,18 +201,35 @@
     [CascadingParameter] public Pane? Pane { get; set; }
 
     private int? handledFocus, flashNote;   // the note FocusNote last opened, and the entry marked with the "flash" class (its fade is CSS: nothing here waits or times)
+    private string? flashEvent;             // or the JSON event marked so, by its id (the chat's "Open within work item's feed", #wi247 C4)
     private bool scrollToNote;
 
     protected override void OnParametersSet()
     {
         base.OnParametersSet();
+        TakeFeedEntry();
         if (FocusNote is not int id || id == handledFocus) return;
         handledFocus = id;
         if (notes.FirstOrDefault(n => n.Id == id) is not Note n) return;   // gone meanwhile: nothing to show
         folded.Remove(n.Created.Date);
-        (flashNote, scrollToNote) = (id, true);
+        (flashNote, flashEvent, scrollToNote) = (id, null, true);
         feedVersion++;
     }
+
+    /// <summary>The chat asked to open this item at one entry (<see cref="UiService.OpenInFeed"/>): its day unfolds, the feed scrolls to it and the entry flashes. Only in the active pane. False when nothing was asked.</summary>
+    private bool TakeFeedEntry()
+    {
+        if (Pane is not null && Pane != Popups.Panes.Active) return false;
+        if (Popups.TakeFeedEntry(Item.Id) is not { } wanted) return false;
+        // a note-added event shows as its note; any other JSON event as its own row
+        Row? row = days.SelectMany(d => d.Rows).FirstOrDefault(r => wanted.Note is int note ? r.Note is not null && r.Note.Id == note : r.EventId is not null && r.EventId == wanted.EventId);
+        if (row?.At is DateTime at) folded.Remove(at.Date);
+        (flashNote, flashEvent, scrollToNote) = (row?.Note?.Id, row?.Note is null ? row?.EventId : null, row is not null);
+        feedVersion++;
+        return true;
+    }
+
+    private void OnFeedEntryAsked() => InvokeAsync(() => { if (TakeFeedEntry()) StateHasChanged(); });
 
     private void OnFilters()
     {
@@ -310,7 +329,7 @@
         {
             int i = entry.EventIndex;
             WorkItemEvent e = events[i];
-            Row r = new() { Key = $"e{i}", Kind = e.Kind, At = e.At, By = e.By, Text = e.Text, From = e.From, Order = entry.Order };
+            Row r = new() { Key = $"e{i}", Kind = e.Kind, At = e.At, By = e.By, Text = e.Text, From = e.From, Order = entry.Order, EventId = e.Id };
             string? what = e.Kind switch
             {
                 "commit-linked" when commits.Any(h => SameHash(h, e.Text)) => "commit",
@@ -425,7 +444,7 @@
         }
     </text>;
 
-    private RenderFragment Line(Row r) => @<article class="wk-e @(r.Note is not null ? "wk-note " + NoteClass(r.Note) : Choices(r).Count > 0 ? "wk-ev hov" : "wk-ev") @(r.Note is null && r.Kind == "decision" ? "wk-decision" : null) @(r.Note is not null && r.Note.Id == flashNote ? "flash" : null)" data-note="@r.Note?.Id" data-kind="@(r.Note is not null ? NoteName(r.Note) : r.Kind)" tabindex="0" data-sk="@(Choices(r).Count == 0 ? null : "")"
+    private RenderFragment Line(Row r) => @<article class="wk-e @(r.Note is not null ? "wk-note " + NoteClass(r.Note) : Choices(r).Count > 0 ? "wk-ev hov" : "wk-ev") @(r.Note is null && r.Kind == "decision" ? "wk-decision" : null) @((r.Note is not null && r.Note.Id == flashNote) || (r.Note is null && r.EventId is not null && r.EventId == flashEvent) ? "flash" : null)" data-note="@r.Note?.Id" data-event="@(r.Note is null ? r.EventId : null)" data-kind="@(r.Note is not null ? NoteName(r.Note) : r.Kind)" tabindex="0" data-sk="@(Choices(r).Count == 0 ? null : "")"
                  title="@(r.Note is not null ? "Shift-click to edit or convert" : r.Unlink is not null ? "Shift-click to unlink" : Choices(r).Count > 0 ? "Shift-click to convert" : null)" @onkeydown="e => EntryKey(e, r)">
         <span class="wk-mark" aria-hidden="true"></span>
         <div class="wk-main">
@@ -748,10 +767,10 @@
     {
         try
         {
-            if (scrollToNote && flashNote is int shown)
+            if (scrollToNote && (flashEvent is string ev ? $".wk-e[data-event='{ev}']" : flashNote is int shown ? $".wk-e[data-note='{shown}']" : null) is string target)
             {
                 scrollToNote = false;
-                await Js.InvokeVoidAsync("rtm.scrollToDay", $".wk-e[data-note='{shown}']");
+                await Js.InvokeVoidAsync("rtm.scrollToDay", target);
             }
             // a clipboard image goes to the editor open now: a note takes it as an attachment, the description as a link at the caret
             string want = editDesc ? "desc" : editId is not null ? "note" : "";
@@ -1051,6 +1070,7 @@
     {
         base.Dispose();
         Popups.WorklogChanged -= OnFilters;
+        Popups.FeedEntryAsked -= OnFeedEntryAsked;
         if (actions is not null) Popups.CloseWorklog(actions);   // the side menu's Worklog block goes
         Popups.ClearOutline(this);
         SaveEdit(leaving: true);   // leaving the view with the editor open keeps what was typed (no page left to draw first)

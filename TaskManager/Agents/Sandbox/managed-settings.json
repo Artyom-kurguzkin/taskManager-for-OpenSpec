@@ -1,0 +1,12 @@
+{
+  "permissions": {
+    "defaultMode": "bypassPermissions",
+    "allow": ["Bash", "PowerShell", "Edit", "WebSearch", "mcp__mcp-gateway__*"],
+    "ask": ["WebFetch"],
+    "deny": ["Bash(git push *)", "Bash(git * push *)", "PowerShell(git push *)", "PowerShell(git * push *)"]
+  },
+  "env": {
+    "CLAUDE_CODE_USE_POWERSHELL_TOOL": "1",
+    "DISABLE_AUTOUPDATER": "1"
+  }
+}

@@ -8,6 +8,7 @@ using GitHistory.PublicDTOs;
 using LinkedTestRuns;
 using LinkedTestRuns.PublicDTOs;
 using ModelContextProtocol;
+using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
 using Notes;
 using Notes.PublicDTOs;
@@ -22,45 +23,15 @@ public sealed partial class BoardTools
 {
     // ── Writes ──
 
-    [McpServerTool(Name = "board_create", Destructive = false, Idempotent = false, UseStructuredContent = true)]
-    [Description("Create a work item (one deliverable; its steps are subtasks); returns the id, folder and the validator's output.")]
-    public Task<CreateResult> BoardCreate(
-        [Description("Short title.")] string title,
-        [Description("The problem or opportunity, 50 to 1000 characters.")] string why,
-        [Description("What changes, markdown, usually bullets.")] string whatChanges,
-        [Description("Feature path (see board_features), one per item.")] string? feature = null,
-        [Description("bug, feature or enhancement.")] string? label = null,
-        [Description("Backlog (default), Planned, Confirmed, In Progress or another project status.")] string status = "Backlog",
-        [Description("high or low (default low).")] string? priority = null,
-        [Description("Repo-relative path of your plan file in the plans folder.")] string? plan = null,
-        [Description("Ids of the items this one waits for.")] int[]? dependsOn = null,
-        [Description("The steps, each with an optional group heading.")] SubtaskInput[]? subtasks = null,
-        [Description("Delta specs: capability path to markdown.")] Dictionary<string, string>? specs = null,
-        [Description("Change folder name, kebab-case, not taken yet (default: the first words of the title).")] string? folder = null,
-        [Description(AgentHelp)] string? agent = null,
-        [Description(RepoHelp)] string? repo = null) =>
-        Run(repo, _ =>
-        {
-            string who = AgentName(agent);
-            ActAs(who);
-            CreatedWorkItem made = WorkItemsApi.CreateFromBrief(new NewWorkItem(
-                title, why, whatChanges, feature, label, status, priority, plan, dependsOn,
-                subtasks?.Select(s => new NewSubtask(s.Text ?? "", s.Group, s.Done == true)).ToList(),
-                specs, folder), who);
-            if (!made.Success) throw new McpException(made.Message);
-            List<string> warnings = [.. made.Warnings];
-            if (!string.IsNullOrWhiteSpace(plan) && NotesApi.PlanFolderWarning(plan) is string planWarning) warnings.Add(planWarning);
-            WorkItem item = Item(made.Id);
-            return new CreateResult(made.Id, item.Folder, made.Valid, made.Validation, warnings, RevisionOf(item));
-        });
+    /// <summary>What an agent that sends board_update a <c>status</c> is told (#wi248: the owner moves items).</summary>
+    internal const string StatusIsTheOwners = "An agent cannot change a work item's status: the owner moves items between lanes (for example from In Progress to In Review). Nothing was changed. Leave `status` out and send the rest again; when you think the item should move, ask the owner, in your reply and, if useful, in a board_note.";
 
     [McpServerTool(Name = "board_update", Destructive = false, Idempotent = true, UseStructuredContent = true)]
-    [Description("Change a work item: only the fields you pass change; returns what was applied, warnings and the new revision.")]
+    [Description("Change the work item you work in: only the fields you pass change; returns what was applied, warnings and the new revision. Its status is the owner's: say in your reply when you think it should move.")]
     public Task<UpdateResult> BoardUpdate(
         [Description("The work item number.")] int id,
         [Description(RevisionHelp)] string? revision = null,
         [Description("New title.")] string? title = null,
-        [Description("A status, not Completed.")] string? status = null,
         [Description("high or low.")] string? priority = null,
         [Description("bug, feature or enhancement; empty removes it.")] string? label = null,
         [Description("Move to this feature path; empty removes it.")] string? feature = null,
@@ -85,14 +56,16 @@ public sealed partial class BoardTools
         [Description("Subtask edits (see the instructions).")] SubtaskInput[]? subtasks = null,
         [Description("Delta specs by capability: markdown writes, null deletes.")] Dictionary<string, string?>? specs = null,
         [Description(AgentHelp)] string? agent = null,
-        [Description(RepoHelp)] string? repo = null) =>
+        [Description(RepoHelp)] string? repo = null,
+        RequestContext<CallToolRequestParams>? call = null) =>
         Run(repo, _ =>
         {
+            // the parameter is gone; a client that still sends it (an older schema remembered) is told, not ignored, and nothing is written
+            if (call?.Params?.Arguments?.ContainsKey("status") == true) throw new McpException(StatusIsTheOwners);
             string who = AgentName(agent);
             ActAs(who);
             WorkItem item = Item(id);
             if (WorkItemsApi.CheckRevision(id, revision) is (false, string stale)) throw new McpException(stale);
-            if (status is not null) Refuse(WorkItemsApi.CheckAgentStatus(status));
             Refuse(WorkItemsApi.CheckPriority(priority));
             Refuse(WorkItemsApi.CheckLabel(label));
             DateOnly? startedDay = Day(started, "started"), dueDay = Day(due, "due");
@@ -122,7 +95,6 @@ public sealed partial class BoardTools
                 applied.Add(name);
             }
 
-            if (status is not null && status != item.Status) Step($"status {status}", WorkItemsApi.SetStatus(id, status));
             if (title is not null) Step("title", WorkItemsApi.SetTitle(id, title));
             if (priority is not null) Step("priority", WorkItemsApi.SetPriority(id, priority));
             if (label is not null) Step("label", WorkItemsApi.SetLabel(id, label));
@@ -135,7 +107,7 @@ public sealed partial class BoardTools
                 if (NotesApi.PlanFolderWarning(plan) is string planWarning) warnings.Add(planWarning);
             }
             if (dependsOn is not null) Step("dependsOn", WorkItemsApi.SetDependencies(id, dependsOn));
-            if (WorkItemsApi.ContributorsAfter(Item(id), contributors, status, who) is { } people) Step("contributors", WorkItemsApi.SetContributors(id, people));
+            if (contributors is not null) Step("contributors", WorkItemsApi.SetContributors(id, contributors));
             bool files = false;
             if (description is not null) { Step("description", WorkItemsApi.SetDescription(id, description.Trim() + "\n")); files = true; }
             if (tests is not null || testsAdd is not null || testsRemove is not null)

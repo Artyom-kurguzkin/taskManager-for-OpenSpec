@@ -1,0 +1,238 @@
+using System.Text;
+using System.Text.Json.Nodes;
+using Microsoft.Extensions.Logging;
+using Notes;
+using Notes.PublicDTOs;
+using OpenSpecStore;
+using TaskManager.Agents.Acp;
+using TaskManager.Mcp;
+using WorkItems;
+
+namespace TaskManager.Agents;
+
+// #wi247 C7: what the input pane, the bottom bar and the Settings popover need from a chat: the agent's config options (model, mode), usage and slash commands; attachments by what
+// the agent accepts; the project's chat settings (board tool allowlist, auto-answer) applied to the session; and a reply turned into a note.
+public sealed partial class ChatSession
+{
+    /// <summary>The chat settings file (chat-settings.json): read at each board call and permission, so a change in Settings applies at once. Null: the defaults (tests).</summary>
+    public string? SettingsPath { get; init; }
+
+    /// <summary>The settings now (the defaults without a file).</summary>
+    public ChatSettings Settings() => SettingsPath is null ? new ChatSettings() : ChatSettings.Load(SettingsPath);
+
+    /// <summary>The agent's session config options (session/new, then each config_option_update): the bottom bar's model and mode lists. Empty while no agent runs.</summary>
+    public IReadOnlyList<ConfigOption> ConfigOptions { get; private set; } = [];
+
+    /// <summary>The last usage_update: context used of its size, and the cost so far.</summary>
+    public ChatUsage? Usage { get; private set; }
+
+    /// <summary>The agent's slash commands (available_commands_update): what <c>/</c> completes in the input.</summary>
+    public IReadOnlyList<SlashCommand> Commands { get; private set; } = [];
+
+    /// <summary>What the running agent takes in a prompt (initialize's promptCapabilities), or null before it started.</summary>
+    public PromptCapabilities? Accepts { get; private set; }
+
+    private string? sessionCwd;          // the session's repository: whose project settings apply
+    private bool unsandboxedStart;       // the agent was started on the host: auto-answer never applies to it
+
+    private static bool Flag(JsonNode? node) => node is JsonValue v && v.TryGetValue(out bool b) && b;
+
+    // ── the session's state: config options, mode, usage, commands ──
+
+    /// <summary>A session/update that is the session's state rather than a turn's: kept and shown. True when it was one.</summary>
+    private bool OnSessionState(SessionUpdate u)
+    {
+        if (u.Kind is not ("config_option_update" or "current_mode_update" or "usage_update" or "available_commands_update")) return false;
+        if (sessionId is not null && u.SessionId != sessionId) return true;   // another session's (there is none): ignored
+        switch (u.Kind)
+        {
+            case "config_option_update" when u.Raw["configOptions"] is JsonArray options:
+                SetOptions(options);
+                break;
+            case "current_mode_update" when (string?)u.Raw["currentModeId"] is { } mode:
+                ConfigOptions = [.. ConfigOptions.Select(o => o.Category == "mode" ? o with { Current = mode } : o)];
+                break;
+            case "usage_update":
+                Usage = new ChatUsage(Number(u.Raw["used"]), Number(u.Raw["size"]), u.Raw["cost"]?["amount"] is JsonValue a && a.TryGetValue(out decimal amount) ? amount : null, (string?)u.Raw["cost"]?["currency"]);
+                break;
+            case "available_commands_update" when u.Raw["availableCommands"] is JsonArray commands:
+                Commands = [.. commands.OfType<JsonObject>().Where(c => (string?)c["name"] is { Length: > 0 })
+                    .Select(c => new SlashCommand((string)c["name"]!, (string?)c["description"], (string?)c["input"]?["hint"]))];
+                break;
+        }
+        Raise();
+        return true;
+    }
+
+    private static long? Number(JsonNode? node) => node is JsonValue v && v.TryGetValue(out long n) ? n : null;
+
+    /// <summary>The agent's options as it sent them (select options; a grouped list is read flat). Never a list of our own.</summary>
+    private void SetOptions(JsonArray options)
+    {
+        static IEnumerable<ConfigChoice> Choices(JsonArray? list) => (list ?? []).OfType<JsonObject>().SelectMany(c => c["options"] is JsonArray group
+            ? Choices(group)
+            : (string?)c["value"] is { } value ? [new ConfigChoice(value, (string?)c["name"] ?? value, (string?)c["description"])] : []);
+        ConfigOptions = [.. options.OfType<JsonObject>().Where(o => (string?)o["id"] is { Length: > 0 })
+            .Select(o => new ConfigOption((string)o["id"]!, (string?)o["name"] ?? (string)o["id"]!, (string?)o["category"], o["currentValue"] is JsonValue v ? v.ToString() : null, [.. Choices(o["options"] as JsonArray)]))];
+    }
+
+    /// <summary>
+    /// The owner picked <paramref name="value"/> for the option <paramref name="configId"/>: session/set_config_option, and the options the agent answers with are shown.
+    /// Nothing without a session, or for a value the agent did not offer. Throws the agent's error.
+    /// </summary>
+    public async Task SetConfigOptionAsync(string configId, string value)
+    {
+        if (connection is not { } agent || sessionId is not { } session) return;
+        if (ConfigOptions.FirstOrDefault(o => o.Id == configId) is not { } option || option.Choices.All(c => c.Value != value)) throw new ArgumentException($"The agent does not offer {value} for {configId}.");
+        JsonObject? answer = await agent.SetConfigOptionAsync(session, configId, value, CancellationToken.None);
+        if (answer?["configOptions"] is JsonArray options) SetOptions(options);
+        else ConfigOptions = [.. ConfigOptions.Select(o => o.Id == configId ? o with { Current = value } : o)];
+        Raise();
+    }
+
+    // ── attachments ──
+
+    /// <summary>
+    /// Why the running agent cannot take <paramref name="attachment"/> (said by the attach button), or null when it can or it is not known yet (no agent: the prompt checks it when sent).
+    /// A file inside <paramref name="root"/> is always linked, which needs no capability.
+    /// </summary>
+    public string? Refusal(PromptAttachment attachment, string root) => Accepts is { } caps ? KindOf(attachment, root, caps).Why : null;
+
+    /// <summary>
+    /// How an attachment goes (plan 2.6): an image as an <c>image</c> block if the agent takes images; a file inside the repository as a <c>resource_link</c> (its path as the session
+    /// sees it: <see cref="Sandbox.SandboxLauncher"/> maps it inside); any other file embedded as a <c>resource</c> only if the agent takes embedded context. Else why not.
+    /// </summary>
+    private static (string? Kind, string? Why) KindOf(PromptAttachment a, string root, PromptCapabilities caps)
+    {
+        string tooBig = $"it is larger than {PromptAttachment.SentLimit / 1024 / 1024} MB.";
+        if (a.IsImage && caps.Image) return a.Size > PromptAttachment.SentLimit ? (null, tooBig) : ("image", null);
+        if (a.Path is { } path && Inside(path, root)) return ("resource_link", null);
+        if (caps.EmbeddedContext) return a.Size > PromptAttachment.SentLimit ? (null, tooBig) : ("resource", null);
+        return (null, a.IsImage
+            ? "the agent does not accept images" + (a.Path is null ? "." : ", and only files inside the repository can be linked.")
+            : "it is outside the repository, and the agent does not accept embedded files (only files inside the repository can be linked).");
+    }
+
+    private static bool Inside(string path, string root)
+    {
+        string full = Path.GetFullPath(path), repo = Path.GetFullPath(root).TrimEnd('\\', '/') + Path.DirectorySeparatorChar;
+        return full.StartsWith(repo, StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>The block an attachment is sent as, or why it cannot be: read when the prompt goes, with the agent's capabilities known.</summary>
+    private (ContentBlock? Block, string? Why) BlockOf(PromptAttachment a, string cwd)
+    {
+        (string? kind, string? why) = KindOf(a, cwd, Accepts ?? new PromptCapabilities(false, false));
+        switch (kind)
+        {
+            case "image": return (ContentBlock.Image(Convert.ToBase64String(a.Read()), a.MimeType), null);
+            case "resource_link": return (ContentBlock.Link(a.Path!, a.Name, a.MimeType, a.Size), null);
+            case "resource":
+                byte[] bytes = a.Read();
+                string? text = null;
+                try { if (!bytes.Contains((byte)0)) text = new UTF8Encoding(false, true).GetString(bytes); }
+                catch (DecoderFallbackException) { }   // not text: sent as bytes
+                return (ContentBlock.Embedded(a.Name, a.MimeType, a.Path, text, text is null ? Convert.ToBase64String(bytes) : null), null);
+            default: return (null, why);
+        }
+    }
+
+    private sealed class AttachmentRefusedException(string message) : Exception(message);
+
+    // ── the project's settings applied to the session ──
+
+    /// <summary>The board tools the project's settings allow (null: all of them).</summary>
+    private IReadOnlySet<string>? AllowedTools(BoardBridge bridge, string cwd)
+    {
+        IReadOnlyList<string> off = Settings().For(cwd).BoardToolsOff;
+        return off.Count == 0 ? null : bridge.ToolNames.Except(off).ToHashSet(StringComparer.Ordinal);
+    }
+
+    /// <summary>
+    /// Auto-answer (plan 2.3): the agent's allow_once option for a file edit or a command, when the project's setting is on and the agent runs in the sandbox. Null otherwise: any other
+    /// kind, a request without a kind or without an allow_once option, an agent started unsandboxed or the unsandboxed switch on now, are all asked.
+    /// </summary>
+    private PermissionOption? AutoAllow(PermissionPart ask)
+    {
+        if (ask.ToolKind is not ("edit" or "execute") || unsandboxedStart || sessionCwd is null) return null;
+        ChatSettings s = Settings();
+        if (s.Unsandboxed || !s.For(sessionCwd).AutoAnswer) return null;
+        return ask.Options.FirstOrDefault(o => o.Kind == "allow_once");
+    }
+
+    // ── a reply turned into a note ──
+
+    /// <summary>The chat's last-touched item: the item of its newest board event, or null.</summary>
+    public int? LastTouchedItem => Turns.SelectMany(t => t.Parts).OfType<EventPart>().LastOrDefault()?.Item;
+
+    /// <summary>
+    /// "Turn into note" (plan 2.4): the reply's markdown as a note (a decision with <paramref name="decision"/>) on <paramref name="item"/>, titled by its first line. <paramref name="owner"/> makes it;
+    /// it is stamped as the agent's and unreviewed (agentBy, agentAt). Its note-added carries the chat and the prompt as <c>via</c>; the bubble shows the note and the chat file gets a <c>note</c> line.
+    /// </summary>
+    public (bool Success, string Message, int NoteId) TurnIntoNote(ReplyPart reply, int item, bool decision, string root, string owner)
+    {
+        Turn? turn = TurnOf(p => ReferenceEquals(p, reply)) ?? TurnOf(p => p == reply);
+        int id;
+        using (OpenSpecStoreApi.InRepo(root))
+        using (WorkItemsApi.ActingAs(owner))
+        using (WorkItemsApi.Via(ViaOf(turn)))
+        {
+            (bool made, string why, id) = NotesApi.Create(item, owner, DateTime.Now, decision ? NoteKinds.Decision : null);
+            if (!made) return (false, why, 0);
+            (bool saved, string notSaved, _) = NotesApi.SaveEdit(id, reply.Text, TitleOf(reply.Text));
+            if (!saved) { NotesApi.Delete(id); return (false, notSaved, 0); }
+            (bool stamped, string notStamped) = NotesApi.StampAgent(id, AgentName);
+            if (!stamped) log.LogWarning("Note n{Note} made from a chat reply could not be stamped as the agent's: {Why}", id, notStamped);
+        }
+        if (turn is not null)
+        {
+            Edit(turn, parts => { int at = parts.FindIndex(p => p is ReplyPart r && (ReferenceEquals(r, reply) || r == reply)); if (at >= 0) parts[at] = reply with { Note = id }; });
+            turn.Log?.Note(reply.Index ?? 0, $"n{id}", item);
+        }
+        return (true, $"#n{id}", id);
+    }
+
+    /// <summary>Undo of <see cref="TurnIntoNote"/>: the note is deleted, the bubble loses its link, and the chat file says so (it is append-only).</summary>
+    public (bool Success, string Message) UndoNote(int noteId, string root)
+    {
+        Turn? turn = TurnOf(p => p is ReplyPart { Note: { } n } && n == noteId);
+        (bool ok, string message) result;
+        int? item;
+        using (OpenSpecStoreApi.InRepo(root))
+        using (WorkItemsApi.Via(ViaOf(turn)))
+        {
+            item = NotesApi.Get(noteId)?.WorkItemId;
+            result = NotesApi.Delete(noteId);
+        }
+        if (result.ok && turn is not null)
+        {
+            ReplyPart? was = null;
+            Edit(turn, parts => { int at = parts.FindIndex(p => p is ReplyPart { Note: { } n } && n == noteId); if (at >= 0) { was = (ReplyPart)parts[at]; parts[at] = was with { Note = null }; } });
+            if (was is not null && item is int i) turn.Log?.Note(was.Index ?? 0, $"n{noteId}", i, undone: true);
+        }
+        return result;
+    }
+
+    private Turn? TurnOf(Func<ChatPart, bool> match) { lock (turns) return turns.FirstOrDefault(t => t.Parts.Any(match)); }
+
+    private static string? ViaOf(Turn? turn) => turn is { ChatId: { } chat, No: > 0 } ? BoardMcp.ViaOf((chat, turn.No)) : null;
+
+    /// <summary>A note's title from a reply: its first line that says something, without heading marks or emphasis, at most 80 characters.</summary>
+    internal static string TitleOf(string text)
+    {
+        string line = text.Split('\n').Select(l => l.Trim().TrimStart('#', '>', '-', '*', ' ').Replace("**", "").Replace("__", "").Replace("`", "").Trim()).FirstOrDefault(l => l.Length > 0) ?? "From the chat";
+        return line.Length > 80 ? line[..80].TrimEnd() + "…" : line;
+    }
+}
+
+/// <summary>One value of a config option, as the agent names it.</summary>
+public sealed record ConfigChoice(string Value, string Name, string? Description = null);
+
+/// <summary>A session config option (ACP v1, select): its id, name, category (<c>model</c>, <c>mode</c>, ...), current value and its values.</summary>
+public sealed record ConfigOption(string Id, string Name, string? Category, string? Current, IReadOnlyList<ConfigChoice> Choices);
+
+/// <summary>A slash command the agent offers: typed as <c>/name</c> at the start of a prompt.</summary>
+public sealed record SlashCommand(string Name, string? Description, string? Hint = null);
+
+/// <summary>initialize's promptCapabilities: whether the agent takes image blocks and embedded resources.</summary>
+public sealed record PromptCapabilities(bool Image, bool EmbeddedContext);

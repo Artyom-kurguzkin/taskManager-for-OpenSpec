@@ -12,9 +12,11 @@ internal enum EventSource { Json, StatusLine, Plain }
 /// <see cref="Id"/> is the dedup key (origin and random), <see cref="Clock"/> the only thing that orders events, <see cref="Target"/> what it changes (<c>wi:246</c>, <c>proj</c>, ...),
 /// <see cref="Fields"/> the fields it sets (one it does not name is untouched), <see cref="Say"/> the human line the worklog shows and <see cref="CausedBy"/> (<c>cb</c>, optional) the id of the event that caused this one
 /// (a status rename causing each item's status event). Nothing depends on it yet; it is written when given and read back untouched.
+/// <see cref="Via"/> (<c>via</c>, optional, #wi247) names the chat prompt whose agent wrote the event: <c>chat:&lt;chatId&gt;#p&lt;promptNo&gt;</c>. Not <c>cb</c>, which names an event: a prompt is not one.
+/// Like <c>cb</c> it leaves the version at 1, so a reader that does not know it ignores it and folds the event as before.
 /// A <see cref="EventSource.Plain"/> event has no id and is never replayed (<see cref="Replayable"/>).
 /// </summary>
-internal sealed record BoardEvent(DateTime At, string By, string Kind, string Say, string? Id, Hlc Clock, string? Target, JsonObject Fields, int Version, EventSource Source, int? From, string Line, string? CausedBy = null)
+internal sealed record BoardEvent(DateTime At, string By, string Kind, string Say, string? Id, Hlc Clock, string? Target, JsonObject Fields, int Version, EventSource Source, int? From, string Line, string? CausedBy = null, string? Via = null)
 {
     internal const int CurrentVersion = 1;
 
@@ -39,10 +41,11 @@ internal sealed record BoardEvent(DateTime At, string By, string Kind, string Sa
     private static readonly JsonSerializerOptions Compact = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
     /// <summary>The JSON text of an event, the fourth part of its line.</summary>
-    internal static string Serialize(string id, Hlc clock, string target, JsonObject fields, string say, string? causedBy = null)
+    internal static string Serialize(string id, Hlc clock, string target, JsonObject fields, string say, string? causedBy = null, string? via = null)
     {
         JsonObject o = new() { ["id"] = id, ["c"] = clock.ToString(), ["t"] = target, ["f"] = fields.DeepClone(), ["say"] = say, ["v"] = CurrentVersion };
         if (!string.IsNullOrEmpty(causedBy)) o["cb"] = causedBy;
+        if (!string.IsNullOrEmpty(via)) o["via"] = via;
         return o.ToJsonString(Compact);
     }
 
@@ -54,7 +57,7 @@ internal sealed record BoardEvent(DateTime At, string By, string Kind, string Sa
     }
 
     /// <summary>The envelope of a JSON object: an <c>id</c> and a clock <c>c</c> are what make it an event. Null otherwise (a status line of #244 has no clock; see <see cref="StatusLog.Upcast"/>).</summary>
-    internal static (string Id, Hlc Clock, string? Target, JsonObject Fields, string Say, int Version, string? CausedBy)? ReadEnvelope(JsonObject o)
+    internal static (string Id, Hlc Clock, string? Target, JsonObject Fields, string Say, int Version, string? CausedBy, string? Via)? ReadEnvelope(JsonObject o)
     {
         if (o["id"] is not JsonValue idValue || !idValue.TryGetValue(out string? id) || id.Length == 0) return null;
         if (o["c"] is not JsonValue cValue || !cValue.TryGetValue(out string? c) || !Hlc.TryParse(c, out Hlc clock)) return null;
@@ -63,7 +66,8 @@ internal sealed record BoardEvent(DateTime At, string By, string Kind, string Sa
         string say = o["say"] is JsonValue s && s.TryGetValue(out string? ss) ? ss : "";
         int version = o["v"] is JsonValue v && v.TryGetValue(out int vi) ? vi : CurrentVersion;
         string? causedBy = o["cb"] is JsonValue cb && cb.TryGetValue(out string? cbs) && cbs.Length > 0 ? cbs : null;
-        return (id, clock, target, fields, say, version, causedBy);
+        string? via = o["via"] is JsonValue vv && vv.TryGetValue(out string? vs) && vs.Length > 0 ? vs : null;
+        return (id, clock, target, fields, say, version, causedBy, via);
     }
 }
 

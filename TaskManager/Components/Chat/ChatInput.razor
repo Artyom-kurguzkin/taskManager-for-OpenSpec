@@ -1,0 +1,172 @@
+@implements IAsyncDisposable
+@using TaskManager.Agents
+@inject ChatSession Chat
+@inject IJSRuntime Js
+@inject IServiceProvider Services
+@* The chat's input pane (#wi247 C7, plan 2.6): under a horizontal drag line (data-split="chat-input": app.js moves it, a double-click resets it, the height is kept per computer),
+   the attachments waiting to go, the message box, and the bottom bar. Enter sends, Shift+Enter is a newline, Esc cancels a running turn and, in an empty idle box, gives the focus back
+   to the active pane. "/" at the start lists the agent's slash commands (Up / Down, Tab or Enter completes). While a turn runs (a permission waiting included) the box takes text and
+   does not send. An attachment goes by what the agent accepts (ChatSession.Refusal): when it cannot, the box says why. *@
+<div class="chat-split" data-split="chat-input" role="separator" aria-orientation="horizontal" aria-label="Height of the message box" tabindex="0"
+     title="Drag to resize the message box; double-click to reset"></div>
+<div class="chat-compose">
+    @if (attachments.Count > 0)
+    {
+        <ul class="chat-chips" aria-label="Attachments to send">
+            @foreach (PromptAttachment a in attachments)
+            {
+                <li class="chat-chip" title="@($"{a.Name}, {a.MimeType}, {Size(a.Size)}")">
+                    <span class="chat-chip-name">@a.Name</span>
+                    <button type="button" class="chat-chip-x" aria-label="@($"Remove {a.Name}")" @onclick="() => attachments.Remove(a)">×</button>
+                </li>
+            }
+        </ul>
+    }
+    @if (why is not null)
+    {
+        <div class="chat-attach-why" role="status">@why</div>
+    }
+    <div class="chat-input-wrap">
+        @if (Completions is { Count: > 0 } list)
+        {
+            <ul class="chat-slash" id="chat-slash" role="listbox" aria-label="Slash commands">
+                @for (int i = 0; i < list.Count; i++)
+                {
+                    SlashCommand c = list[i];
+                    int at = i;
+                    <li id="@($"chat-slash-{at}")" role="option" aria-selected="@(at == chosen ? "true" : "false")" class="@(at == chosen ? "cur" : null)" @onmousedown="() => Complete(c)">
+                        <span class="slash-name">/@c.Name</span>@if (c.Description is { Length: > 0 } d) { <span class="slash-desc"> @d</span> }
+                    </li>
+                }
+            </ul>
+        }
+        <textarea @ref="input" class="chat-input" aria-label="Message to the agent" placeholder="@(Root is null ? "Open a project to chat" : "Ask the agent (Enter sends, / for commands)")"
+                  disabled="@(Root is null)" data-completing="@(Completions is { Count: > 0 } ? "" : null)" role="combobox" aria-autocomplete="list" aria-expanded="@(Completions is { Count: > 0 } ? "true" : "false")"
+                  aria-controls="chat-slash" aria-activedescendant="@(Completions is { Count: > 0 } ? $"chat-slash-{chosen}" : null)"
+                  @bind="text" @bind:event="oninput" @onkeydown="OnKey"></textarea>
+    </div>
+    <ChatBottomBar Root="@Root" Attachments="attachments.Count" OnAttach="Attach" />
+</div>
+
+@code {
+    /// <summary>The open project: the prompt's working folder, and what "inside the repository" means for an attachment. Null: nothing to chat about.</summary>
+    [Parameter] public string? Root { get; set; }
+
+    private ElementReference input;
+    private string text = "";
+    private readonly List<PromptAttachment> attachments = [];
+    private string? why;   // why the last attachment was refused
+    private int chosen;    // the slash command highlighted
+    private string? dismissed;   // Esc closed the list for this text
+    private DotNetObjectReference<ChatInput>? self;
+
+    protected override void OnInitialized() => Chat.Changed += Invalidate;
+
+
+    /// <summary>The panel opens with the input focused (Ctrl+Shift+.); the drag line gets its saved height, and a pasted image comes back as <see cref="PastedFile"/>.</summary>
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+        self = DotNetObjectReference.Create(this);
+        try
+        {
+            await input.FocusAsync();
+            await Js.InvokeVoidAsync("rtm.chatInputSplit", self, Chat.Settings().InputHeight);
+            await Js.InvokeVoidAsync("rtm.chatPaste", input, self);
+        }
+        catch (Exception e) when (e is JSException or JSDisconnectedException or InvalidOperationException or TaskCanceledException) { }
+    }
+
+    /// <summary>The slash commands the text starts to name ("/" then letters, nothing after); empty when it is not one.</summary>
+    private IReadOnlyList<SlashCommand> Completions
+    {
+        get
+        {
+            if (text.Length == 0 || text[0] != '/' || text.Any(char.IsWhiteSpace) || text == dismissed) return [];
+            string typed = text[1..];
+            return [.. Chat.Commands.Where(c => c.Name.StartsWith(typed, StringComparison.OrdinalIgnoreCase) && !c.Name.Equals(typed, StringComparison.OrdinalIgnoreCase))];
+        }
+    }
+
+    private void Complete(SlashCommand c)
+    {
+        text = "/" + c.Name + " ";
+        chosen = 0;
+    }
+
+    private async Task OnKey(KeyboardEventArgs e)
+    {
+        if (Completions is { Count: > 0 } list)
+        {
+            switch (e.Key)
+            {
+                case "ArrowDown": chosen = (chosen + 1) % list.Count; return;
+                case "ArrowUp": chosen = (chosen + list.Count - 1) % list.Count; return;
+                case "Tab" or "Enter" when !e.ShiftKey: Complete(list[Math.Min(chosen, list.Count - 1)]); return;
+                case "Escape": dismissed = text; return;
+            }
+        }
+        else chosen = 0;
+        if (e.Key == "Escape")
+        {
+            if (Chat.Running) await Chat.CancelAsync();
+            else if (text.Length == 0)
+                try { await Js.InvokeVoidAsync("rtm.focusActivePane"); }
+                catch (Exception x) when (x is JSException or JSDisconnectedException or InvalidOperationException) { }
+            return;
+        }
+        if (e.Key != "Enter" || e.ShiftKey || Chat.Running || Root is not { } root || text.Trim().Length == 0) return;
+        string prompt = text.Trim();
+        PromptAttachment[] sending = [.. attachments];
+        text = "";
+        attachments.Clear();
+        why = null;
+        await Chat.SendAsync(prompt, root, sending);
+    }
+
+    /// <summary>The attach button: a file from the picker.</summary>
+    private void Attach()
+    {
+        if (Services.GetService(typeof(FilePicker)) is not FilePicker pick || pick("Attach a file to the prompt") is not string path) return;
+        try { Add(PromptAttachment.FromFile(path)); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { why = $"{Path.GetFileName(path)} cannot be read: {e.Message}"; }
+    }
+
+    /// <summary>An image pasted into the box (app.js rtm.chatPaste).</summary>
+    [JSInvokable]
+    public Task PastedFile(string name, string base64)
+    {
+        byte[] bytes;
+        try { bytes = Convert.FromBase64String(base64); }
+        catch (FormatException) { return Task.CompletedTask; }
+        return InvokeAsync(() => { Add(PromptAttachment.FromBytes(name, bytes)); StateHasChanged(); });
+    }
+
+    private void Add(PromptAttachment a)
+    {
+        if (Root is not { } root) return;
+        if (Chat.Refusal(a, root) is { } refused) { why = $"{a.Name} cannot be attached: {refused}"; return; }
+        why = null;
+        attachments.Add(a);
+    }
+
+    /// <summary>The drag line moved (app.js): its height is kept for this computer.</summary>
+    [JSInvokable]
+    public Task InputHeightChanged(int? height)
+    {
+        if (Chat.SettingsPath is { } path)
+            try { (ChatSettings.LoadFile(path) with { InputHeight = height }).Save(path); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        return Task.CompletedTask;
+    }
+
+    private static string Size(long bytes) => bytes < 1024 ? $"{bytes} B" : bytes < 1024 * 1024 ? $"{bytes / 1024.0:0.#} KB" : $"{bytes / 1024.0 / 1024.0:0.#} MB";
+
+    public async ValueTask DisposeAsync()
+    {
+        Chat.Changed -= Invalidate;
+        try { await Js.InvokeVoidAsync("rtm.chatInputGone"); }
+        catch (Exception e) when (e is JSException or JSDisconnectedException or InvalidOperationException or TaskCanceledException) { }
+        self?.Dispose();
+    }
+}

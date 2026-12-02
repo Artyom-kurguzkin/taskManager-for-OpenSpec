@@ -1,0 +1,56 @@
+@using TaskManager.Agents
+@inject IJSRuntime Js
+@* The prompt strip (#wi247 C6, plan 2.7): a thin column at the right edge of the chat's column, one dot per owner prompt at its place in the column (chat.js measures it; until then by
+   its order). A dot is a button named by its prompt: hovering or focusing it shows the prompt's first 200 characters and its time, a click (or Enter) scrolls the column to it.
+   A dot whose turn waits for a permission or failed has a mark, said in its name too. A double-click on the strip, or its top button, opens and closes the overlay. *@
+<div class="prompt-strip" @ref="strip" @ondblclick="Toggle" data-chat-strip>
+    <button type="button" class="strip-open" aria-expanded="@(Finder.Open ? "true" : "false")" aria-label="Find prompts and chats" title="Find prompts and chats (double-click the strip)" @onclick="Toggle" @ondblclick:stopPropagation>
+        <span aria-hidden="true">⋮</span>
+    </button>
+    <div class="strip-track">
+        @for (int i = 0; i < Turns.Count; i++)
+        {
+            int at = i;
+            ChatSession.Turn turn = Turns[i];
+            string head = PromptFinder.Head(turn.Prompt), when = PromptFinder.When(turn.At);
+            string? mark = turn.Error is not null ? "failed" : turn.Waiting is not null || turn.Parts.Any(p => p is PermissionPart { Waiting: true }) ? "waits for your answer" : null;
+            string tip = $"strip-tip-{id}-{i}";
+            <button type="button" class="strip-dot @(mark is null ? null : "marked")" style="top: @Top(i)%" aria-label="@($"Prompt {i + 1}: {head}, {when}{(mark is null ? "" : ", " + mark)}")"
+                    aria-describedby="@tip" data-prompt="@i" @onclick="() => Jump(at)">
+                @if (mark is not null) { <span class="strip-mark" aria-hidden="true">!</span> }
+                <span class="strip-tip" id="@tip" role="tooltip"><span class="strip-tip-text">@head</span> <span class="strip-tip-when">@when@(mark is null ? "" : " · " + mark)</span></span>
+            </button>
+        }
+    </div>
+</div>
+
+@code {
+    /// <summary>The turns the column draws, in its order.</summary>
+    [Parameter, EditorRequired] public IReadOnlyList<ChatSession.Turn> Turns { get; set; } = [];
+    [Parameter, EditorRequired] public PromptFinder Finder { get; set; } = default!;
+
+    private static int next;
+    private readonly int id = Interlocked.Increment(ref next);
+    private ElementReference strip;
+
+    private string Top(int i) => (Turns.Count == 0 ? 0 : 100.0 * i / Turns.Count).ToString("0.#", System.Globalization.CultureInfo.InvariantCulture);
+
+    private void Toggle()
+    {
+        Finder.Open = !Finder.Open;
+        Finder.Raise();
+    }
+
+    private async Task Jump(int i)
+    {
+        try { await Js.InvokeVoidAsync("rtmChat.jump", strip, i); }
+        catch (Exception e) when (e is JSException or JSDisconnectedException or InvalidOperationException) { }
+    }
+
+    /// <summary>chat.js places the dots by where their prompts are in the column, and follows the newest bubble while a turn runs.</summary>
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        try { await Js.InvokeVoidAsync("rtmChat.strip", strip); }
+        catch (Exception e) when (e is JSException or JSDisconnectedException or InvalidOperationException) { }
+    }
+}

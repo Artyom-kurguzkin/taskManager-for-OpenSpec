@@ -40,8 +40,7 @@ window.rtm = {
     return q.matches;
   },
 
-  // Returns whether the window is under the 1399px breakpoint (where app.css hides the right panel),
-  // and tells .NET (MainLayout.NarrowChanged) when that changes: a panel the CSS hides is not worth rendering.
+  // Returns whether the window is under the 1399px breakpoint, and tells .NET (MainLayout.NarrowChanged) when that changes (UiService.NarrowWindow).
   watchNarrow(dotnet) {
     const q = matchMedia("(max-width: 1399px)");
     q.addEventListener("change", (e) => dotnet.invokeMethodAsync("NarrowChanged", e.matches));
@@ -87,6 +86,7 @@ window.rtm = {
 //    Ctrl+Shift+< folds / opens the side menu, Ctrl+Shift+> the right panel.
 //    They work in text fields too, so they are taken before anything else sees the key. ──
 let _panes = null;
+let _beforePanel = null;   // what had the focus when the right panel opened
 addEventListener("keydown", (e) => {
   if (!_panes) return;
   const backslash = e.key === "\\" || e.code === "Backslash";
@@ -98,25 +98,40 @@ addEventListener("keydown", (e) => {
     _panes.invokeMethodAsync("ClosePane");
   } else if (e.ctrlKey && e.shiftKey && !e.altKey && !e.metaKey && (e.code === "Comma" || e.code === "Period")) {
     e.preventDefault();   // Ctrl+Shift+< folds / opens the side menu, Ctrl+Shift+> the right panel; matched on the physical key so other layouts work
-    _panes.invokeMethodAsync(e.code === "Comma" ? "ToggleMenu" : "ToggleRightPanel");
+    if (e.code === "Period") {   // the panel focuses its chat input when it opens (ChatPanel); closing gives the focus back to where it was
+      const open = _rightOpen();
+      if (!open) _beforePanel = document.activeElement;
+      _panes.invokeMethodAsync("ToggleRightPanel").then(() => { if (open && _beforePanel?.isConnected) _beforePanel.focus(); });
+      return;
+    }
+    _panes.invokeMethodAsync("ToggleMenu");
+  } else if (e.key === "Enter" && !e.shiftKey && e.target?.matches?.("textarea.chat-input")) {
+    e.preventDefault();   // Enter sends (ChatInput's handler still sees the key); Shift+Enter makes a newline
+  } else if ((e.key === "Tab" || e.key === "ArrowUp" || e.key === "ArrowDown") && !e.shiftKey && e.target?.matches?.("textarea.chat-input[data-completing]")) {
+    e.preventDefault();   // while the slash list is open these move in it and Tab completes (ChatInput)
   } else if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && (e.code === "BracketRight" || e.code === "BracketLeft")) {
     e.preventDefault();   // Alt+] grows the panel holding the focus by 32px, Alt+[ shrinks it (see Splitters below); matched on the physical key
     _resizeFocused(e.code === "BracketRight" ? 1 : -1);
   }
 }, true);
 
-// ── Splitters (#wi239): one mechanism for every border between panels. The elements (data-split="menu" | "pane-1" | "pane-2" ... | "right") are drawn by MainLayout:
+// ── Splitters (#wi239): one mechanism for every border between panels. The elements (data-split="menu" | "pane-1" | "pane-2" ... | "right") are drawn by MainLayout,
+//    and "chat-input" by the chat's ChatInput (#wi247 C7): a horizontal one (aria-orientation="horizontal") above the message box, which moves on the vertical axis
+//    (drag, Up / Down) and sets --chat-input-h; its height is saved per computer through ChatInput.InputHeightChanged.
 //    role="separator" strips; a drag moves the border with pointer capture, a double click (or Enter) puts both neighbours back to their default, Left / Right move it 32px,
 //    and Alt+[ / Alt+] resize the panel that holds the focus. The menu's and the right panel's widths are CSS variables on <html> (--menu-w, --right-w) and are saved
 //    (MainLayout.PanelWidthsChanged) once a drag ends or the keys paused; the panes' columns are --cols on main.panes and are not saved (the layout drops them when the number of panes changes). ──
-const _LIMITS = { menu: [180, 480, 240], right: [200, 600, 280] }, _PANE_MIN = 320, _STEP = 32;   // [min, max, default] in px
-const _width = { menu: null, right: null };   // as set; null = the default
-let _saveTimer = 0;
+const _LIMITS = { menu: [180, 480, 240], right: [200, 600, 280], "chat-input": [56, 480, 96] }, _PANE_MIN = 320, _STEP = 32;   // [min, max, default] in px
+const _width = { menu: null, right: null, "chat-input": null };   // as set; null = the default
+const _VARS = { menu: "--menu-w", right: "--right-w", "chat-input": "--chat-input-h" };
+const _saved = (kind) => kind === "menu" || kind === "right" || kind === "chat-input";   // the borders whose place is kept
+const _rows = (kind) => kind === "chat-input";   // a horizontal border: it moves up and down
+let _saveTimer = 0, _chatInput = null;
 
 function _setWidth(kind, w) {
-  const [min, max] = _LIMITS[kind];
+  const [min, limit] = _LIMITS[kind], max = _rows(kind) ? Math.max(min, Math.min(limit, innerHeight * 0.6)) : limit;   // the message box never takes most of the window
   _width[kind] = w == null ? null : Math.round(Math.min(max, Math.max(min, w)));
-  const root = document.documentElement, name = kind === "menu" ? "--menu-w" : "--right-w";
+  const root = document.documentElement, name = _VARS[kind];
   if (_width[kind] == null) root.style.removeProperty(name); else root.style.setProperty(name, _width[kind] + "px");
 }
 const _paneEls = () => [...document.querySelectorAll("main.panes > section.pane")];
@@ -138,29 +153,33 @@ function _movePane(i, delta, from) {
 const _menuOpen = () => !!document.querySelector("nav.side.expanded") && !matchMedia("(max-width: 900px)").matches;   // the rail has one width, the top bar none
 const _rightOpen = () => !!document.querySelector("aside.right-panel");
 const _menuNow = () => _width.menu ?? _LIMITS.menu[2], _rightNow = () => _width.right ?? _LIMITS.right[2];
+const _inputNow = () => document.querySelector("textarea.chat-input")?.getBoundingClientRect().height || (_width["chat-input"] ?? _LIMITS["chat-input"][2]);
 /** Moves the border of "menu" | "right" | "pane-N" by delta px to the right (from the start widths of a drag, else from what is now). */
 function _moveSplit(kind, delta, start) {
   if (kind === "menu") _setWidth("menu", (start?.menu ?? _menuNow()) + delta);
   else if (kind === "right") _setWidth("right", (start?.right ?? _rightNow()) - delta);
+  else if (kind === "chat-input") _setWidth("chat-input", (start?.input ?? _inputNow()) - delta);   // delta is down: dragging up makes the box taller
   else _movePane(+kind.slice(5) - 1, delta, start?.panes);
   _syncSplitters();
 }
-function _saveSoon(now) {
+function _saveSoon(now, kind) {
   clearTimeout(_saveTimer);
-  const send = () => _panes?.invokeMethodAsync("PanelWidthsChanged", _width.menu, _width.right);
+  const send = kind === "chat-input" ? () => _chatInput?.invokeMethodAsync("InputHeightChanged", _width["chat-input"]) : () => _panes?.invokeMethodAsync("PanelWidthsChanged", _width.menu, _width.right);
   if (now) send(); else _saveTimer = setTimeout(send, 400);
 }
 function _resetSplit(kind) {
   if (kind === "menu") _setWidth("menu", null);
   else if (kind === "right") _setWidth("right", null);
+  else if (kind === "chat-input") _setWidth("chat-input", null);
   else _setPanes(null);
   _syncSplitters();
-  if (kind === "menu" || kind === "right") _saveSoon(true);
+  if (_saved(kind)) _saveSoon(true, kind);
 }
 /** The values a separator announces: where it is, and how far it can go (px of the panel on its left, or the panel's own width for the right one). */
 function _splitValues(kind) {
   if (kind === "menu") return [_menuNow(), _LIMITS.menu[0], _LIMITS.menu[1]];
   if (kind === "right") return [_rightNow(), _LIMITS.right[0], _LIMITS.right[1]];
+  if (kind === "chat-input") return [_inputNow(), _LIMITS["chat-input"][0], Math.min(_LIMITS["chat-input"][1], innerHeight * 0.6)];
   const i = +kind.slice(5) - 1, ws = _paneWidths();
   return [ws[i] ?? 0, _PANE_MIN, (ws[i] ?? 0) + (ws[i + 1] ?? 0) - _PANE_MIN];
 }
@@ -180,21 +199,21 @@ document.addEventListener("pointerdown", (e) => {
   e.preventDefault();
   el.focus();
   el.setPointerCapture?.(e.pointerId);
-  _splitDrag = { el, kind: el.dataset.split, pointer: e.pointerId, x: e.clientX, start: { menu: _menuNow(), right: _rightNow(), panes: _paneWidths() } };
+  _splitDrag = { el, kind: el.dataset.split, pointer: e.pointerId, x: e.clientX, y: e.clientY, start: { menu: _menuNow(), right: _rightNow(), panes: _paneWidths(), input: _inputNow() } };
   el.classList.add("dragging");
-  document.body.classList.add("is-splitting");
+  document.body.classList.add(_rows(_splitDrag.kind) ? "is-splitting-rows" : "is-splitting");
 });
 document.addEventListener("pointermove", (e) => {
   const d = _splitDrag;
-  if (d && e.pointerId === d.pointer) _moveSplit(d.kind, e.clientX - d.x, d.start);
+  if (d && e.pointerId === d.pointer) _moveSplit(d.kind, _rows(d.kind) ? e.clientY - d.y : e.clientX - d.x, d.start);
 });
 function _endSplit(e) {
   const d = _splitDrag;
   if (!d || e.pointerId !== d.pointer) return;
   _splitDrag = null;
   d.el.classList.remove("dragging");
-  document.body.classList.remove("is-splitting");
-  if (d.kind === "menu" || d.kind === "right") _saveSoon(true);
+  document.body.classList.remove("is-splitting", "is-splitting-rows");
+  if (_saved(d.kind)) _saveSoon(true, d.kind);
 }
 document.addEventListener("pointerup", _endSplit);
 document.addEventListener("pointercancel", _endSplit);
@@ -204,10 +223,10 @@ addEventListener("keydown", (e) => {
   const el = e.target.closest?.("[data-split]");
   if (!el || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
   if (e.key === "Enter") { e.preventDefault(); e.stopImmediatePropagation(); _resetSplit(el.dataset.split); }
-  else if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+  else if (_rows(el.dataset.split) ? (e.key === "ArrowUp" || e.key === "ArrowDown") : (e.key === "ArrowLeft" || e.key === "ArrowRight")) {
     e.preventDefault(); e.stopImmediatePropagation();
-    _moveSplit(el.dataset.split, e.key === "ArrowLeft" ? -_STEP : _STEP);
-    if (el.dataset.split === "menu" || el.dataset.split === "right") _saveSoon();
+    _moveSplit(el.dataset.split, e.key === "ArrowLeft" || e.key === "ArrowUp" ? -_STEP : _STEP);
+    if (_saved(el.dataset.split)) _saveSoon(false, el.dataset.split);
   }
 }, true);
 
@@ -911,6 +930,30 @@ rtm.pasteDescription = function (dotnet) {
   document.addEventListener("paste", h);
 };
 rtm.stopPasteDescription = function () { if (rtm._pasteDesc) document.removeEventListener("paste", rtm._pasteDesc); rtm._pasteDesc = null; };
+// The chat's input (#wi247 C7): its height splitter reports to ChatInput, a pasted image becomes an attachment (and nothing else on the page takes it),
+// and Esc in an empty box gives the focus back to the active pane.
+rtm.chatInputSplit = function (dotnet, height) { _chatInput = dotnet; _setWidth("chat-input", height ?? null); };
+rtm.chatInputGone = function () { _chatInput = null; };
+rtm.chatPaste = function (ta, dotnet) {
+  if (!ta || ta._chatPaste) return;
+  ta._chatPaste = (e) => {
+    const found = _pastedImages(e);
+    if (!found.length) return;   // text pastes as text
+    e.stopPropagation();          // a note page's own paste listener must not also attach it
+    for (const { file, name } of found) {
+      const reader = new FileReader();
+      reader.onload = () => dotnet.invokeMethodAsync("PastedFile", name, String(reader.result).split(",")[1] ?? "");
+      reader.readAsDataURL(file);
+    }
+  };
+  ta.addEventListener("paste", ta._chatPaste);
+};
+rtm.focusActivePane = function () {
+  const pane = document.querySelector("main.panes > section.pane.active") ?? document.querySelector("main");
+  if (!pane) return;
+  if (!pane.hasAttribute("tabindex")) pane.setAttribute("tabindex", "-1");
+  pane.focus();
+};
 rtm.setCaret = function (el, pos) { if (!el) return; el.focus(); el.setSelectionRange(pos, pos); };
 
 // Description editor: the section (.wk-first.filling) is scrolled to the top of its scroll area and made as tall as that area (--fill-h, kept in step with the window),

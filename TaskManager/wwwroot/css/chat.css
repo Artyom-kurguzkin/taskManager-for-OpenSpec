@@ -1,0 +1,191 @@
+/* The agent chat (#wi247): the panel (C1, ChatPanel), its column of bubbles (C4, ChatStream and ChatBubble). Colours are the theme's tokens (app.css), which each theme sets for light and dark:
+   a filled bubble is drawn in --bub with --on-fill text, as the app's tags and chips are. The bubble's kind is also said in words on its first line, never by colour alone. */
+
+/* the panel: the turns scroll, the input stays at the bottom */
+aside.right-panel:has(> .chat) { overflow: hidden; }
+aside.right-panel:has(.menu-pop) { z-index: 25; }   /* a menu or the Settings popover is open: the panel (a stacking context of its own) lies above the splitters and the page's edge fade, which drew over the part that hangs out to its left */
+.chat { display: flex; flex-direction: column; height: 100%; gap: 8px; }
+.chat-turns { flex: 1; min-height: 0; overflow: hidden auto; display: flex; flex-direction: column; gap: 6px; padding: 2px; }
+.chat-turn { display: flex; flex-direction: column; gap: 6px; }
+.chat-prompt { align-self: flex-end; max-width: 90%; padding: 6px 10px; border-radius: 10px; background: var(--stone); color: var(--on-fill); white-space: pre-wrap; overflow-wrap: anywhere; }
+.chat-prompt-att { align-self: flex-end; max-width: 90%; margin-top: -4px; color: var(--ink-2); font-size: var(--t-xs); overflow-wrap: anywhere; }   /* a prompt's attachments, by name (#wi247 final) */
+.chat-line { color: var(--ink-2); font-size: var(--t-sm); overflow-wrap: anywhere; }
+.chat-error { color: var(--alert); display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; }
+.chat-retry { padding: 2px 10px; border: 1px solid var(--line); border-radius: 999px; background: var(--card); color: var(--ink); font: inherit; font-size: var(--t-sm); cursor: pointer; }
+.chat-retry:hover:not(:disabled) { background: var(--hover); color: var(--on-fill); }
+.chat-retry:disabled { opacity: .5; cursor: default; }
+.chat-input { width: 100%; padding: 4px 2px; border: 0; border-radius: 0; background: transparent; box-shadow: none; outline: none; color: var(--ink); font: inherit; resize: none; }   /* plain text on the panel, as drawn: no box, no grip; the drag line above sizes it */
+.chat-input::placeholder { color: var(--ink-2); opacity: 1; }
+.chat-split:has(+ .chat-compose .chat-input:focus)::after { background: var(--accent); }   /* keyboard focus: the drag line above lights up (no frame round the input) */
+
+/* bubbles: one per part of a turn, in the order it happened */
+.bubble-wrap { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.bubble-menu, .bubble-menu .menu-activator { display: block; min-width: 0; }
+.bubble { --bub: var(--card); min-width: 0; padding: 6px 10px; border: 1px solid var(--line-soft); border-radius: 10px; background: var(--bub); color: var(--on-fill); overflow-wrap: anywhere; font-size: var(--t-sm); }
+.bubble[aria-haspopup] { cursor: pointer; }
+.bubble[aria-haspopup]:hover { border-color: var(--line); }
+.bubble:focus-visible { outline: 2px dashed var(--accent); outline-offset: 2px; }
+.bubble-kind { font-size: var(--t-xs); font-weight: 700; letter-spacing: .01em; }
+.bubble-text { margin-top: 2px; }
+
+/* a reply is the agent's own text, on the page: no fill */
+.bubble.reply { --bub: transparent; border-color: transparent; padding: 2px 4px; color: var(--ink); font-size: inherit; }
+.bubble.reply:hover { border-color: var(--line-soft); }
+.bubble.reply.desc { min-height: 0; }
+.thought { margin: 0 4px; color: var(--ink-2); font-size: var(--t-xs); }
+.thought summary { cursor: pointer; width: fit-content; }
+.thought-text { white-space: pre-wrap; padding: 2px 0 2px 10px; border-left: 2px solid var(--line-soft); }
+
+/* board events (plan 2.2): made an item blue, a note yellow, a decision red, any other board change the app's neutral grey */
+.bubble.ev-created { --bub: var(--sky); }
+.bubble.ev-note { --bub: var(--sun); }
+.bubble.ev-decision { --bub: var(--rose); }
+.bubble.ev-board { --bub: var(--stone); }
+.bubble.ev { border-color: color-mix(in srgb, var(--bub) 70%, var(--line)); }
+
+/* tool calls and file edits, and the permissions they ask: purple */
+.bubble.tool { --bub: var(--lilac); border-color: color-mix(in srgb, var(--bub) 70%, var(--line)); }
+.bubble.perm { --bub: var(--lilac); border: 2px solid var(--line); }
+.tool-title { font-weight: 600; }
+.tool-status { font-size: var(--t-xs); padding: 0 6px; border-radius: 999px; border: 1px solid currentColor; white-space: nowrap; }
+.tool-paths { margin: 4px 0 0; padding: 0; list-style: none; font-size: var(--t-xs); }
+.tool-paths li { overflow-wrap: anywhere; }
+.tool-diff { margin-top: 4px; font-size: var(--t-xs); }
+.tool-diff summary { cursor: pointer; width: fit-content; }
+.tool-diff pre { margin: 4px 0 0; padding: 6px 8px; max-height: 240px; overflow: auto; border-radius: 6px; background: var(--card); color: var(--ink); white-space: pre; }
+.perm-options { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.perm-option { padding: 4px 12px; border: 1px solid var(--line); border-radius: 999px; background: var(--card); color: var(--ink); font: inherit; font-size: var(--t-sm); font-weight: 600; cursor: pointer; }
+.perm-option:hover, .perm-option:focus-visible { background: var(--accent); color: var(--on-accent); }
+.perm-hint, .perm-answer { margin-top: 4px; font-size: var(--t-xs); }
+
+/* the agent's plan: one per turn, replaced in place */
+.bubble.plan { --bub: var(--card); color: var(--ink); }
+.plan-list { margin: 4px 0 0; padding-left: 18px; }
+.plan-status { display: inline-block; font-size: var(--t-xs); color: var(--ink-2); }   /* inline-block: a done entry's strike-through stays off its status word */
+.plan-completed { text-decoration: line-through; text-decoration-color: var(--ink-2); }
+
+/* the prompt strip and its overlay (C6, PromptStrip and ChatOverlay, plan 2.7): the strip is a thin column at the column's right edge; the overlay lies over the column,
+   with the strip still beside it. Banners (a stored chat shown, a filter on) sit above the column. Selection and pressed filters say so with a check mark, not by colour alone. */
+.chat-main { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: auto auto minmax(0, 1fr); column-gap: 4px; }
+.chat-main > .chat-turns { grid-column: 1; grid-row: 3; position: relative; }   /* relative: chat.js measures the turns from it */
+.chat-banner { grid-column: 1; display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; margin-bottom: 6px; padding: 4px 8px; border: 1px dashed var(--line-soft); border-radius: 8px; color: var(--ink-2); font-size: var(--t-sm); }
+.chat-stored { grid-row: 1; }
+.chat-filtered { grid-row: 2; }
+.chat-back { padding: 1px 10px; border: 1px solid var(--line); border-radius: 999px; background: var(--card); color: var(--ink); font: inherit; font-size: var(--t-xs); cursor: pointer; }
+.chat-back:hover, .chat-back:focus-visible { background: var(--accent); color: var(--on-accent); }
+.chat-prompt.jumped { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.prompt-strip { grid-column: 2; grid-row: 1 / -1; width: 22px; display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 2px 0 8px; border-left: 1px solid var(--line-soft); }
+.strip-open { width: 20px; height: 22px; padding: 0; border: 1px solid transparent; border-radius: 6px; background: none; color: var(--ink-2); font: inherit; font-weight: 700; cursor: pointer; }
+.strip-open:hover, .strip-open[aria-expanded="true"] { border-color: var(--line-soft); background: var(--hover); color: var(--on-fill); }
+.strip-open:focus-visible, .strip-dot:focus-visible { outline: 2px dashed var(--accent); outline-offset: 2px; }
+.strip-track { position: relative; flex: 1; width: 100%; }
+.strip-dot { position: absolute; left: 50%; width: 12px; height: 12px; padding: 0; transform: translateX(-50%); border: 2px solid var(--ink-2); border-radius: 50%; background: var(--card); cursor: pointer; }
+.strip-dot:hover, .strip-dot:focus-visible { background: var(--ink-2); }
+.strip-dot.marked { width: 14px; height: 14px; border-color: var(--alert); background: var(--alert); }
+.strip-mark { display: block; color: var(--on-alert); font-size: 9px; font-weight: 800; line-height: 10px; text-align: center; }
+.strip-tip { position: absolute; right: calc(100% + 8px); top: -6px; z-index: 6; display: none; width: max-content; max-width: min(260px, calc(var(--right-w, 280px) - 60px)); padding: 6px 8px;
+  border: 1px solid var(--line); border-radius: 8px; background: var(--card); color: var(--ink); box-shadow: 3px 3px 0 var(--shadow-soft); font-size: var(--t-xs); font-weight: 400; text-align: left; white-space: normal; overflow-wrap: anywhere; }
+.strip-dot[data-low] .strip-tip { top: auto; bottom: -6px; }
+.strip-dot:hover .strip-tip, .strip-dot:focus-visible .strip-tip { display: block; }
+.strip-tip-when { display: block; margin-top: 2px; color: var(--ink-2); }
+
+.chat-overlay { grid-column: 1; grid-row: 1 / -1; z-index: 5; position: relative; display: flex; flex-direction: column; min-height: 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px;
+  background: var(--card); color: var(--ink); box-shadow: 4px 4px 0 var(--shadow-soft); font-size: var(--t-sm); }
+.ov-close { position: absolute; top: 4px; right: 6px; width: 24px; height: 24px; padding: 0; border: 1px solid transparent; border-radius: 6px; background: none; color: var(--ink-2); font: inherit; font-size: 1.1rem; line-height: 1; cursor: pointer; }
+.ov-close:hover, .ov-close:focus-visible { border-color: var(--line-soft); background: var(--hover); color: var(--on-fill); }
+.ov-h { margin: 0 0 4px; font-size: var(--t-sm); font-weight: 700; }
+.ov-sel { height: clamp(60px, var(--ov-sel-h, 30%), 70%); flex: none; min-height: 0; display: flex; flex-direction: column; }
+.ov-sel .ov-h { padding-right: 28px; }
+.ov-sel .ov-prompts { flex: 1; min-height: 0; overflow: hidden auto; padding: 2px 4px 2px 2px; }
+.ov-prompts, .ov-chats { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 4px; }
+.ov-menu, .ov-menu .menu-activator { display: block; min-width: 0; }
+.ov-prompt, .ov-chat { width: 100%; display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; padding: 5px 8px; border: 1px solid var(--line-soft); border-radius: 8px;
+  background: var(--card); color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
+.ov-prompt:hover, .ov-chat:hover { border-color: var(--line); }
+.ov-prompt:focus-visible, .ov-chat:focus-visible, .ov-kind:focus-visible, .ov-search:focus-visible, .ov-divider:focus-visible { outline: 2px dashed var(--accent); outline-offset: 2px; }
+.ov-prompt.on, .ov-chat.on { border-color: var(--line); background: var(--sky); color: var(--on-fill); }
+.ov-prompt.on::before { content: "✓"; font-weight: 700; }
+.ov-chat.on .ov-text { font-weight: 700; }
+.ov-text { flex: 1 1 12ch; min-width: 0; overflow-wrap: anywhere; }
+.ov-when { color: var(--ink-2); font-size: var(--t-xs); white-space: nowrap; }
+.ov-prompt.on .ov-when, .ov-chat.on .ov-when { color: inherit; }
+.ov-tag { padding: 0 6px; border: 1px solid currentColor; border-radius: 999px; font-size: var(--t-xs); white-space: nowrap; }
+.ov-chips { display: flex; flex-wrap: wrap; gap: 4px; flex-basis: 100%; }
+.ov-chips .chip { padding: 0 6px; border-radius: 999px; background: var(--stone); color: var(--on-fill); font-size: var(--t-xs); }
+.ov-divider { flex: none; height: 9px; margin: 4px -10px; cursor: row-resize; touch-action: none; background: linear-gradient(var(--line-soft), var(--line-soft)) center / 100% 1px no-repeat; }
+.ov-divider:hover, .ov-divider.dragging { background-image: linear-gradient(var(--line), var(--line)); background-size: 100% 3px; }
+.ov-filters { flex: none; display: flex; flex-direction: column; gap: 6px; }
+.ov-kinds { display: flex; flex-wrap: wrap; gap: 4px; }
+.ov-kind { padding: 3px 10px; border: 1px solid var(--line-soft); border-radius: 999px; background: var(--card); color: var(--ink); font: inherit; font-size: var(--t-xs); cursor: pointer; }
+.ov-kind:hover { border-color: var(--line); }
+.ov-kind.on { border-color: var(--line); background: var(--sky); color: var(--on-fill); font-weight: 600; }
+.ov-kind.on::before { content: "✓ "; }
+.ov-search { width: 100%; padding: 5px 8px; border: 1px solid var(--line-soft); border-radius: 8px; background: var(--card); color: var(--ink); font: inherit; }
+.ov-hint, .ov-empty { margin: 0; color: var(--ink-2); font-size: var(--t-xs); }
+.ov-chats-sec { flex: 1; min-height: 60px; margin-top: 10px; overflow: hidden auto; }
+
+/* ── #wi247 C7: the input pane under its drag line, the bottom bar, the Settings popover, a reply's note link ── */
+.plan-status { margin-right: .5em; }   /* C4 review: the status word kept a gap before the entry's text ("completed Log the findings") */
+
+/* the drag line above the message box: a horizontal separator (app.js moves it, --chat-input-h); only a 2px accent line shows, on hover, focus and drag, as the other splitters */
+.chat-split { position: relative; flex: none; height: 8px; margin: -4px 0; cursor: row-resize; touch-action: none; outline: none; }
+.chat-split::after { content: ""; position: absolute; left: 0; right: 0; top: 3px; height: 2px; background: var(--line-soft); }   /* at rest a soft line: with no box round the input it is the only separation from the column */
+.chat-split:hover::after, .chat-split:focus-visible::after, .chat-split.dragging::after { background: var(--accent); }
+body.is-splitting-rows { cursor: row-resize; user-select: none; }
+
+.chat-compose { flex: none; display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.chat-input-wrap { position: relative; }
+.chat .chat-input { display: block; height: var(--chat-input-h, 96px); resize: none; }
+.chat-chips { display: flex; flex-wrap: wrap; gap: 4px; margin: 0; padding: 0; list-style: none; }
+.chat-chip { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; padding: 1px 4px 1px 8px; border: 1px solid var(--line-soft); border-radius: 999px; background: var(--card); color: var(--ink); font-size: var(--t-xs); }
+.chat-chip-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-chip-x { padding: 0 4px; border: 0; border-radius: 999px; background: none; color: var(--ink-2); font: inherit; cursor: pointer; }
+.chat-chip-x:hover, .chat-chip-x:focus-visible { background: var(--hover); color: var(--on-fill); }
+.chat-attach-why { font-size: var(--t-xs); color: var(--alert); overflow-wrap: anywhere; }
+
+/* "/" completion: the agent's slash commands, above the box */
+.chat-slash { position: absolute; left: 0; right: 0; bottom: 100%; z-index: 30; margin: 0 0 4px; padding: 4px; list-style: none; max-height: 40vh; overflow-y: auto;
+  background: var(--card); color: var(--ink); border: 2px solid var(--line); border-radius: 10px; box-shadow: 3px 3px 0 var(--shadow); font-size: var(--t-sm); }
+.chat-slash li { padding: 4px 8px; border-radius: 6px; cursor: pointer; overflow-wrap: anywhere; }
+.chat-slash li.cur, .chat-slash li:hover { background: var(--hover); color: var(--on-fill); }
+.slash-name { font-family: var(--f-mono); font-weight: 600; }
+.slash-desc { margin-left: .5em; color: inherit; opacity: .8; }
+
+/* the bottom bar: attachments | model | mode | Settings, as drawn; it wraps on a narrow panel rather than cut a button off */
+.chat-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 4px; min-width: 0; font-size: var(--t-sm); }
+.chat-bar .menu-wrap, .chat-settings-wrap { display: inline-block; min-width: 0; max-width: 100%; }
+.chat-bar-btn { max-width: 100%; padding: 2px 6px; border: 1px solid transparent; border-radius: 6px; background: none; color: var(--ink); font: inherit; cursor: pointer;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-bar-btn:hover:not(:disabled), .chat-bar-btn:focus-visible, .chat-bar-btn[aria-expanded="true"] { border-color: var(--line-soft); background: var(--hover); color: var(--on-fill); outline: none; }
+.chat-bar-btn:disabled { color: var(--ink-2); cursor: default; }
+.chat-bar-sep { color: var(--ink-2); }
+.chat-unsandboxed { padding: 0 6px; border: 1px solid var(--alert); border-radius: 6px; color: var(--alert); font-weight: 700; font-size: var(--t-xs); letter-spacing: .02em; }
+.chat-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+/* the Settings popover: placed by app.js (rtm.place) beside its button, never clipped by the panel */
+.chat-settings-pop { width: min(360px, calc(100vw - 16px)); max-height: min(85vh, 780px); white-space: normal; }
+.chat-settings { display: flex; flex-direction: column; gap: 10px; padding: 4px 6px; font-size: var(--t-sm); }
+.chat-settings h3, .chat-settings legend { margin: 0 0 4px; padding: 0; font-size: var(--t-sm); font-weight: 700; }
+.chat-set-group { margin: 0; padding: 0 0 8px; border: 0; border-bottom: 1px solid var(--line-soft); }
+.chat-set-group:last-child { border-bottom: 0; padding-bottom: 0; }
+.chat-set-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.chat-set-row > span:first-child { color: var(--ink-2); }
+.chat-set-command { flex: 1; min-width: 0; padding: 3px 6px; border: 1px solid var(--line-soft); border-radius: 6px; background: var(--card); color: var(--ink); font-size: var(--t-xs); }
+.chat-set-name { overflow-wrap: anywhere; font-size: var(--t-xs); }
+.chat-set-days { width: 5em; padding: 2px 4px; border: 1px solid var(--line-soft); border-radius: 6px; background: var(--card); color: var(--ink); font: inherit; }
+.chat-set-check { display: flex; align-items: flex-start; gap: 6px; padding: 2px 0; cursor: pointer; }
+.chat-set-check input { margin-top: 3px; accent-color: var(--accent); }
+.chat-set-note { margin: 2px 0 0; color: var(--ink-2); font-size: var(--t-xs); overflow-wrap: anywhere; }
+.chat-set-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+.chat-set-btn { padding: 2px 10px; border: 1px solid var(--line); border-radius: 999px; background: var(--card); color: var(--ink); font: inherit; font-size: var(--t-xs); cursor: pointer; }
+.chat-set-btn:hover:not(:disabled), .chat-set-btn:focus-visible { background: var(--hover); color: var(--on-fill); }
+.chat-set-btn:disabled { opacity: .5; cursor: default; }
+
+/* a reply turned into a note: its link under the bubble */
+.bubble-note { align-self: flex-start; margin: 0 4px; font-size: var(--t-xs); }
+
+/* a toast's one action (Undo) */
+.toast-action { margin-left: 12px; padding: 1px 10px; border: 1px solid currentColor; border-radius: 999px; background: none; color: inherit; font: inherit; cursor: pointer; }
+.toast-action:hover, .toast-action:focus-visible { background: var(--hover); color: var(--on-fill); }
+.bubble-pick { width: 0; height: 0; padding: 0; border: 0; overflow: hidden; }   /* the item picker opened from "Turn into note": only its list shows */

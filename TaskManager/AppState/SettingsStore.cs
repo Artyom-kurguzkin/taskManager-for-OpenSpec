@@ -21,7 +21,9 @@ public sealed record AppSettings(
     string? LogsDir = null,   // where the run logs, crash notes and freeze dumps go: an absolute folder; null = the app's own (Paths.Logs). Read before the settings are opened (PeekLogsDir)
     Dictionary<string, Dictionary<string, BoardOptions>>? Arrangements = null,   // per project (Key): the arrangements saved under a name, each a snapshot of the project's BoardOptions; null = none (also every file written before they existed)
     int? MenuWidth = null,         // the expanded side menu's width in px, as dragged; null = the default; read clamped to PanelWidths' limits
-    int? RightPanelWidth = null);  // the right panel's width in px, the same
+    int? RightPanelWidth = null,   // the right panel's width in px, the same
+    List<string>? ChatKinds = null,    // #wi247 C6: the chat overlay's event-type filter (PromptFinder kinds); null = every kind
+    int? ChatOverlaySplit = null);     // the chat overlay's divider: the height of its prompts list in px; null = the default
 
 /// <summary>The widths the user can drag the side menu and the right panel to (#wi239), in px.</summary>
 public static class PanelWidths
