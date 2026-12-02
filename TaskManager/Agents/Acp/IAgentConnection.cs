@@ -34,6 +34,9 @@ public interface IAgentConnection : IAsyncDisposable
     /// <summary>mcp/message: the agent's MCP requests to a server declared with <see cref="McpServer.OverAcp"/>, answered in this process. Unset, they are refused as server unavailable.</summary>
     Func<McpRequest, Task<McpResponse>>? ServeMcp { set; }
 
+    /// <summary>Text appended to the agent's system prompt on session/new and session/load (ACP systemPrompt, append), when the agent advertises it; the sandbox sets it (#wi247).</summary>
+    string? Instructions { set { } }
+
     /// <summary>The process exited or the pipe broke, with the reason (the agent's last stderr line when it wrote one).</summary>
     event Action<string> Ended;
 }

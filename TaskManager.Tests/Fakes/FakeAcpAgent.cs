@@ -32,6 +32,12 @@ public sealed class FakeAcpAgent(string script = "reply") : IAgentLauncher, IAsy
     /// <summary>promptCapabilities.embeddedContext: whether it takes embedded resource blocks.</summary>
     public bool EmbeddedContext { get; set; }
 
+    /// <summary>sessionCapabilities.systemPrompt: whether it takes a client system prompt on session/new and load, as the pinned claude-agent-acp does.</summary>
+    public bool SystemPrompt { get; set; } = true;
+
+    /// <summary>agentCapabilities.loadSession: whether it answers session/load.</summary>
+    public bool LoadSession { get; set; }
+
     /// <summary>The slash commands it offers (available_commands_update after session/new): name and description.</summary>
     public static readonly (string Name, string Description)[] Commands = [("compact", "Compact the conversation"), ("context", "Show the context usage"), ("review", "Review the changes")];
 
@@ -69,6 +75,13 @@ public sealed class FakeAcpAgent(string script = "reply") : IAgentLauncher, IAsy
     /// <summary>The agent's side of its connection has ended: the client closed the agent's input (as a ChatSession does once it saw the agent end).</summary>
     public bool Closed => loop?.IsCompleted == true;
 
+    /// <summary>Each connection made to it (one agent process each), in order: whether it has ended.</summary>
+    public IReadOnlyList<bool> ConnectionsClosed { get { lock (loops) return [.. loops.Select(l => l.IsCompleted)]; } }
+    private readonly List<Task> loops = [];
+
+    /// <summary>While set, <see cref="StartAsync"/> fails with it (an agent that cannot be started: a missing adapter, a sandbox problem).</summary>
+    public Exception? StartFails { get; set; }
+
     /// <summary>The board's mcp/message answers the "board" script got, in order: (inner method, the client's whole response).</summary>
     public ConcurrentQueue<(string Method, JsonObject Answer)> McpAnswers { get; } = new();
 
@@ -93,7 +106,15 @@ public sealed class FakeAcpAgent(string script = "reply") : IAgentLauncher, IAsy
     public TaskCompletionSource<JsonObject> PermissionAnswer { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     /// <summary>A new connection to this agent (an <see cref="IAgentLauncher"/>, so a ChatSession can start it).</summary>
-    public Task<IAgentConnection> StartAsync(string cwd, CancellationToken ct, Action<string>? progress = null) => Task.FromResult<IAgentConnection>(Connect());
+    public async Task<IAgentConnection> StartAsync(string cwd, CancellationToken ct, Action<string>? progress = null)
+    {
+        if (StartHold is { } hold) await hold.Task;
+        if (StartFails is { } fails) throw fails;
+        return Connect();
+    }
+
+    /// <summary>While set, <see cref="StartAsync"/> waits for it (a start that takes a while).</summary>
+    public TaskCompletionSource? StartHold { get; set; }
 
     /// <summary>What the "all" script says and does (#wi247 C4), for the tests to compare with.</summary>
     public static class All
@@ -117,7 +138,9 @@ public sealed class FakeAcpAgent(string script = "reply") : IAgentLauncher, IAsy
         stdout = new(agentOut, Utf8) { AutoFlush = true };
         stderr = new(agentErr, Utf8) { AutoFlush = true };
         stdin = new(agentIn, Utf8);
-        loop = Task.Run(RunAsync);
+        (StreamReader input, StreamWriter output, StreamWriter errors) = (stdin, stdout, stderr);
+        loop = Task.Run(() => RunAsync(input, output, errors));   // its own pipes: an earlier connection that ends later never closes this one's
+        lock (loops) loops.Add(loop);
         return new AcpClient(new StreamReader(clientIn, Utf8), new StreamWriter(clientOut, Utf8) { AutoFlush = true }, new StreamReader(clientErr, Utf8));
     }
 
@@ -147,11 +170,21 @@ public sealed class FakeAcpAgent(string script = "reply") : IAgentLauncher, IAsy
 
     private Task Answer(JsonNode? id, JsonNode result) => SendAsync(new JsonObject { ["jsonrpc"] = "2.0", ["id"] = id?.DeepClone(), ["result"] = result });
 
-    private async Task RunAsync()
+    /// <summary>When set, the agent ends as soon as it starts, with this as its last error line (sbx exec of a command the sandbox does not have).</summary>
+    public string? DiesWith { get; set; }
+
+    private async Task RunAsync(StreamReader input, StreamWriter output, StreamWriter errors)
     {
+        if (DiesWith is { } last)
+        {
+            try { await errors.WriteLineAsync(last); } catch { }
+            try { await errors.DisposeAsync(); } catch { }
+            try { await output.DisposeAsync(); } catch { }
+            return;
+        }
         try
         {
-            while (await stdin!.ReadLineAsync() is { } line)
+            while (await input.ReadLineAsync() is { } line)
             {
                 if (JsonNode.Parse(line) is not JsonObject m) continue;
                 received.Enqueue(m);
@@ -169,7 +202,8 @@ public sealed class FakeAcpAgent(string script = "reply") : IAgentLauncher, IAsy
                             ["protocolVersion"] = 1,
                             ["agentCapabilities"] = new JsonObject
                             {
-                                ["loadSession"] = false,
+                                ["loadSession"] = LoadSession,
+                                ["sessionCapabilities"] = SystemPrompt ? new JsonObject { ["systemPrompt"] = new JsonObject { ["mode"] = new JsonObject { ["override"] = new JsonObject() } } } : new JsonObject(),
                                 ["promptCapabilities"] = new JsonObject { ["image"] = Image, ["audio"] = false, ["embeddedContext"] = EmbeddedContext },
                                 ["mcpCapabilities"] = new JsonObject { ["http"] = false, ["sse"] = false, ["acp"] = true },   // as the pinned claude-agent-acp advertises acp
                             },
@@ -185,6 +219,9 @@ public sealed class FakeAcpAgent(string script = "reply") : IAgentLauncher, IAsy
                             ["sessionUpdate"] = "available_commands_update",
                             ["availableCommands"] = new JsonArray([.. Commands.Select(c => (JsonNode)new JsonObject { ["name"] = c.Name, ["description"] = c.Description })]),
                         }));
+                        break;
+                    case "session/load":
+                        await Answer(m["id"], new JsonObject { ["configOptions"] = Options(model, mode) });
                         break;
                     case "session/set_config_option":
                         string configId = m["params"]?["configId"]?.GetValue<string>() ?? "", value = m["params"]?["value"]?.GetValue<string>() ?? "";
@@ -207,8 +244,8 @@ public sealed class FakeAcpAgent(string script = "reply") : IAgentLauncher, IAsy
         catch (IOException) { }      // the pipes closed ("die")
         catch (ObjectDisposedException) { }
         // stdin ended: a process would exit here, closing its output
-        try { await stdout!.DisposeAsync(); } catch { }
-        try { await stderr!.DisposeAsync(); } catch { }
+        try { await output.DisposeAsync(); } catch { }
+        try { await errors.DisposeAsync(); } catch { }
     }
 
     private async Task PromptAsync(JsonObject m)

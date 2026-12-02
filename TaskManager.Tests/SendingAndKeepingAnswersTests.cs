@@ -63,9 +63,9 @@ public sealed class SendingAndKeepingAnswersTests : IDisposable
         bar.WaitForAssertion(() => Assert.False(bar.Find("button.chat-model").HasAttribute("disabled")), Wait);
 
         // the model button lists the model option's values, as the agent named them, and shows the current one
-        Assert.Contains("Default (recommended)", bar.Find("button.chat-model").TextContent);
+        Assert.Contains("default", bar.Find("button.chat-model").TextContent);   // this agent's "Default (recommended)" names no model: its id shows
         await bar.InvokeAsync(() => bar.Find("button.chat-model").Click());
-        Assert.Equal(["Default (recommended)", "Opus", "Haiku"], MenuItems(bar, "Model").Select(i => i.QuerySelector(".choice-name")!.TextContent.Trim()));
+        Assert.Equal(["default", "Opus", "Haiku"], MenuItems(bar, "Model").Select(i => i.QuerySelector(".choice-name")!.TextContent.Trim()));
         await bar.InvokeAsync(() => MenuItems(bar, "Model")[1].Click());
         JsonObject set = await Received(agent, "session/set_config_option");
         Assert.Equal(("model", "opus"), ((string?)set["params"]!["configId"], (string?)set["params"]!["value"]));
@@ -89,6 +89,224 @@ public sealed class SendingAndKeepingAnswersTests : IDisposable
         await agent.SendUpdateAsync(new JsonObject { ["sessionUpdate"] = "usage_update", ["used"] = 5000, ["size"] = 200000, ["cost"] = new JsonObject { ["amount"] = 0.25, ["currency"] = "USD" } });
         bar.WaitForAssertion(() => Assert.Contains("5,000 of 200,000", bar.Find("button.chat-model").GetAttribute("title")), Wait);
         Assert.Contains("0.25 USD", bar.Find("button.chat-model").GetAttribute("title"));
+    }
+
+    [Fact(DisplayName = "Model and mode can be picked before the first prompt, on the session opened ahead, and the first prompt runs with the pick")]
+    public async Task PickBeforeTheFirstPrompt()
+    {
+        await using FakeAcpAgent agent = new("reply") { StartHold = new TaskCompletionSource() };
+        await using ChatSession chat = new(agent) { SettingsPath = ChatSettingsFile };
+        await using BunitContext ctx = NewContext(chat);
+        IRenderedComponent<ChatBottomBar> bar = ctx.Render<ChatBottomBar>(p => p.Add(c => c.Root, repo.Path));
+
+        // while the agent starts, the status line says so and the buttons say they are not available yet
+        Task opened = chat.OpenAsync(repo.Path);
+        bar.WaitForAssertion(() => Assert.Equal(ChatSession.Connecting + "…", bar.Find(".chat-sandbox").TextContent.Trim()), Wait);
+        Assert.Equal("model…", bar.Find("button.chat-model").TextContent.Trim());
+        Assert.Contains("not available yet", bar.Find("button.chat-model").GetAttribute("title"));
+        agent.StartHold.SetResult();
+        await opened.WaitAsync(Wait);
+
+        // nothing sent, and model and mode list the agent's values
+        bar.WaitForAssertion(() => Assert.False(bar.Find("button.chat-model").HasAttribute("disabled")), Wait);
+        Assert.Empty(bar.FindAll(".chat-sandbox"));
+        Assert.Empty(chat.Turns);
+        await bar.InvokeAsync(() => bar.Find("button.chat-model").Click());
+        await bar.InvokeAsync(() => MenuItems(bar, "Model").First(i => i.TextContent.Contains("Haiku")).Click());
+        await bar.InvokeAsync(() => bar.Find("button.chat-mode").Click());
+        await bar.InvokeAsync(() => MenuItems(bar, "Mode").First(i => i.TextContent.Contains("Plan")).Click());
+        bar.WaitForAssertion(() => Assert.Contains("Haiku", bar.Find("button.chat-model").TextContent), Wait);
+
+        await chat.SendAsync("hello", repo.Path).WaitAsync(Wait);
+
+        // the first prompt went on the same session, after the picks: one agent, one initialize, one session/new
+        Assert.Null(chat.Turns[0].Error);
+        string[] said = [.. agent.Received.Select(m => (string?)m["method"]).OfType<string>()];
+        Assert.Equal(["initialize", "session/new", "session/set_config_option", "session/set_config_option", "session/prompt"], said);
+        Assert.Equal([("model", "haiku"), ("mode", "plan")], agent.Received.Where(m => (string?)m["method"] == "session/set_config_option").Select(m => ((string?)m["params"]!["configId"], (string?)m["params"]!["value"])));
+        Assert.Single(agent.ConnectionsClosed);
+        Assert.Contains("Haiku", bar.Find("button.chat-model").TextContent);   // the bar still shows the pick
+        Assert.False(chat.CanOpen(repo.Path));   // the chat's session is kept: nothing more to open
+    }
+
+    [Fact(DisplayName = "A session that could not be opened ahead says why in the bar, and sending still starts the agent")]
+    public async Task OpenAheadFailureLeavesSendWorking()
+    {
+        await using FakeAcpAgent agent = new("reply") { StartFails = new InvalidOperationException("The sandbox is not available: sbx is not installed.") };
+        await using ChatSession chat = new(agent) { SettingsPath = ChatSettingsFile };
+        await using BunitContext ctx = NewContext(chat);
+        IRenderedComponent<ChatBottomBar> bar = ctx.Render<ChatBottomBar>(p => p.Add(c => c.Root, repo.Path));
+
+        await chat.OpenAsync(repo.Path).WaitAsync(Wait);   // never throws
+
+        bar.WaitForAssertion(() => Assert.Equal("The sandbox is not available: sbx is not installed.", bar.Find(".chat-sandbox.problem").TextContent.Trim()), Wait);
+        Assert.True(bar.Find("button.chat-model").HasAttribute("disabled"));
+        Assert.Contains("not available", bar.Find("button.chat-model").GetAttribute("title"));
+        Assert.False(chat.CanOpen(repo.Path));   // not tried again on its own
+        Assert.Empty(agent.ConnectionsClosed);
+
+        agent.StartFails = null;   // the owner fixed it; the first send tries again
+        await chat.SendAsync("hello", repo.Path).WaitAsync(Wait);
+
+        Assert.Null(chat.Turns[0].Error);
+        Assert.Equal(string.Concat(FakeAcpAgent.ReplyChunks("hello")), chat.Turns[0].Reply);
+        bar.WaitForAssertion(() => Assert.Empty(bar.FindAll(".chat-sandbox")), Wait);   // the line gave way to the turn
+        Assert.False(bar.Find("button.chat-model").HasAttribute("disabled"));
+    }
+
+    /// <summary>The model option as @agentclientprotocol/claude-agent-acp 0.113.0 sent it in session/new (captured; the default value is named "Default (recommended)", its description is the model).</summary>
+    private const string RealModelOption = """
+        {"id":"model","name":"Model","description":"AI model to use","category":"model","type":"select","currentValue":"default","options":[
+         {"value":"default","name":"Default (recommended)","description":"Opus 5.5"},
+         {"value":"opus","name":"Opus 5.5","description":"For complex work and everyday tasks"},
+         {"value":"claude-fable-5-2","name":"Fable 5.2","description":"For your toughest challenges"},
+         {"value":"sonnet","name":"Sonnet 5.5","description":"Most efficient for simpler tasks"},
+         {"value":"haiku","name":"Haiku 5.5","description":"Fastest for quick answers"}]}
+        """;
+
+    [Fact(DisplayName = "A generic Default (recommended) model is shown as the model the agent says it is, in the bar and in the list")]
+    public async Task DefaultModelIsNamed()
+    {
+        await using FakeAcpAgent agent = new("reply");
+        await using ChatSession chat = new(agent) { SettingsPath = ChatSettingsFile };
+        await using BunitContext ctx = NewContext(chat);
+        IRenderedComponent<ChatBottomBar> bar = ctx.Render<ChatBottomBar>(p => p.Add(c => c.Root, repo.Path));
+        await chat.SendAsync("hello", repo.Path).WaitAsync(Wait);
+        bar.WaitForAssertion(() => Assert.False(bar.Find("button.chat-model").HasAttribute("disabled")), Wait);
+
+        await agent.SendUpdateAsync(new JsonObject { ["sessionUpdate"] = "config_option_update", ["configOptions"] = new JsonArray(JsonNode.Parse(RealModelOption)) });
+        bar.WaitForAssertion(() => Assert.Equal("Opus 5.5 (default)", bar.Find("button.chat-model").TextContent.Trim()), Wait);
+        await bar.InvokeAsync(() => bar.Find("button.chat-model").Click());
+        Assert.Equal(["Opus 5.5 (default)", "Opus 5.5", "Fable 5.2", "Sonnet 5.5", "Haiku 5.5"], MenuItems(bar, "Model").Select(i => i.QuerySelector(".choice-name")!.TextContent.Trim()));
+        Assert.DoesNotContain("recommended", bar.Markup);
+    }
+
+    /// <summary>
+    /// The model option claude-agent-acp 0.113.0 sent in session/new on the first session of a new sandbox (captured 2 Dec 2026 inside sbx): the default names only the family, "Sonnet",
+    /// and the turn then reported usage_update _meta "_claude/model": "claude-sonnet-5-5".
+    /// </summary>
+    private const string FirstRunModelOption = """
+        {"id":"model","name":"Model","description":"AI model to use","category":"model","type":"select","currentValue":"default","options":[
+         {"value":"default","name":"Default (recommended)","description":"Sonnet"},
+         {"value":"sonnet","name":"Sonnet 5.5","description":"Sonnet 5.5 · Efficient for routine tasks"},
+         {"value":"fable","name":"Fable 5.2","description":"Fable 5.2 · Most capable for your hardest and longest-running tasks"},
+         {"value":"opus","name":"Opus 5.5","description":"Opus 5.5 · Best for everyday, complex tasks"},
+         {"value":"haiku","name":"Haiku 5.5","description":"Haiku 5.5 · Fastest for quick answers"}]}
+        """;
+
+    /// <summary>
+    /// The same adapter on a later session of that sandbox (captured the same day, first entries of fourteen): the default's description is "Sonnet 5.5",
+    /// while a turn on it reported "_claude/model": "claude-opus-5-5".
+    /// </summary>
+    private const string LaterModelOption = """
+        {"id":"model","name":"Model","description":"AI model to use","category":"model","type":"select","currentValue":"default","options":[
+         {"value":"default","name":"Default (recommended)","description":"Sonnet 5.5"},
+         {"value":"opus","name":"Opus 5.5","description":"For complex work and everyday tasks"},
+         {"value":"fable","name":"Fable 5.2","description":"For your toughest challenges"},
+         {"value":"sonnet","name":"Sonnet 5.5","description":"Most efficient for simpler tasks"},
+         {"value":"haiku","name":"Haiku 5.5","description":"Fastest for quick answers"},
+         {"value":"claude-haiku-4-5-20251001","name":"Haiku 4.5","description":"Fastest for quick answers"},
+         {"value":"claude-sonnet-5","name":"Sonnet 5","description":"Efficient for routine tasks"},
+         {"value":"claude-opus-5","name":"Opus 5","description":"Best for everyday, complex tasks"}]}
+        """;
+
+    [Fact(DisplayName = "The default model is shown by the model the agent's data names, before any prompt and once a turn says which model ran")]
+    public async Task DefaultModelNamedFromTheAgentsData()
+    {
+        await using FakeAcpAgent agent = new("reply");
+        await using ChatSession chat = new(agent) { SettingsPath = ChatSettingsFile };
+        await using BunitContext ctx = NewContext(chat);
+        IRenderedComponent<ChatBottomBar> bar = ctx.Render<ChatBottomBar>(p => p.Add(c => c.Root, repo.Path));
+        await chat.OpenAsync(repo.Path).WaitAsync(Wait);
+        string Shown() => bar.Find("button.chat-model").TextContent.Trim();
+        async Task Options(string option) => await agent.SendUpdateAsync(new JsonObject { ["sessionUpdate"] = "config_option_update", ["configOptions"] = new JsonArray(JsonNode.Parse(option)) });
+        async Task Ran(string model) => await agent.SendUpdateAsync(new JsonObject { ["sessionUpdate"] = "usage_update", ["used"] = 100, ["size"] = 1000, ["_meta"] = new JsonObject { ["_claude/model"] = model } });
+
+        // the captured first run: the family alone names the first model of that family the agent lists; the turn's model agrees
+        await Options(FirstRunModelOption);
+        bar.WaitForAssertion(() => Assert.Equal("Sonnet 5.5 (default)", Shown()), Wait);
+        await bar.InvokeAsync(() => bar.Find("button.chat-model").Click());
+        Assert.Equal("Sonnet 5.5 (default)", MenuItems(bar, "Model")[0].QuerySelector(".choice-name")!.TextContent.Trim());
+        await bar.InvokeAsync(() => bar.Find(".menu-backdrop").Click());
+        await Ran("claude-sonnet-5-5");
+        bar.WaitForAssertion(() => Assert.Equal("Sonnet 5.5 (default)", Shown()), Wait);
+        await chat.DisposeAsync();
+
+        // the captured later session: the description says Sonnet 5.5 until a turn says it ran Opus 5.5; what ran wins
+        await using ChatSession later = new(agent) { SettingsPath = ChatSettingsFile };
+        await using BunitContext ctx2 = NewContext(later);
+        bar = ctx2.Render<ChatBottomBar>(p => p.Add(c => c.Root, repo.Path));
+        await later.OpenAsync(repo.Path).WaitAsync(Wait);
+        await Options(LaterModelOption);
+        bar.WaitForAssertion(() => Assert.Equal("Sonnet 5.5 (default)", Shown()), Wait);
+        await Ran("claude-opus-5-5");
+        bar.WaitForAssertion(() => Assert.Equal("Opus 5.5 (default)", Shown()), Wait);
+        await Ran("claude-haiku-4-5-20251001");   // a dated id is the choice it is
+        bar.WaitForAssertion(() => Assert.Equal("Haiku 4.5 (default)", Shown()), Wait);
+        await Ran("claude-nova-1");               // a model that is not among the choices: shown as the agent named it
+        bar.WaitForAssertion(() => Assert.Equal("claude-nova-1 (default)", Shown()), Wait);
+        await later.DisposeAsync();
+
+        // descriptions in other shapes, before any turn: a choice named anywhere in it (the longest), a model the list lacks, or none at all
+        foreach ((string description, string shown) in new[]
+        {
+            ("Opus 5.5 · Best for everyday, complex tasks", "Opus 5.5 (default)"),
+            ("Opus 5.5 with 1M context", "Opus 5.5 (default)"),
+            ("Use the default model (currently Opus 5.5)", "Opus 5.5 (default)"),
+            ("Opus 6", "Opus 6 (default)"),
+            ("Use the default model", "default"),
+        })
+        {
+            await using ChatSession one = new(agent) { SettingsPath = ChatSettingsFile };
+            await using BunitContext c3 = NewContext(one);
+            bar = c3.Render<ChatBottomBar>(p => p.Add(c => c.Root, repo.Path));
+            await one.OpenAsync(repo.Path).WaitAsync(Wait);
+            JsonObject option = JsonNode.Parse(LaterModelOption)!.AsObject();
+            option["options"]![0]!["description"] = description;
+            await Options(option.ToJsonString());
+            bar.WaitForAssertion(() => Assert.Equal(shown, Shown()), Wait);
+        }
+    }
+
+    [Fact(DisplayName = "The bar has no separator text to dangle at a wrapped line, and a menu backdrop stands only while its menu is shown")]
+    public async Task BarHasNoSeparatorTextAndNoStrayBackdrop()
+    {
+        await using FakeAcpAgent agent = new("reply");
+        await using ChatSession chat = new(agent) { SettingsPath = ChatSettingsFile };
+        await using BunitContext ctx = NewContext(chat);
+        IRenderedComponent<ChatBottomBar> bar = ctx.Render<ChatBottomBar>(p => p.Add(c => c.Root, repo.Path));
+
+        // every item after the first is a wrapper, disabled or not: a bare button clips the bar drawn on its left with its own overflow (model and mode lost theirs while disabled)
+        void Wrapped()
+        {
+            IElement[] items = [.. bar.Find(".chat-bar").Children.Where(e => !e.ClassList.Contains("chat-sandbox") && !e.ClassList.Contains("chat-unsandboxed"))];
+            Assert.Equal(4, items.Length);
+            Assert.All(items.Skip(1), e => Assert.False(e.ClassList.Contains("chat-bar-btn"), e.OuterHtml));
+        }
+        Wrapped();
+        await chat.SendAsync("hello", repo.Path).WaitAsync(Wait);
+        bar.WaitForAssertion(() => Assert.False(bar.Find("button.chat-model").HasAttribute("disabled")), Wait);
+        Wrapped();
+
+        // the bars between items are the stylesheet's (one on the left of each item, clipped where a line starts), never a "|" in the markup that could end a line
+        Assert.DoesNotContain("|", bar.Find(".chat-bar").TextContent);
+        Assert.Empty(bar.FindAll(".chat-bar-sep"));
+
+        // a backdrop swallows the next click, so it exists exactly while a menu or the Settings popover is open: none at rest, one while open, none once closed
+        void Check(int backdrops) { Assert.Equal(backdrops, bar.FindAll(".menu-backdrop").Count); Assert.Equal(backdrops, bar.FindAll(".menu-pop").Count); }
+        Check(0);
+        await bar.InvokeAsync(() => bar.Find("button.chat-model").Click());
+        Check(1);
+        await bar.InvokeAsync(() => bar.Find(".menu-backdrop").Click());
+        Check(0);
+        Assert.Empty(MenuItems(bar, "Model"));
+        await bar.InvokeAsync(() => bar.Find("button.chat-mode").Click());
+        await bar.InvokeAsync(() => MenuItems(bar, "Mode")[0].Click());   // a pick closes it too
+        Check(0);
+        await bar.InvokeAsync(() => bar.Find("button.chat-settings-btn").Click());
+        Check(1);
+        await bar.InvokeAsync(() => bar.Find(".menu-backdrop").Click());
+        Check(0);
     }
 
     private static async Task<JsonObject> Received(FakeAcpAgent agent, string method)
@@ -205,6 +423,23 @@ public sealed class SendingAndKeepingAnswersTests : IDisposable
         Assert.Null(GitHistory.GitHistoryApi.RepoRoot);
         Assert.Null(GitHistory.GitHistoryApi.UserName());   // so Me is the system user's name: git is not asked in some other test's folder
         GitHistory.GitHistoryApi.Configure(repo.Path);   // what Workspace.Open does; the next row, and every other class, must not see it
+    }
+
+    [Fact(DisplayName = "Settings puts the sandbox name in the value column with its full name as the title")]
+    public async Task SandboxNameInTheValueColumn()
+    {
+        await using FakeAcpAgent agent = new("reply");
+        await using ChatSession chat = new(agent) { SettingsPath = ChatSettingsFile };
+        await using BunitContext ctx = NewContext(chat);
+
+        IRenderedComponent<ChatSettingsPopover> settings = ctx.Render<ChatSettingsPopover>(p => p.Add(c => c.Root, repo.Path));
+
+        IElement row = settings.FindAll(".chat-set-row").Single(r => r.QuerySelector("span")!.TextContent.Trim() == "Sandbox");
+        IElement name = row.Children[1];   // the second cell, as the agent command's input is
+        Assert.Contains("chat-set-name", name.ClassList);
+        Assert.Equal(TaskManager.Agents.Sandbox.SandboxLauncher.SandboxName(repo.Path), name.GetAttribute("title"));   // cut with an ellipsis on screen, whole in the tooltip
+        Assert.Equal(name.GetAttribute("title"), name.TextContent);
+        Assert.Equal("Run agents without a sandbox", settings.Find(".chat-set-unsandboxed").ParentElement!.TextContent.Trim());   // short enough to stay one line
     }
 
     [Fact(DisplayName = "A board tool switched off in Settings is not passed to the session")]

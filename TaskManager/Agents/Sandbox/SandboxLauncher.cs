@@ -12,8 +12,11 @@ namespace TaskManager.Agents.Sandbox;
 /// <summary>The processes the launcher runs (sbx, docker, git and the agent); tests record them instead.</summary>
 public interface ISandboxRunner
 {
-    /// <summary>Runs a short command to its end: its exit code and its output (stdout then stderr). Throws <see cref="Win32Exception"/> when the program is not installed.</summary>
-    Task<(int Exit, string Output)> RunAsync(string file, IReadOnlyList<string> args, CancellationToken ct);
+    /// <summary>
+    /// Runs a command to its end: its exit code and its output (stdout then stderr). Throws <see cref="Win32Exception"/> when the program is not installed,
+    /// and <see cref="TimeoutException"/> (the process killed) when it has not ended within <paramref name="timeout"/> (none: it may take as long as it takes).
+    /// </summary>
+    Task<(int Exit, string Output)> RunAsync(string file, IReadOnlyList<string> args, CancellationToken ct, TimeSpan? timeout = null);
 
     /// <summary>Starts the agent process with its stdio piped and connects to it over ACP.</summary>
     IAgentConnection Start(string file, IReadOnlyList<string> args, string cwd);
@@ -28,14 +31,20 @@ public delegate void LoginTerminal(string repo);
 /// read-only; each chat is one `sbx exec -i &lt;sandbox&gt; &lt;command&gt;` process. When sbx or Docker cannot serve, it says so and starts nothing:
 /// only <see cref="ChatSettings.Unsandboxed"/> runs the agent on this computer.
 /// </summary>
-public sealed class SandboxLauncher(ISandboxRunner runner, Func<ChatSettings> settings, string home, Func<string, string> attachmentsRoot) : IAgentLauncher
+public sealed class SandboxLauncher(ISandboxRunner runner, Func<ChatSettings> settings, string home, Func<string, string> attachmentsRoot, TimeProvider? time = null) : IAgentLauncher
 {
+    private readonly ILogger log = AppLog.Logger("Chat");
+    private readonly TimeProvider clock = time ?? TimeProvider.System;
+
     private static readonly (string Name, string Text)[] TemplateFiles = [Resource("Dockerfile"), Resource("managed-settings.json")];
 
     /// <summary>rtm-claude:&lt;hash of the Dockerfile and managed settings&gt;: a change to either builds a new template.</summary>
     public static string TemplateTag { get; } = "rtm-claude:" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(string.Concat(TemplateFiles.Select(f => f.Text)))))[..12];
 
-    public static SandboxLauncher Create() => new(new SandboxProcesses(), () => ChatSettings.Load(ChatSettings.DefaultPath), Paths.Home, Notes.NotesApi.AttachmentsRoot);
+    private static SandboxLauncher? shared;
+
+    /// <summary>The app's one launcher, whatever window asks: it keeps one sandbox ensure per project and its state, so a second window never starts a second create.</summary>
+    public static SandboxLauncher Create() => shared ??= new(new SandboxProcesses(), () => ChatSettings.Load(ChatSettings.DefaultPath), Paths.Home, Notes.NotesApi.AttachmentsRoot);
 
     /// <summary>rtm-&lt;folder name&gt;-&lt;6 hex of the full path&gt;: one per repository, so two folders with one name never share a sandbox (and its mounts).</summary>
     public static string SandboxName(string repo)
@@ -52,11 +61,22 @@ public sealed class SandboxLauncher(ISandboxRunner runner, Func<ChatSettings> se
         string[] command = ChatSettings.Words(s.AgentCommand);
         if (command.Length == 0) throw new InvalidOperationException("No agent command is set in the chat settings.");
         string repo = Path.GetFullPath(cwd).TrimEnd('\\');
-        if (s.Unsandboxed) return runner.Start(command[0], command[1..], repo);
+        if (s.Unsandboxed)
+        {
+            try { return runner.Start(command[0], command[1..], repo); }
+            catch (Win32Exception) { throw new InvalidOperationException(CommandMissing(command[0], sandboxed: false)); }   // not .NET's "An error occurred trying to start process ..."
+        }
         progress?.Invoke(Starting);
-        string name = await EnsureSandboxAsync(repo, ct, progress);
-        return new SandboxConnection(runner.Start("sbx", ["exec", "-i", name, .. command], repo));   // exec starts a stopped sandbox; its working folder is the repository
+        string name = await EnsureJoinedAsync(repo, progress, ct);   // joins the ensure the app started when the project opened, if it is still running
+        return new SandboxConnection(runner.Start("sbx", ["exec", "-i", name, .. command], repo), command[0]) { Instructions = HiddenNote(repo) };   // exec starts a stopped sandbox; its working folder is the repository
     }
+
+    /// <summary>What the owner reads when the agent command does not exist where the agent runs (#wi247): the command, and where to change it.</summary>
+    public static string CommandMissing(string command, bool sandboxed) =>
+        $"The agent command '{command}' was not found {(sandboxed ? "in the project's sandbox" : "on this computer")}. Check Settings → Connection → Agent command.";
+
+    /// <summary>sbx exec's last line when the command is not in the sandbox: "executable file `x` not found in $PATH: No such file or directory".</summary>
+    private static readonly Regex NotInPath = new(@"executable file .* not found in \$PATH", RegexOptions.CultureInvariant);
 
     // ── the owner's actions from the chat's Settings (#wi247 C7): each on the project's own sandbox, by its name ──
 
@@ -70,6 +90,25 @@ public sealed class SandboxLauncher(ISandboxRunner runner, Func<ChatSettings> se
         ProcessStartInfo start = new(file) { UseShellExecute = true };
         foreach (string a in args) start.ArgumentList.Add(a);
         Process.Start(start)?.Dispose();
+    }
+
+    /// <summary>
+    /// Log in from the Settings or from a refused turn: the sandbox is created first when it is not there yet (there is nothing to exec into otherwise; the image is built the first time,
+    /// <paramref name="progress"/> says so), then <paramref name="open"/> opens the terminal. Returns why nothing opened, or null.
+    /// </summary>
+    public async Task<string?> LogInAsync(string repo, LoginTerminal open, Action<string>? progress, CancellationToken ct)
+    {
+        progress?.Invoke(Starting);
+        try { await EnsureJoinedAsync(repo, progress, ct); }
+        catch (InvalidOperationException e) { return e.Message; }
+        return Open(open, repo);
+    }
+
+    /// <summary>Runs the login terminal action; the reason when it did not open, else null.</summary>
+    public static string? Open(LoginTerminal open, string repo)
+    {
+        try { open(repo); return null; }
+        catch (Exception e) when (e is Win32Exception or InvalidOperationException) { return $"The login terminal did not open: {e.Message}"; }
     }
 
     /// <summary>Whether the project's sandbox exists and the template image is built: read only (sbx inspect, sbx template ls); a problem (sbx missing, signed out) is said instead.</summary>
@@ -93,6 +132,7 @@ public sealed class SandboxLauncher(ISandboxRunner runner, Func<ChatSettings> se
         try
         {
             (int exit, string output) = await Sbx(["rm", "--force", name], ct);
+            if (exit == 0) Forget(repo);   // "Sandbox ready" is no longer true
             return exit == 0 ? (true, $"Removed the sandbox {name}") : (false, $"sbx rm failed: {LastLine(output)}");
         }
         catch (InvalidOperationException e) { return (false, e.Message); }
@@ -103,12 +143,108 @@ public sealed class SandboxLauncher(ISandboxRunner runner, Func<ChatSettings> se
     {
         (bool removed, string why) = await RemoveAsync(repo, ct);
         if (!removed) return (false, why);
-        try { return (true, $"Rebuilt the sandbox {await EnsureSandboxAsync(Path.GetFullPath(repo).TrimEnd('\\'), ct, null)}"); }
+        try { return (true, $"Rebuilt the sandbox {await EnsureJoinedAsync(repo, null, ct)}"); }
         catch (InvalidOperationException e) { return (false, e.Message); }
     }
 
     /// <summary>What the turn's status line says while the sandbox starts, and while its image is built the first time (#wi247 C4).</summary>
     public const string Starting = "Starting the sandbox", Building = "Building the sandbox image (first time, a few minutes)";
+
+    // ── the sandbox kept ready (#wi247): the app ensures the open project's sandbox in the background; one ensure per project at a time, whoever asks joins it ──
+
+    private readonly object gate = new();
+    private readonly Dictionary<string, Running> running = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, SandboxStatus> statuses = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>The state of a project's sandbox changed (said by <see cref="StatusOf"/>); raised on any thread.</summary>
+    public event Action? StatusChanged;
+
+    /// <summary>What the app last did to the project's sandbox: starting, ready, or why not. Null before it did anything (or unsandboxed).</summary>
+    public SandboxStatus? StatusOf(string repo) { lock (gate) return statuses.GetValueOrDefault(Key(repo)); }
+
+    /// <summary>
+    /// Makes the project's sandbox ready in the background: created (the image built) when missing, started when stopped. Not when the project runs unsandboxed. Never blocks, never throws:
+    /// a problem (sbx missing or signed out, Docker not running) is a warning in the log and a <see cref="SandboxStatus"/>; a second call for the project joins the running one.
+    /// Returns the task only so a test can wait for it.
+    /// </summary>
+    public Task Keep(string repo) => Task.Run(async () =>
+    {
+        try
+        {
+            if (settings().Unsandboxed) return;
+            await EnsureJoinedAsync(repo, null, CancellationToken.None);
+        }
+        catch (Exception e) { AppLog.Logger("Chat").LogWarning("The sandbox for {Repo} was not made ready: {Why}", repo, e.Message); }   // its status already says why; this is the one log line
+    });
+
+    private readonly Dictionary<string, DateTimeOffset> lastEnsure = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly TimeSpan RecheckEvery = TimeSpan.FromMinutes(1);
+
+    /// <summary>
+    /// Looks at the project's sandbox again (the window got focus, the chat panel opened): sbx stops an idle sandbox, so "ready" goes stale. At most once a minute per project;
+    /// it is <see cref="Keep"/>, so a stopped sandbox is started and a missing one made, and "ready" stays on screen until the answer.
+    /// </summary>
+    public void Recheck(string repo)
+    {
+        lock (gate) if (lastEnsure.TryGetValue(Key(repo), out DateTimeOffset at) && clock.GetUtcNow() - at < RecheckEvery) return;
+        _ = Keep(repo);
+    }
+
+    private static string Key(string repo) => Path.GetFullPath(repo).TrimEnd('\\');
+
+    private void Forget(string repo)
+    {
+        lock (gate) statuses.Remove(Key(repo));
+        StatusChanged?.Invoke();
+    }
+
+    private sealed class Running { public Task<string> Task = null!; public Action<string>? Progress; public string? Last; }
+
+    /// <summary>The ensure of the project's sandbox (created, then started): the running one when there is one, else a new one. <paramref name="progress"/> hears what it says from here on.</summary>
+    private Task<string> EnsureJoinedAsync(string repo, Action<string>? progress, CancellationToken ct)
+    {
+        string key = Key(repo);
+        Running run;
+        string? last;
+        lock (gate)
+        {
+            if (!running.TryGetValue(key, out run!))
+            {
+                running[key] = run = new Running();
+                lastEnsure[key] = clock.GetUtcNow();
+                Running mine = run;
+                run.Task = Task.Run(() => RunEnsureAsync(key, mine));
+            }
+            if (progress is not null) run.Progress += progress;
+            last = run.Last;
+        }
+        if (progress is not null && last is not null) progress(last);
+        return run.Task.WaitAsync(ct);
+    }
+
+    private async Task<string> RunEnsureAsync(string repo, Running run)
+    {
+        void Set(SandboxPhase phase, string text)
+        {
+            Action<string>? to = null;
+            lock (gate) { statuses[repo] = new SandboxStatus(phase, text); if (phase == SandboxPhase.Working) { run.Last = text; to = run.Progress; } }
+            StatusChanged?.Invoke();
+            to?.Invoke(text);
+        }
+        try
+        {
+            bool ready;
+            lock (gate) ready = statuses.TryGetValue(repo, out SandboxStatus? now) && now.Phase == SandboxPhase.Ready;
+            if (!ready) Set(SandboxPhase.Working, Starting);   // a recheck of a sandbox that was ready keeps saying so until it knows otherwise
+            string name = await EnsureSandboxAsync(repo, CancellationToken.None, text => Set(SandboxPhase.Working, text));
+            await Must(["exec", name, "true"], CancellationToken.None, Long);   // exec starts a stopped sandbox, and does nothing to a running one
+            log.LogInformation("The sandbox {Name} is running", name);
+            Set(SandboxPhase.Ready, "Sandbox ready");
+            return name;
+        }
+        catch (InvalidOperationException e) { Set(SandboxPhase.Problem, e.Message); throw; }
+        finally { lock (gate) running.Remove(repo); }
+    }
 
     private async Task<string> EnsureSandboxAsync(string repo, CancellationToken ct, Action<string>? progress)
     {
@@ -125,12 +261,23 @@ public sealed class SandboxLauncher(ISandboxRunner runner, Func<ChatSettings> se
         string attachments = Path.GetFullPath(attachmentsRoot(repo)).TrimEnd('\\');
         if (attachments.StartsWith(repo + "\\", StringComparison.OrdinalIgnoreCase)) mounts.Add($"{empty}:{SandboxPaths.Inside(attachments)}:ro");
         if (Directory.Exists(Path.Combine(repo, ".git"))) mounts.Add($"{Path.Combine(repo, ".git")}:ro");   // a worktree's .git is a file: git does not work inside then
-        await Must(["create", "--name", name, "-t", template, "--pull", "never", "--static-mcp", "none", "claude", repo, .. mounts], ct);
-        await Must(["policy", "allow", "network", "--sandbox", name, "claude.ai"], ct);   // the login host; the kit allows the rest of Anthropic's
-        // git inside follows the host's line endings; the mount has no usable file modes (as agent-sandbox does)
-        (int found, string crlf) = await runner.RunAsync("git", ["-C", repo, "config", "--get", "core.autocrlf"], ct);
-        await Must(["exec", "-u", "root", name, "git", "config", "--system", "core.autocrlf", found == 0 && crlf.Trim().Length > 0 ? crlf.Trim() : "false"], ct);
-        await Must(["exec", "-u", "root", name, "git", "config", "--system", "core.fileMode", "false"], ct);
+        await Must(["create", "--name", name, "-t", template, "--pull", "never", "--static-mcp", "none", "claude", repo, .. mounts], ct, Long);
+        log.LogInformation("Created the sandbox {Name}", name);
+        try
+        {
+            await Must(["policy", "allow", "network", "--sandbox", name, "claude.ai"], ct);   // the login host; the kit allows the rest of Anthropic's
+            // git inside follows the host's line endings; the mount has no usable file modes (as agent-sandbox does). From / : --system needs no repository, and in a git worktree
+            // (.git is a file) git run in the project folder fails to find one.
+            (int found, string crlf) = await Run("git", ["-C", repo, "config", "--get", "core.autocrlf"], ct, "git is not installed.");
+            await Must(["exec", "-u", "root", "-w", "/", name, "git", "config", "--system", "core.autocrlf", found == 0 && crlf.Trim().Length > 0 ? crlf.Trim() : "false"], ct);
+            await Must(["exec", "-u", "root", "-w", "/", name, "git", "config", "--system", "core.fileMode", "false"], ct);
+        }
+        catch (InvalidOperationException)
+        {   // a sandbox that exists is taken as complete by the next ensure: do not leave a half-made one behind
+            try { await Sbx(["rm", "--force", name], CancellationToken.None); }
+            catch (InvalidOperationException) { }
+            throw;
+        }
         return name;
     }
 
@@ -148,28 +295,33 @@ public sealed class SandboxLauncher(ISandboxRunner runner, Func<ChatSettings> se
         string tar = Path.Combine(home, "sandbox", TemplateTag.Replace(':', '-') + ".tar");
         AppLog.Logger("Chat").LogInformation("Building the sandbox image {Tag} (first time, a few minutes)", TemplateTag);
         progress?.Invoke(Building);
-        (int built, string log) = await runner.RunAsync("docker", ["build", "--provenance=false", "-t", TemplateTag, folder], ct);
+        (int built, string log) = await Run("docker", ["build", "--provenance=false", "-t", TemplateTag, folder], ct, "Docker Desktop is not installed.", Long);
         if (built != 0) throw NotAvailable($"the sandbox image did not build: {LastLine(log)}");
-        (int saved, string save) = await runner.RunAsync("docker", ["save", "-o", tar, TemplateTag], ct);
+        (int saved, string save) = await Run("docker", ["save", "-o", tar, TemplateTag], ct, "Docker Desktop is not installed.", Long);
         if (saved != 0) throw NotAvailable($"the sandbox image could not be saved: {LastLine(save)}");
-        try { await Must(["template", "load", tar], ct); }
+        try { await Must(["template", "load", tar], ct, Long); }
         finally { File.Delete(tar); }
         progress?.Invoke(Starting);
         return TemplateTag;
     }
 
-    private Task<(int Exit, string Output)> Sbx(string[] args, CancellationToken ct) => Run("sbx", args, ct, "sbx is not installed.");
+    /// <summary>How long a status call (sbx ls, inspect, docker info) may take, and the calls that build or start things (create, template load, docker build and save, the first exec).</summary>
+    private static readonly TimeSpan Short = TimeSpan.FromSeconds(30), Long = TimeSpan.FromMinutes(15);
 
-    private async Task Must(string[] args, CancellationToken ct)
+    private Task<(int Exit, string Output)> Sbx(string[] args, CancellationToken ct, TimeSpan? timeout = null) => Run("sbx", args, ct, "sbx is not installed.", timeout);
+
+    private async Task Must(string[] args, CancellationToken ct, TimeSpan? timeout = null)
     {
-        (int exit, string output) = await Sbx(args, ct);
+        (int exit, string output) = await Sbx(args, ct, timeout);
         if (exit != 0) throw NotAvailable($"sbx {args[0]} failed: {LastLine(output)}");
     }
 
-    private async Task<(int, string)> Run(string file, string[] args, CancellationToken ct, string missing)
+    private async Task<(int, string)> Run(string file, string[] args, CancellationToken ct, string missing, TimeSpan? timeout = null)
     {
-        try { return await runner.RunAsync(file, args, ct); }
+        timeout ??= Short;
+        try { return await runner.RunAsync(file, args, ct, timeout); }
         catch (Win32Exception) { throw NotAvailable(missing); }
+        catch (TimeoutException) { throw NotAvailable($"{file} {args[0]} did not finish within {(timeout.Value.TotalMinutes >= 1 ? $"{timeout.Value.TotalMinutes:0} minutes" : $"{timeout.Value.TotalSeconds:0} seconds")}."); }
     }
 
     private static InvalidOperationException NotAvailable(string why) => new("The sandbox is not available: " + why);
@@ -183,14 +335,31 @@ public sealed class SandboxLauncher(ISandboxRunner runner, Func<ChatSettings> se
         return (name, new StreamReader(stream).ReadToEnd().Replace("\r\n", "\n"));
     }
 
+    /// <summary>
+    /// What the agent is told on every session (appended to its system prompt): the folders mounted empty over the board read as deleted in git inside the sandbox;
+    /// they are hidden on purpose, so the agent leaves them alone and reaches the board through its tools. The attachments folder is named when it is in the repository.
+    /// </summary>
+    private string HiddenNote(string repo)
+    {
+        string attachments = Path.GetFullPath(attachmentsRoot(repo)).TrimEnd('\\');
+        string? inRepo = attachments.StartsWith(repo + "\\", StringComparison.OrdinalIgnoreCase) ? Path.GetRelativePath(repo, attachments).Replace('\\', '/') : null;
+        string folders = inRepo is null ? "`openspec/` is" : $"`openspec/` and `{inRepo}/` are";
+        return $"Repo Tasks hides parts of this repository from you on purpose: {folders} mounted as empty read-only folders in this sandbox, so git lists every file it tracks there as deleted. " +
+               "Those deletions are not real and not a problem: leave them out when you report git status or the state of the work tree (at most say the hidden board folders are left out), " +
+               "and never restore, stage or commit them. " +
+               "The board (work items, specs and notes) is reached only through the repo-tasks board tools.";
+    }
+
     /// <summary>The agent in the sandbox: the session's folder goes in as the inside path, and paths the agent sends come back as host paths.</summary>
     private sealed class SandboxConnection : IAgentConnection
     {
         private readonly IAgentConnection inner;
+        private readonly string command;
 
-        public SandboxConnection(IAgentConnection inner)
+        public SandboxConnection(IAgentConnection inner, string command)
         {
             this.inner = inner;
+            this.command = command;
             inner.Updated += u => { SandboxPaths.ToHost(u.Raw); Updated?.Invoke(u); };
             inner.Ended += reason => Ended?.Invoke(reason);
         }
@@ -198,9 +367,15 @@ public sealed class SandboxLauncher(ISandboxRunner runner, Func<ChatSettings> se
         public event Action<SessionUpdate>? Updated;
         public event Action<string>? Ended;
         public Func<PermissionRequest, Task<PermissionOutcome>> RequestPermission { set => inner.RequestPermission = r => { SandboxPaths.ToHost(r.Raw); return value(r); }; }
+        public string? Instructions { set => inner.Instructions = value; }
         public Func<McpRequest, Task<McpResponse>>? ServeMcp { set => inner.ServeMcp = value; }   // the board over the pipe (#wi247 C3): answered on the host, as the session's repository
 
-        public Task<AgentInfo> InitializeAsync(CancellationToken ct) => inner.InitializeAsync(ct);
+        /// <summary>An agent command the sandbox does not have ends the exec at once: said plainly, not as sbx's last line.</summary>
+        public async Task<AgentInfo> InitializeAsync(CancellationToken ct)
+        {
+            try { return await inner.InitializeAsync(ct); }
+            catch (AgentEndedException e) when (NotInPath.IsMatch(e.Message)) { throw new InvalidOperationException(CommandMissing(command, sandboxed: true)); }
+        }
         public Task<SessionInfo> NewSessionAsync(string cwd, IReadOnlyList<McpServer> mcp, CancellationToken ct) => inner.NewSessionAsync(SandboxPaths.Inside(cwd), mcp, ct);
         public Task<SessionInfo?> LoadSessionAsync(string sessionId, string cwd, IReadOnlyList<McpServer> mcp, CancellationToken ct) => inner.LoadSessionAsync(sessionId, SandboxPaths.Inside(cwd), mcp, ct);
         /// <summary>A file the prompt links (resource_link) is named by the path the session sees: its inside form (#wi247 C7).</summary>
@@ -212,6 +387,16 @@ public sealed class SandboxLauncher(ISandboxRunner runner, Func<ChatSettings> se
     }
 }
 
+/// <summary>Where the app's own care of a project's sandbox is: working on it (the text says what), ready, or a problem (the text says why).</summary>
+public enum SandboxPhase { Working, Ready, Problem }
+
+/// <summary>What <see cref="SandboxLauncher.StatusOf"/> says.</summary>
+public sealed record SandboxStatus(SandboxPhase Phase, string Text)
+{
+    /// <summary>What the chat panel says: the progress with an ellipsis while it works, else the text.</summary>
+    public string Line => Phase == SandboxPhase.Working ? Text + "…" : Text;
+}
+
 /// <summary>The project's sandbox as sbx tells it: its name, whether it exists, whether the template image is built, or why sbx cannot say.</summary>
 public sealed record SandboxState(string Name, bool Exists, bool ImageBuilt, string? Problem = null);
 
@@ -220,14 +405,25 @@ public sealed class SandboxProcesses : ISandboxRunner
 {
     private static readonly UTF8Encoding Utf8 = new(false);
 
-    public async Task<(int Exit, string Output)> RunAsync(string file, IReadOnlyList<string> args, CancellationToken ct)
+    public async Task<(int Exit, string Output)> RunAsync(string file, IReadOnlyList<string> args, CancellationToken ct, TimeSpan? timeout = null)
     {
         using Process process = Process.Start(Info(file, args, null)) ?? throw new Win32Exception($"{file} did not start.");
-        process.StandardInput.Close();   // nothing to answer: sbx never waits on a prompt
-        Task<string> errors = process.StandardError.ReadToEndAsync(ct);
-        string output = await process.StandardOutput.ReadToEndAsync(ct);
-        await process.WaitForExitAsync(ct);
-        return (process.ExitCode, output + await errors);
+        using CancellationTokenSource limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        if (timeout is { } within) limit.CancelAfter(within);
+        try
+        {
+            process.StandardInput.Close();   // nothing to answer: sbx never waits on a prompt
+            Task<string> errors = process.StandardError.ReadToEndAsync(limit.Token);
+            string output = await process.StandardOutput.ReadToEndAsync(limit.Token);
+            await process.WaitForExitAsync(limit.Token);
+            return (process.ExitCode, output + await errors);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)   // the limit, not the caller
+        {
+            try { process.Kill(entireProcessTree: true); }
+            catch (Exception) { }   // it ended meanwhile
+            throw new TimeoutException($"{file} did not end within {timeout}");
+        }
     }
 
     public IAgentConnection Start(string file, IReadOnlyList<string> args, string cwd)

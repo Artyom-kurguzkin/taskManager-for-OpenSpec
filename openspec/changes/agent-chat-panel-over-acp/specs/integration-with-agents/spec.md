@@ -34,6 +34,30 @@ The app SHALL run the chat's agent inside one Docker sandbox per project, in whi
 - **WHEN** the sandbox image is built or the sandbox is started
 - **THEN** the turn's status line says so until the agent answers
 
+### Requirement: The sandboxed agent knows the board folders are hidden
+The app SHALL tell the sandboxed agent in each session which board folders are hidden on purpose, that git's deletions of their files are not real, that it MUST NOT restore, stage or commit them, and that the board is reached only through the board tools.
+
+#### Scenario: git status inside the sandbox
+- **WHEN** the owner asks the agent to run git status in the sandbox
+- **THEN** the agent does not present the hidden folders' files as deleted changes and does not offer to restore them
+
+### Requirement: The sandbox is made ready when the project opens
+The app SHALL, in the background, create (building the image if needed) and start the active project's sandbox when that project opens and when another project becomes the active one, unless it runs unsandboxed. It MUST NOT block the window, show a popup, or do this for the other open projects. The chat panel and Settings SHALL show its state: starting, ready, or why not. A chat or Log in meanwhile SHALL join it.
+
+#### Scenario: The project opens
+- **WHEN** the app opens a project whose sandbox does not exist or is stopped
+- **THEN** the sandbox is created or started without a prompt, and the panel says "Sandbox ready" once it runs
+- **AND** a chat sent meanwhile waits for that same start and does not create a second sandbox
+
+#### Scenario: The sandbox cannot be made when the project opens
+- **WHEN** the active project opens and sbx or Docker cannot serve
+- **THEN** the panel says why, one warning is logged, and the app works as before
+
+#### Scenario: Log in without a sandbox
+- **WHEN** the owner clicks Log in in Settings or on a refused turn and the project has no sandbox
+- **THEN** the sandbox is made first and the login terminal opens after it
+- **AND** if it cannot be made, the reason is shown and no terminal opens
+
 ### Requirement: The agent reaches the board only through the board tools
 The app SHALL serve the board tools to the chat's agent over the same connection, answered inside the app, and every board event written by such a call SHALL carry the chat and the prompt that caused it (via: chat:<chat id>#p<prompt number>). A board tool switched off for the project in the chat's Settings MUST NOT be listed or run in its chats.
 
@@ -108,11 +132,25 @@ The panel SHALL show one dot per prompt at the column's edge, and an overlay, op
 - **THEN** every prompt of the chat is searched
 
 ### Requirement: Input, model, mode and attachments
-The input SHALL send on Enter, add a line on Shift+Enter and complete the agent's slash commands; its height SHALL be resizable and kept per computer. The model and mode lists SHALL come from the agent, never from a list of the app's own. An attachment SHALL be sent only in a form the agent accepts.
+The input SHALL send on Enter, add a line on Shift+Enter and complete the agent's slash commands; its height SHALL be resizable and kept per computer. The model and mode lists SHALL come from the agent, never from a list of the app's own, and SHALL be ready before the first prompt: the agent's session is opened once the panel shows a project whose sandbox is ready (or that runs unsandboxed), and the first prompt uses it. An attachment SHALL be sent only in a form the agent accepts.
 
 #### Scenario: Pick a model
 - **WHEN** the owner picks a model from the bottom bar
 - **THEN** the choice is sent to the agent and the bar shows it
+
+#### Scenario: Pick a model before the first prompt
+- **WHEN** the owner opens the panel on a project whose sandbox is ready and picks a model without sending anything
+- **THEN** the choice is sent to the agent
+- **AND** the first prompt runs with it, on the same agent and session
+
+#### Scenario: The agent cannot be started ahead
+- **WHEN** the agent's session cannot be opened before the first prompt
+- **THEN** the bar's status line says why and model and mode say they are not available
+- **AND** the first prompt starts the agent again and its turn says why if it fails
+
+#### Scenario: Another project becomes the active one
+- **WHEN** no prompt has used the session opened ahead and another project becomes the active one
+- **THEN** that session's agent process ends and the new project's session is opened
 
 #### Scenario: An image the agent does not accept
 - **WHEN** the owner attaches an image and the agent does not take images

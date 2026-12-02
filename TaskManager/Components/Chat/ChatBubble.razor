@@ -16,7 +16,7 @@
             {
                 <Menu @ref="menu" Label="Reply" Class="bubble-menu" IgnoreModifiedClick>
                     <Activator>
-                        <div class="bubble reply desc" tabindex="0" aria-haspopup="menu" data-reply="@reply.Index" @onkeydown="Key">@Ui.Markdown(reply.Text, Root)</div>
+                        <div @ref="bubble" class="bubble reply desc" tabindex="0" aria-haspopup="menu" data-reply="@reply.Index" @onclick="Click" @onclick:stopPropagation @onkeydown="Key">@Ui.Markdown(reply.Text, Root)</div>
                     </Activator>
                     <Items>
                         @if (Chat is not null && Live)
@@ -48,7 +48,7 @@
     case EventPart ev:
         <Menu @ref="menu" Label="@($"Event on #wi{ev.Item}")" Class="bubble-menu" IgnoreModifiedClick>
             <Activator>
-                <div class="bubble ev ev-@ev.Bubble @(ev.NotSynced ? "not-synced" : null)" tabindex="0" aria-haspopup="menu" data-event="@ev.EventId" @onkeydown="Key">
+                <div @ref="bubble" class="bubble ev ev-@ev.Bubble @(ev.NotSynced ? "not-synced" : null)" tabindex="0" aria-haspopup="menu" data-event="@ev.EventId" @onclick="Click" @onclick:stopPropagation @onkeydown="Key">
                     <div class="bubble-kind">event: @EventLabel(ev)@(ev.NotSynced ? " (not on this computer yet)" : null)</div>
                     <div class="bubble-text">@(ev.Note is int note ? SayOfNote(ev.Say, note) : ev.Bubble == EventPart.Created ? ev.Say : $"{ev.Kind.Replace('-', ' ')}: {ev.Say.Replace(" -> ", " → ")}")</div>
                 </div>
@@ -167,6 +167,20 @@
             using (OpenSpecStore.OpenSpecStoreApi.InRepo(Root)) all = WorkItems.WorkItemsApi.GetAll();
             foreach (WorkItem w in all.Where(w => !w.Archived).OrderByDescending(w => w.Id)) yield return w;
         }
+    }
+
+    private ElementReference bubble;
+
+    /// <summary>
+    /// A click on a reply or event opens its menu, except one that ends a text selection (a drag, a double or triple click; chat.js waits for the second click of a double click),
+    /// a click on a link (it follows the link) and a Shift / Ctrl / ⌘-click. The bubble takes the click itself (the menu's own toggle never sees it), so every other menu in the app stays as it is.
+    /// </summary>
+    private async Task Click(MouseEventArgs e)
+    {
+        if (e.Detail > 1 || e.ShiftKey || e.CtrlKey || e.MetaKey) return;
+        try { if (await Js.InvokeAsync<bool>("rtmChat.ignoresClick", bubble)) return; }
+        catch (Exception ex) when (ex is JSException or InvalidOperationException) { }
+        menu?.Open();
     }
 
     /// <summary>Enter or Space on a bubble opens its menu, as a click does.</summary>

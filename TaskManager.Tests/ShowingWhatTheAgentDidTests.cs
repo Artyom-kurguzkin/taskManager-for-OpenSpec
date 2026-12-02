@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Components.Web;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using AngleSharp.Dom;
@@ -180,6 +181,79 @@ public sealed class ShowingWhatTheAgentDidTests : IDisposable
         feed.WaitForAssertion(() => Assert.Contains("flash", feed.Find($".wk-e[data-event='{subtask.EventId}']").ClassList));
         Assert.Single(feed.FindAll(".wk-e.flash"));
         feed.WaitForAssertion(() => Assert.Equal($".wk-e[data-event='{subtask.EventId}']", ctx.JSInterop.Invocations["rtm.scrollToDay"].Last().Arguments[0]));
+    }
+
+    [Fact(DisplayName = "A click that ends a text selection does not open a bubble's menu; a plain click, Enter and Space do")]
+    public async Task SelectingTextDoesNotOpenTheMenu()
+    {
+        int item = repo.CreateItem("Demo item for the selection");
+        await using FakeAcpAgent agent = new("all") { BoardItem = item };
+        await using ChatSession chat = new(agent, new BoardBridge());
+        await ChatTurns.AnsweredAsync(chat, Prompt, repo.Path, Wait);
+        await using BunitContext ctx = NewContext(workspace: true);
+        bool selecting = true;   // what chat.js says about the click just made: it ended a selection (or hit a link, or began a double click)
+        ctx.JSInterop.Setup<bool>("rtmChat.ignoresClick", _ => true).SetResult(selecting);
+        IRenderedComponent<ChatStream> column = Column(ctx, chat, repo.Path);
+        void Opened(bool menu) { Assert.Equal(menu, column.FindAll(".menu-backdrop").Count == 1); Assert.Equal(menu, column.FindAll("[role=menu]").Count == 1); }
+
+        await column.InvokeAsync(() => column.Find(".bubble.ev-decision").Click());
+        Opened(false);   // a selection: no menu, so no backdrop to swallow the next click
+        await column.InvokeAsync(() => column.Find(".bubble.ev-decision").Click(new MouseEventArgs { Detail = 2 }));
+        await column.InvokeAsync(() => column.Find(".bubble.ev-decision").Click(new MouseEventArgs { ShiftKey = true }));
+        Opened(false);   // a double click, and a Shift-click, are not the menu's click either
+
+        await column.InvokeAsync(() => column.Find(".bubble.ev-decision").KeyDown(new KeyboardEventArgs { Key = "Enter" }));
+        Opened(true);    // the keyboard still opens it
+        await column.InvokeAsync(() => column.Find(".menu-backdrop").Click());
+        Opened(false);
+        await column.InvokeAsync(() => column.Find(".bubble.ev-decision").KeyDown(new KeyboardEventArgs { Key = " " }));
+        Opened(true);
+        await column.InvokeAsync(() => column.Find(".menu-backdrop").Click());
+
+        // a plain click (chat.js: no selection, no link) opens it
+        ctx.JSInterop.Setup<bool>("rtmChat.ignoresClick", _ => true).SetResult(false);
+        await column.InvokeAsync(() => column.Find(".bubble.ev-decision").Click());
+        column.WaitForAssertion(() => Opened(true), Wait);
+    }
+
+    [Fact(DisplayName = "An open project's empty chat says to type a message, until the first one is sent")]
+    public async Task EmptyChatSaysWhatToDo()
+    {
+        await using FakeAcpAgent agent = new("reply");
+        await using ChatSession chat = new(agent);
+        await using BunitContext ctx = NewContext();
+        ctx.Services.AddSingleton(chat);
+        ctx.Services.AddSingleton(new ChatStore(new BoardStorageSettings(Path.Combine(Path.GetTempPath(), "rtm-c4-data-" + Guid.NewGuid().ToString("N")[..8]), StorageProviders.Builtin)) { Secrets = () => [] });
+        Assert.True(ctx.Services.GetRequiredService<Workspace>().Open(repo.Path).Success);
+
+        IRenderedComponent<ChatPanel> panel = ctx.Render<ChatPanel>();
+
+        Assert.Equal("Type a message and press Enter.", panel.Find(".chat-turns .ov-hint").TextContent.Trim());
+        await chat.SendAsync("hello", repo.Path).WaitAsync(Wait);
+        panel.WaitForAssertion(() => Assert.Empty(panel.FindAll(".chat-turns .ov-hint")), Wait);
+    }
+
+    [Fact(DisplayName = "The panel opens the agent's session before the first prompt, so model and mode can be picked at once, and the first prompt uses it")]
+    public async Task PanelOpensTheSessionAhead()
+    {
+        await using FakeAcpAgent agent = new("reply");
+        await using ChatSession chat = new(agent);
+        await using BunitContext ctx = NewContext();
+        ctx.Services.AddSingleton(chat);
+        ctx.Services.AddSingleton(new ChatStore(new BoardStorageSettings(Path.Combine(Path.GetTempPath(), "rtm-c4-data-" + Guid.NewGuid().ToString("N")[..8]), StorageProviders.Builtin)) { Secrets = () => [] });
+        Assert.True(ctx.Services.GetRequiredService<Workspace>().Open(repo.Path).Success);
+
+        IRenderedComponent<ChatPanel> panel = ctx.Render<ChatPanel>();
+
+        panel.WaitForAssertion(() => Assert.False(panel.Find("button.chat-model").HasAttribute("disabled")), Wait);   // nothing typed, nothing sent
+        Assert.False(panel.Find("button.chat-mode").HasAttribute("disabled"));
+        Assert.DoesNotContain(agent.Received, m => (string?)m["method"] == "session/prompt");
+        Assert.Empty(chat.Turns);
+
+        await chat.SendAsync("hello", repo.Path).WaitAsync(Wait);
+        Assert.Single(agent.Received, m => (string?)m["method"] == "initialize");
+        Assert.Single(agent.Received, m => (string?)m["method"] == "session/new");
+        Assert.Single(agent.ConnectionsClosed);   // one agent process
     }
 
     [Fact(DisplayName = "A turn that needs Claude's login says so, with Log in beside Try again")]

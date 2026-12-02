@@ -3,6 +3,7 @@
 @inject ChatSession Chat
 @inject UiService Popups
 @inject IServiceProvider Services
+@implements IDisposable
 @* The chat's Settings (#wi247 C7, plan 2.6 and 2.8), opened from the bottom bar. Everything here stays on this computer (chat-settings.json; per project for the security ones):
    - Connection: the agent command; the project's sandbox, its state and image read on request (sbx inspect, sbx template ls); Log in (a visible terminal running
      `sbx exec -it <sandbox> claude auth login`); Remove and Rebuild of this project's sandbox, each after a confirmation, since a remove loses the login.
@@ -25,9 +26,9 @@
         {
             <div class="chat-set-row">
                 <span>Sandbox</span>
-                <span class="mono chat-set-name">@SandboxLauncher.SandboxName(Root)</span>
+                <span class="mono chat-set-name" title="@SandboxLauncher.SandboxName(Root)">@SandboxLauncher.SandboxName(Root)</span>
             </div>
-            <p class="chat-set-note" role="status">@(state is null ? "Not checked yet." : StateText(state))</p>
+            <p class="chat-set-note" role="status">@(say ?? (state is not null ? StateText(state) : Live?.Line ?? "Not checked yet."))</p>
             @if (Launcher is not null)
             {
                 <div class="chat-set-actions">
@@ -44,7 +45,7 @@
         }
         <label class="chat-set-check">
             <input type="checkbox" class="chat-set-unsandboxed" @key="redraw" checked="@settings.Unsandboxed" disabled="@ReadOnly" @onchange="e => SetUnsandboxed((bool)e.Value!)" />
-            <span>Run agents without a sandbox on this computer @if (settings.Unsandboxed) { <strong class="chat-unsandboxed">unsandboxed</strong> }</span>
+            <span>Run agents without a sandbox @if (settings.Unsandboxed) { <strong class="chat-unsandboxed">unsandboxed</strong> }</span>
         </label>
     </section>
 
@@ -86,11 +87,21 @@
     private ProjectChatSettings project = new();
     private SandboxState? state;
     private bool busy;
+    private string? say;   // why Log in did not open the terminal: shown in place of the state line
     private int redraw;
 
     private bool ReadOnly => Chat.SettingsPath is null;
     private SandboxLauncher? Launcher => Services.GetService(typeof(IAgentLauncher)) as SandboxLauncher;
     private IReadOnlyList<string> Tools => (Services.GetService(typeof(BoardBridge)) as BoardBridge)?.ToolNames ?? [];
+
+    /// <summary>What the app is doing about this project's sandbox (it starts it when the project opens), live.</summary>
+    private SandboxStatus? Live => Root is null ? null : Launcher?.StatusOf(Root);
+
+    protected override void OnInitialized() { if (Launcher is { } launcher) launcher.StatusChanged += Changed; }
+
+    private void Changed() { state = null; say = null; Invalidate(); }   // the live state moved on: it is the line again
+
+    public void Dispose() { if (Launcher is { } launcher) launcher.StatusChanged -= Changed; }
 
     protected override void OnParametersSet()
     {
@@ -140,21 +151,26 @@
     }
 
     private static string StateText(SandboxState s) => s.Problem ??
-        $"{(s.Exists ? "The sandbox exists" : "No sandbox yet (the first chat creates it)")}; the image is {(s.ImageBuilt ? "built" : "not built yet (the first chat builds it, a few minutes)")}.";
+        $"{(s.Exists ? "The sandbox exists" : "There is no sandbox")}; the image is {(s.ImageBuilt ? "built" : "not built yet")}.";
 
     private async Task Check()
     {
         if (Launcher is not { } launcher || Root is null) return;
         busy = true;
+        say = null;
         try { state = await launcher.StateAsync(Root, CancellationToken.None); }
         finally { busy = false; }
     }
 
-    private void LogIn()
+    /// <summary>Log in: the sandbox is made first when there is none (the live status line says how far it is; the buttons wait), then the terminal opens; a terminal that did not open is said in the status line.</summary>
+    private async Task LogIn()
     {
-        if (Root is null) return;
-        try { SandboxLauncher.OpenLoginTerminal(Root); }
-        catch (Exception e) when (e is System.ComponentModel.Win32Exception or InvalidOperationException) { Popups.Toast($"The login terminal did not open: {e.Message}", ToastKind.Warning); }
+        if (Launcher is not { } launcher || Root is null) return;
+        LoginTerminal open = Services.GetService(typeof(LoginTerminal)) as LoginTerminal ?? SandboxLauncher.OpenLoginTerminal;
+        busy = true;
+        say = null;
+        try { say = await launcher.LogInAsync(Root, open, null, CancellationToken.None); }
+        finally { busy = false; }
     }
 
     private Task Remove() => Act("Remove", "Remove this project's sandbox? Its Claude login is lost; the next chat creates the sandbox again and you log in again.",

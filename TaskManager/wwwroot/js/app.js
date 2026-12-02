@@ -70,13 +70,19 @@ window.rtm = {
   // position: fixed, so scrolling containers such as the board can't clip it.
   place(anchor, pop) {
     if (!anchor || !pop) return;
-    const r = anchor.getBoundingClientRect();
-    const w = pop.offsetWidth, h = pop.offsetHeight;
-    let x = r.left, y = r.bottom + 6;
-    if (x + w > innerWidth - 8) x = Math.max(8, r.right - w);
-    if (y + h > innerHeight - 8) y = Math.max(8, r.top - h - 6);
-    pop.style.left = `${x}px`;
-    pop.style.top = `${y}px`;
+    const put = () => {
+      const r = anchor.getBoundingClientRect();
+      const w = pop.offsetWidth, h = pop.offsetHeight;
+      let x = r.left, y = r.bottom + 6;
+      if (x + w > innerWidth - 8) x = Math.max(8, r.right - w);
+      if (y + h > innerHeight - 8) y = Math.max(8, r.top - h - 6);
+      pop.style.left = `${x}px`;
+      pop.style.top = `${y}px`;
+    };
+    put();
+    pop._placeObserver?.disconnect();   // one per element, however often it is placed
+    pop._placeObserver = new ResizeObserver(() => { if (pop.isConnected) put(); else pop._placeObserver.disconnect(); });
+    pop._placeObserver.observe(pop);   // content that grows or shrinks after opening (a status line) is placed again, so the menu never leaves the window
     pop.classList.add("placed");
     (pop.querySelector(".menu-filter") ?? pop.querySelector(".menu-item.cur, .menu-item"))?.focus();   // pickers: type to filter
   },

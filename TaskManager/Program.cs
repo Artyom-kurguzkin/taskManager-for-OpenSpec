@@ -13,6 +13,7 @@ namespace TaskManager;
 /// <summary>Composition root: the only place that wires services, configures modules and owns the windows.</summary>
 internal static class Program
 {
+    private static readonly List<Agents.ChatSession> chats = [];   // every window's agent chat: each may hold an agent process (one opened ahead of the first prompt too), all ended on exit
     private static readonly HashSet<PhotinoBlazorApp> focused = [];   // the windows that have focus (Photino reports focus in and out); the sync service asks whether any has
     private static PhotinoBlazorApp? mainWindow;   // for the failure handlers' message box: set once the main window is built
     private static bool AnyWindowFocused { get { lock (focused) return focused.Count > 0; } }
@@ -112,11 +113,22 @@ internal static class Program
         Workspace workspace = main.Services.GetRequiredService<Workspace>();
         workspace.StartVerifying(TimeProvider.System, () => AnyWindowFocused);   // a dropped watcher event is caught within 5 s while a window has focus
         string? start = args.FirstOrDefault(Directory.Exists) ?? settings.Current.LastRepo ?? Environment.CurrentDirectory;
+        // The active project's sandbox is made ready in the background (created, started): when the project opens and again when another becomes the active one; never for the other open projects. It never blocks, never raises.
+        Agents.Sandbox.SandboxLauncher? sandboxes = main.Services.GetRequiredService<Agents.IAgentLauncher>() as Agents.Sandbox.SandboxLauncher;
+        string? kept = null;
+        void KeepActiveSandbox()
+        {
+            if (sandboxes is null || settings.Current.LastRepo is not { } active || !Directory.Exists(active) || string.Equals(active, kept, StringComparison.OrdinalIgnoreCase)) return;   // LastRepo is the active project, and no read of another project in passing moves it
+            kept = active;
+            _ = sandboxes.Keep(active);
+        }
+        workspace.Changed += KeepActiveSandbox;
         // A repository that cannot be read cleanly (a file mid-write, a bad yaml the readers did not foresee) never stops the app from starting: it opens with what could be read.
         log.LogInformation("Opening {Start}", start);
         bool registered = false;
         try { registered = start is not null && Directory.Exists(start) && workspace.Register(start).Success; }
         catch (Exception e) { LogCrash("Opening " + start + " failed at startup; the app starts anyway.\n" + e); }
+        KeepActiveSandbox();
 
         // "Separate window": one more PhotinoBlazorApp in this process (Photino.Blazor has no multi-window API; this is the pattern its maintainers point to, issues 150 and 153).
         // It is built on the UI thread, which a window captures when it is created. The first window owns the message loop; Run of a later one returns at once.
@@ -158,7 +170,7 @@ internal static class Program
         main.Run();
         watchdog?.Dispose();   // the window is gone: a ping that cannot be answered is no freeze
         log.LogInformation("The window closed; saving and stopping");
-        try { main.Services.GetService<Agents.ChatSession>()?.DisposeAsync().AsTask().Wait(TimeSpan.FromSeconds(5)); }   // the agent is cancelled, then its process killed after 3 s
+        try { Task.WhenAll(chats.ToArray().Select(c => c.DisposeAsync().AsTask())).Wait(TimeSpan.FromSeconds(5)); }   // each window's agent is cancelled, then its process killed after 3 s
         catch (Exception e) { LogCrash("Stopping the agent chat failed; the app closes anyway. " + e); }
         try { updates.ApplyOnExit(); }   // a downloaded release that "Later" left is installed by the helper once this process has ended
         catch (Exception e) { LogCrash("Starting the update on exit failed; the app closes anyway. " + e); }
@@ -192,6 +204,17 @@ internal static class Program
     /// One window: its own provider with its own mode, dialogs, frame and pickers. <paramref name="first"/> is the main window, whose app-wide services (settings, workspace, sync, launchers)
     /// a later window shares instead of making its own; for the main window itself <paramref name="appWide"/> registers them. WebView2 options come from the environment, so every window has the same.
     /// </summary>
+    /// <summary>The window got focus: sbx may have stopped the active project's sandbox meanwhile; look again (at most once a minute; never throws).</summary>
+    private static void RecheckSandbox(PhotinoBlazorApp window)
+    {
+        try
+        {
+            if (window.Services.GetService<Agents.IAgentLauncher>() is Agents.Sandbox.SandboxLauncher launcher && window.Services.GetService<SettingsStore>()?.Current.LastRepo is { } active && Directory.Exists(active))
+                launcher.Recheck(active);
+        }
+        catch (Exception) { }
+    }
+
     private static PhotinoBlazorApp CreateWindow(string[] args, AppMode mode, UiService ui, PhotinoBlazorApp? first, Action<PhotinoBlazorAppBuilder> appWide)
     {
         PhotinoBlazorApp? self = null;
@@ -204,7 +227,7 @@ internal static class Program
         builder.Services.AddSingleton(new WindowFrame(() => self?.MainWindow.WindowHandle ?? IntPtr.Zero));
         builder.Services.AddSingleton<Agents.IAgentLauncher>(Agents.Sandbox.SandboxLauncher.Create());   // #wi247: the chat agent runs in the project's sbx sandbox (or unsandboxed when chat-settings.json says so)
         builder.Services.AddSingleton(sp => new Agents.ChatStore(sp.GetRequiredService<BoardStorageSettings>()) { Retention = Agents.ChatSettings.Load(Agents.ChatSettings.DefaultPath).Retention });   // #wi247 C5: the chats kept in the data folder (C7: their retention is a setting)
-        builder.Services.AddSingleton(sp => new Agents.ChatSession(sp.GetRequiredService<Agents.IAgentLauncher>(), sp.GetService<Agents.BoardBridge>(), sp.GetService<Agents.ChatStore>()) { SettingsPath = Agents.ChatSettings.DefaultPath });   // the window's agent chat: it outlives the panel being closed; its project settings (allowlist, auto-answer) are read from chat-settings.json
+        builder.Services.AddSingleton(sp => { Agents.ChatSession chat = new(sp.GetRequiredService<Agents.IAgentLauncher>(), sp.GetService<Agents.BoardBridge>(), sp.GetService<Agents.ChatStore>()) { SettingsPath = Agents.ChatSettings.DefaultPath }; lock (chats) chats.Add(chat); return chat; });   // the window's agent chat: it outlives the panel being closed; its project settings (allowlist, auto-answer) are read from chat-settings.json
         builder.Services.AddSingleton(sp => new Agents.BoardBridge(new Mcp.BoardHost(() => sp.GetService<Workspace>()?.NotifyWritten(), DefaultToWorkingDirectory: false)));   // #wi247 C3: the board served to the chat's agent over its ACP pipe
         if (first is null) appWide(builder);
         else
@@ -215,7 +238,7 @@ internal static class Program
         PhotinoBlazorApp window = self;
         window.MainWindow.SetLogVerbosity(0);   // Photino prints every message it sends to the page (base64 render batches) to stdout: the terminal the app now attaches to is for the app's own log lines
         lock (focused) focused.Add(window);   // a new window has focus
-        window.MainWindow.WindowFocusIn += (_, _) => { lock (focused) focused.Add(window); };
+        window.MainWindow.WindowFocusIn += (_, _) => { lock (focused) focused.Add(window); RecheckSandbox(window); };
         window.MainWindow.WindowFocusOut += (_, _) => Unfocus(window);
         WebViewHealth.Attach(window.MainWindow);   // the web view's own failures (its process ending) are logged
         return window;

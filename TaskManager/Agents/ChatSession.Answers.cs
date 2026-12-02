@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 using Microsoft.Extensions.Logging;
 using Notes;
 using Notes.PublicDTOs;
@@ -53,6 +54,11 @@ public sealed partial class ChatSession
                 ConfigOptions = [.. ConfigOptions.Select(o => o.Category == "mode" ? o with { Current = mode } : o)];
                 break;
             case "usage_update":
+                if ((string?)u.Raw["_meta"]?["_claude/model"] is { Length: > 0 } ran && ran != modelInUse && RunsDefault() && lastOptions is { } sent)
+                {   // the model the default ran with, said by the agent: the default choice is named after it
+                    modelInUse = ran;
+                    SetOptions(sent);
+                }
                 Usage = new ChatUsage(Number(u.Raw["used"]), Number(u.Raw["size"]), u.Raw["cost"]?["amount"] is JsonValue a && a.TryGetValue(out decimal amount) ? amount : null, (string?)u.Raw["cost"]?["currency"]);
                 break;
             case "available_commands_update" when u.Raw["availableCommands"] is JsonArray commands:
@@ -64,7 +70,14 @@ public sealed partial class ChatSession
         return true;
     }
 
+    /// <summary>The session's model is the agent's default choice (so the model a turn ran with is what that default stands for).</summary>
+    private bool RunsDefault() => ConfigOptions.FirstOrDefault(o => o.Category == "model" || o.Id == "model") is { } model
+        && model.Choices.FirstOrDefault(c => c.Value == model.Current) is { } current && (IsDefault(current) || current.Name.EndsWith(" (default)", StringComparison.Ordinal));
+
     private static long? Number(JsonNode? node) => node is JsonValue v && v.TryGetValue(out long n) ? n : null;
+
+    private JsonArray? lastOptions;   // the options as the agent last sent them: named again when the model in use becomes known
+    private string? modelInUse;       // the model the agent says it ran the default with (usage_update's _meta "_claude/model"), or null
 
     /// <summary>The agent's options as it sent them (select options; a grouped list is read flat). Never a list of our own.</summary>
     private void SetOptions(JsonArray options)
@@ -72,9 +85,50 @@ public sealed partial class ChatSession
         static IEnumerable<ConfigChoice> Choices(JsonArray? list) => (list ?? []).OfType<JsonObject>().SelectMany(c => c["options"] is JsonArray group
             ? Choices(group)
             : (string?)c["value"] is { } value ? [new ConfigChoice(value, (string?)c["name"] ?? value, (string?)c["description"])] : []);
+        lastOptions = options;
         ConfigOptions = [.. options.OfType<JsonObject>().Where(o => (string?)o["id"] is { Length: > 0 })
-            .Select(o => new ConfigOption((string)o["id"]!, (string?)o["name"] ?? (string)o["id"]!, (string?)o["category"], o["currentValue"] is JsonValue v ? v.ToString() : null, [.. Choices(o["options"] as JsonArray)]))];
+            .Select(o => new ConfigOption((string)o["id"]!, (string?)o["name"] ?? (string)o["id"]!, (string?)o["category"], o["currentValue"] is JsonValue v ? v.ToString() : null, [.. NameDefault(Choices(o["options"] as JsonArray).ToList(), (string?)o["category"] == "model" || (string)o["id"]! == "model", modelInUse)]))];
     }
+
+    /// <summary>
+    /// A model choice the agent calls "Default (recommended)" says nothing about the model: it is shown as the model the agent's data names (<see cref="ModelOf"/>) plus " (default)",
+    /// else as its own value. Nothing of ours: only what the agent sent.
+    /// </summary>
+    private static IEnumerable<ConfigChoice> NameDefault(List<ConfigChoice> choices, bool isModel, string? inUse) => !isModel ? choices : choices.Select(c =>
+    {
+        if (!IsDefault(c)) return c;
+        string? model = ModelOf([.. choices.Where(o => o != c)], c.Description, inUse);
+        return c with { Name = model is null ? c.Value : $"{model} (default)" };
+    });
+
+    private static bool IsDefault(ConfigChoice c) => c.Name.StartsWith("Default", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// The model a default choice stands for, from the agent's own data: the model it said it ran (<paramref name="inUse"/>, e.g. "claude-sonnet-5-5", shown as the choice it is,
+    /// else as sent); else the choice its description names (the longest choice name in it: "Opus 5.5", "Opus 5.5 · ...", "Opus 5.5 with 1M context", "Use the default model (currently Opus 5.5)");
+    /// else, for a family alone ("Sonnet"), the first choice of that family as the agent lists them; else the description itself when it reads as a model name ("Opus 6"). Null when nothing names one.
+    /// </summary>
+    internal static string? ModelOf(IReadOnlyList<ConfigChoice> others, string? description, string? inUse)
+    {
+        if (inUse is { Length: > 0 })
+        {
+            string id = Key(inUse);
+            return others.FirstOrDefault(o => Key(o.Value) == id || Key(o.Name) == id)?.Name
+                ?? others.FirstOrDefault(o => id.StartsWith(Key(o.Name) + " ", StringComparison.Ordinal))?.Name   // a dated id: "claude-haiku-4-5-20251001" is Haiku 4.5
+                ?? inUse;
+        }
+        if (description?.Split(" · ")[0].Trim() is not { Length: > 0 } said) return null;
+        ConfigChoice? named = others.Where(o => o.Name.Length > 0 && Regex.IsMatch(said, @"(?<![\w.])" + Regex.Escape(o.Name) + @"(?![\w.])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant))
+            .OrderByDescending(o => o.Name.Length).FirstOrDefault();
+        named ??= others.FirstOrDefault(o => o.Name.StartsWith(said + " ", StringComparison.OrdinalIgnoreCase));
+        return named?.Name ?? (ModelName.IsMatch(said) ? said : null);
+    }
+
+    /// <summary>Text that reads as a model's name: one to three capitalised words or numbers ("Opus 6", "Claude Sonnet 5.5"); "Use the default model" does not.</summary>
+    private static readonly Regex ModelName = new(@"^[A-Z][A-Za-z0-9.\-]*( [A-Z0-9][A-Za-z0-9.\-]*){0,2}$", RegexOptions.CultureInvariant);
+
+    /// <summary>A model's id or name compared loosely: lower case, without "claude-", with dots, dashes and underscores as spaces ("claude-sonnet-5-5" and "Sonnet 5.5" are both "sonnet 5 5").</summary>
+    private static string Key(string s) => Regex.Replace(Regex.Replace(s.Trim().ToLowerInvariant(), "^claude[-_ ]", ""), @"[\s._\-]+", " ").Trim();
 
     /// <summary>
     /// The owner picked <paramref name="value"/> for the option <paramref name="configId"/>: session/set_config_option, and the options the agent answers with are shown.

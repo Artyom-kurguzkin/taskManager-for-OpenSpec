@@ -7,7 +7,7 @@
 <div class="chat">
     <div class="chat-main">
         @{ IReadOnlyList<ChatSession.Turn> shown = finder.Filter(finder.Source(Chat.Turns)); }
-        <ChatStream Turns="shown" Running="Chat.Running" Live="finder.Stored is null" Root="@Workspace.Root" OnAnswer="Answer" OnRetry="Retry" OnLogIn="LogIn" />
+        <ChatStream Turns="shown" Running="Chat.Running" Live="finder.Stored is null" Root="@Workspace.Root" EmptyText="@(Workspace.Root is not null && finder.Stored is null && Chat.Turns.Count == 0 ? "Type a message and press Enter." : null)" OnAnswer="Answer" OnRetry="Retry" OnLogIn="LogIn" />
         <PromptStrip Turns="shown" Finder="finder" />
         <ChatOverlay Finder="finder" />
     </div>
@@ -22,7 +22,37 @@
 
     private readonly PromptFinder finder = new();   // C6: what the column shows (the strip and its overlay)
 
-    protected override void OnInitialized() { Chat.Changed += Invalidate; finder.Changed += Invalidate; }
+    private TaskManager.Agents.Sandbox.SandboxLauncher? Launcher => Services.GetService(typeof(TaskManager.Agents.IAgentLauncher)) as TaskManager.Agents.Sandbox.SandboxLauncher;
+
+    protected override void OnInitialized()
+    {
+        Chat.Changed += OnChanged;
+        finder.Changed += OnChanged;
+        Workspace.Changed += OnReady;   // another project became the active one
+        if (Launcher is { } launcher)
+        {
+            launcher.StatusChanged += OnReady;   // the sandbox became ready
+            if (Workspace.Root is { } root) launcher.Recheck(root);   // the panel opened: is the sandbox still running?
+        }
+        OpenAhead();
+    }
+
+    private void OnChanged() => InvokeAsync(() => { OpenAhead(); StateHasChanged(); });
+    private void OnReady() => InvokeAsync(OpenAhead);
+
+    /// <summary>
+    /// The agent's session is opened as soon as the panel shows a project whose launcher is ready (its sandbox ready, or unsandboxed), so model and mode can be picked before the first prompt.
+    /// Not while a stored chat is shown, nor while a turn runs; ChatSession.CanOpen keeps it to one session. The chat belongs to one project: when another becomes the active one,
+    /// the chat starts over for it (a running turn of the old one is cancelled and kept in that project's chat file).
+    /// </summary>
+    private void OpenAhead()
+    {
+        if (Workspace.Root is not { } root) return;
+        if (!Chat.BelongsTo(root)) { _ = Chat.NewChatAsync(); return; }   // another project became the active one: its own, new chat (the old one stays in the chats list); its Changed brings us back here
+        if (finder.Stored is not null || !Chat.CanOpen(root)) return;
+        if (Launcher is { } launcher && !Chat.Settings().Unsandboxed && launcher.StatusOf(root)?.Phase != TaskManager.Agents.Sandbox.SandboxPhase.Ready) return;
+        _ = Chat.OpenAsync(root);
+    }
 
     private Task Answer((PermissionPart Part, string? OptionId) a) => Chat.AnswerAsync(a.Part, a.OptionId);
 
@@ -33,12 +63,21 @@
     }
 
     /// <summary>Log in on a turn the agent refused for login: the visible terminal of this project's sandbox (the same as Settings' Log in; the app never sees the credential).</summary>
-    private void LogIn(ChatSession.Turn turn)
+    private async Task LogIn(ChatSession.Turn turn)
     {
         if ((turn.Repo ?? Workspace.Root) is not { } root) return;   // the project the turn was sent for (the open one may have changed since)
-        try { ((Services.GetService(typeof(TaskManager.Agents.Sandbox.LoginTerminal)) as TaskManager.Agents.Sandbox.LoginTerminal) ?? TaskManager.Agents.Sandbox.SandboxLauncher.OpenLoginTerminal)(root); }
-        catch (Exception e) when (e is System.ComponentModel.Win32Exception or InvalidOperationException) { Popups.Toast($"The login terminal did not open: {e.Message}", ToastKind.Warning); }
+        TaskManager.Agents.Sandbox.LoginTerminal open = Services.GetService(typeof(TaskManager.Agents.Sandbox.LoginTerminal)) as TaskManager.Agents.Sandbox.LoginTerminal ?? TaskManager.Agents.Sandbox.SandboxLauncher.OpenLoginTerminal;
+        string? why = Services.GetService(typeof(TaskManager.Agents.IAgentLauncher)) is TaskManager.Agents.Sandbox.SandboxLauncher launcher   // the sandbox is made first when there is none
+            ? await launcher.LogInAsync(root, open, null, CancellationToken.None)
+            : TaskManager.Agents.Sandbox.SandboxLauncher.Open(open, root);
+        if (why is not null) Popups.Toast(why, ToastKind.Warning);
     }
 
-    public void Dispose() => Chat.Changed -= Invalidate;
+    public void Dispose()
+    {
+        Chat.Changed -= OnChanged;
+        finder.Changed -= OnChanged;
+        Workspace.Changed -= OnReady;
+        if (Launcher is { } launcher) launcher.StatusChanged -= OnReady;
+    }
 }

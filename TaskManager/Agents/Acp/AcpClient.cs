@@ -24,6 +24,7 @@ public sealed class AcpClient : IAgentConnection
     private readonly ILogger log = AppLog.Logger("Acp");
     private long nextId;
     private bool canLoad;   // initialize's agentCapabilities.loadSession
+    private bool takesSystemPrompt;   // initialize's agentCapabilities.sessionCapabilities.systemPrompt
     private string? lastError;
     private string? endedWith;   // set once: the reason the connection ended
     private Func<PermissionRequest, Task<PermissionOutcome>>? askPermission;
@@ -46,6 +47,7 @@ public sealed class AcpClient : IAgentConnection
     public event Action<string>? Ended;
     public Func<PermissionRequest, Task<PermissionOutcome>> RequestPermission { set => askPermission = value; }
     public Func<McpRequest, Task<McpResponse>>? ServeMcp { set => serveMcp = value; }
+    public string? Instructions { private get; set; }
 
     public async Task<AgentInfo> InitializeAsync(CancellationToken ct)
     {
@@ -61,20 +63,29 @@ public sealed class AcpClient : IAgentConnection
         }, ct);
         JsonObject o = r as JsonObject ?? [];
         canLoad = o["agentCapabilities"]?["loadSession"]?.GetValue<bool>() ?? false;
+        takesSystemPrompt = o["agentCapabilities"]?["sessionCapabilities"]?["systemPrompt"] is JsonObject;
         return new AgentInfo(o["protocolVersion"]?.GetValue<int>() ?? 0, canLoad, o);
     }
 
     public async Task<SessionInfo> NewSessionAsync(string cwd, IReadOnlyList<McpServer> mcp, CancellationToken ct)
     {
-        JsonNode? r = await RequestAsync("session/new", new JsonObject { ["cwd"] = cwd, ["mcpServers"] = Servers(mcp) }, ct);
+        JsonNode? r = await RequestAsync("session/new", WithInstructions(new JsonObject { ["cwd"] = cwd, ["mcpServers"] = Servers(mcp) }), ct);
         return new SessionInfo(r?["sessionId"]?.GetValue<string>() ?? throw new AgentErrorException(-32603, "The agent made a session without an id."), r as JsonObject);
     }
 
     public async Task<SessionInfo?> LoadSessionAsync(string sessionId, string cwd, IReadOnlyList<McpServer> mcp, CancellationToken ct)
     {
         if (!canLoad) return null;
-        await RequestAsync("session/load", new JsonObject { ["sessionId"] = sessionId, ["cwd"] = cwd, ["mcpServers"] = Servers(mcp) }, ct);
+        await RequestAsync("session/load", WithInstructions(new JsonObject { ["sessionId"] = sessionId, ["cwd"] = cwd, ["mcpServers"] = Servers(mcp) }), ct);
         return new SessionInfo(sessionId);
+    }
+
+    /// <summary>ACP's systemPrompt in append mode (claude-agent-acp appends it to the Claude Code preset), only to an agent that advertises it.</summary>
+    private JsonObject WithInstructions(JsonObject request)
+    {
+        if (takesSystemPrompt && Instructions is { Length: > 0 } text)
+            request["systemPrompt"] = new JsonObject { ["mode"] = "append", ["content"] = new JsonArray(new JsonObject { ["type"] = "text", ["text"] = text }) };
+        return request;
     }
 
     public async Task<StopReason> PromptAsync(string sessionId, IReadOnlyList<ContentBlock> content, CancellationToken ct)

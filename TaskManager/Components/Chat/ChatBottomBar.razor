@@ -1,21 +1,20 @@
 @implements IDisposable
 @using System.Globalization
 @using TaskManager.Agents
+@using TaskManager.Agents.Sandbox
 @inject ChatSession Chat
 @inject UiService Popups
 @inject IJSRuntime Js
-@* The chat's bottom bar (#wi247 C7, plan 2.6): attachments | model | mode | Settings, as drawn. Model and mode list the agent's own config options (categories model and mode,
+@inject IServiceProvider Services
+@* The chat's bottom bar (#wi247 C7, plan 2.6): attachments | model | mode | Settings, as drawn (the bars are drawn by the CSS, one on the left of each item but the first, clipped away where a line starts). Model and mode list the agent's own config options (categories model and mode,
    never a list of ours): disabled until the agent has said them, redrawn on each config_option_update; a pick is session/set_config_option. The model button's tooltip says
    the context used of its size and the cost. A red word "unsandboxed" (a word, not only a colour) shows while the agent runs without a sandbox. *@
 <div class="chat-bar" role="toolbar" aria-label="Chat options">
     <button type="button" class="chat-bar-btn chat-attach" disabled="@(Root is null)" title="Attach a file (or paste an image into the message box)" @onclick="() => OnAttach.InvokeAsync()">
         attachments@(Attachments > 0 ? $" ({Attachments})" : "")
     </button>
-    <span class="chat-bar-sep" aria-hidden="true">|</span>
     @Choice(Model, "Model", "chat-model", UsageText)
-    <span class="chat-bar-sep" aria-hidden="true">|</span>
     @Choice(Mode, "Mode", "chat-mode", null)
-    <span class="chat-bar-sep" aria-hidden="true">|</span>
     <div class="chat-settings-wrap">
         <button type="button" @ref="settingsButton" class="chat-bar-btn chat-settings-btn" aria-haspopup="dialog" aria-expanded="@(settingsOpen ? "true" : "false")" @onclick="ToggleSettings">Settings</button>
         @if (settingsOpen)
@@ -29,6 +28,10 @@
     @if (unsandboxed)
     {
         <span class="chat-unsandboxed" title="The agent runs on this computer without a sandbox (Settings)">unsandboxed</span>
+    }
+    @if (StatusLine is { } status)
+    {
+        <span class="chat-sandbox @(status.Problem ? "problem" : "")" role="status">@status.Text</span>
     }
 </div>
 
@@ -46,9 +49,20 @@
     protected override void OnInitialized()
     {
         Chat.Changed += Invalidate;
+        if (Launcher is { } launcher) launcher.StatusChanged += Invalidate;
         ReadSettings();
     }
 
+
+    private SandboxLauncher? Launcher => Services.GetService(typeof(IAgentLauncher)) as SandboxLauncher;
+    /// <summary>What the app is doing about this project's sandbox (it starts it when the project opens): starting, ready, or why not.</summary>
+    private SandboxStatus? Sandbox => Root is not null && !unsandboxed ? Launcher?.StatusOf(Root) : null;
+
+    /// <summary>The status line under the buttons: the agent being connected ahead of the first prompt (or why it could not be), else the sandbox's state.</summary>
+    private (string Text, bool Problem)? StatusLine =>
+        Chat.AgentLine is { } agent ? (Chat.AgentFailed ? agent : agent + "…", Chat.AgentFailed)
+        : Sandbox is { } sandbox ? (sandbox.Line, sandbox.Phase == SandboxPhase.Problem)
+        : null;
 
     private void ReadSettings() => unsandboxed = Chat.Settings().Unsandboxed;
 
@@ -64,12 +78,17 @@
         }.OfType<string>())
         : null;
 
-    /// <summary>One option's button: its current value, and a menu of the agent's values. Disabled (named so) while the agent has not said them.</summary>
+    /// <summary>
+    /// One option's button: its current value, and a menu of the agent's values. Disabled while the agent has not said them, and named so: "model…" while it connects, its title why.
+    /// The disabled button sits in a wrapper like the menu's, so the bar drawn on its left is not clipped by the button's own overflow (it ellipsizes).
+    /// </summary>
     private RenderFragment Choice(ConfigOption? option, string label, string css, string? tip) => __builder =>
     {
         if (option is null || option.Choices.Count == 0)
         {
-            <button type="button" class="chat-bar-btn @css" disabled title="@($"{label}: the agent lists them once it has started")">@label.ToLowerInvariant()</button>
+            bool connecting = Chat.AgentLine is not null && !Chat.AgentFailed;
+            string why = connecting ? "not available yet: connecting to the agent" : Chat.AgentFailed ? "not available: the agent did not start (see the line below)" : "the agent lists them once it has started";
+            <span class="chat-bar-item"><button type="button" class="chat-bar-btn @css" disabled title="@($"{label}: {why}")" aria-label="@($"{label}: {why}")">@(label.ToLowerInvariant() + (connecting ? "…" : ""))</button></span>
             return;
         }
         string current = option.Choices.FirstOrDefault(c => c.Value == option.Current)?.Name ?? option.Current ?? label;
@@ -125,5 +144,9 @@
         catch (Exception e) when (e is JSException or InvalidOperationException) { }
     }
 
-    public void Dispose() => Chat.Changed -= Invalidate;
+    public void Dispose()
+    {
+        Chat.Changed -= Invalidate;
+        if (Launcher is { } launcher) launcher.StatusChanged -= Invalidate;
+    }
 }

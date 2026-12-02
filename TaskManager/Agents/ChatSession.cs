@@ -92,13 +92,22 @@ public sealed partial class ChatSession(IAgentLauncher launcher, BoardBridge? bo
     public async Task SendAsync(string text, string cwd, IReadOnlyList<PromptAttachment>? attachments = null)
     {
         if (current is not null || text.Trim().Length == 0) return;
+        if (!BelongsTo(cwd)) await NewChatAsync();   // a prompt for another project starts that project's chat: never the old project's session
+        if (current is not null) return;
+        project ??= cwd;
+        turnEnded = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        log.LogInformation("Sending a message ({Chars} characters, {Attachments} attachments) in {Repo}", text.Length, attachments?.Count ?? 0, cwd);   // never the text itself
         Turn turn = new(text) { Repo = cwd, Attachments = [.. (attachments ?? []).Select(a => a.Reference)] };
         lock (turns) { turns.Add(turn); currentNo = turns.Count; }
         current = turn;
         Raise();
+        (AgentLine, AgentFailed, failedCwd) = (null, false, null);   // the bar's line about the agent gives way to the turn's own
         try
         {
-            (IAgentConnection agent, string session) = await ConnectAsync(cwd, turn);
+            turn.Status = Same(openingCwd, cwd) && opening is { IsCompleted: false } ? Connecting : null;   // a send that joins the session being opened ahead
+            (IAgentConnection agent, string session) = await ConnectAsync(cwd, status => { turn.Status = status; Raise(); });
+            if (!Same(project, cwd)) throw new InvalidOperationException(NotSent);   // another project became the active one while this turn connected
+            prompted = true;
             turn.Status = null;
             if (store is not null) { turnLog = chat ??= store.Start(cwd, agentName ?? "agent", agentVersion, session); currentNo = turnLog.Prompt(text, attachments?.Select(a => a.Reference)); }
             (turn.Log, turn.No, turn.ChatId) = (turnLog, currentNo, Id);
@@ -115,7 +124,7 @@ public sealed partial class ChatSession(IAgentLauncher launcher, BoardBridge? bo
         catch (AttachmentRefusedException e) { turn.Error = e.Message + " Nothing was sent."; }
         catch (AgentErrorException e) when (e.Code == AgentErrorException.AuthRequired)
         {   // Claude is not logged in: say what to do (the login lives in the sandbox, or on this computer when the agent runs there)
-            turn.Error = unsandboxedStart ? "Log in to Claude on this computer (run claude auth login in a terminal), then try again." : "Log in to Claude in the sandbox, then try again.";
+            turn.Error = LogInFirst;
             turn.CanLogIn = !unsandboxedStart;
         }
         catch (Exception e)
@@ -125,7 +134,12 @@ public sealed partial class ChatSession(IAgentLauncher launcher, BoardBridge? bo
         }
         finally
         {
-            if (store is not null && turnLog is null) { turnLog = chat ??= store.Start(cwd, agentName ?? "agent", agentVersion, null); turn.No = turnLog.Prompt(text, attachments?.Select(a => a.Reference)); turn.Log = turnLog; }   // a launch that failed has no session
+            if (store is not null && turnLog is null)
+            {   // a launch that failed has no session; a turn the project switch left behind goes to a file of its own project, never the new chat's
+                turnLog = Same(project, cwd) ? chat ??= store.Start(cwd, agentName ?? "agent", agentVersion, null) : store.Start(cwd, agentName ?? "agent", agentVersion, null);
+                turn.No = turnLog.Prompt(text, attachments?.Select(a => a.Reference));
+                turn.Log = turnLog;
+            }
             foreach (string waiting in AsksOf(turn)) Settle(waiting, null);   // the agent ended with a question open: it was not approved
             Edit(turn, Flush);   // the last message
             turnLog?.End(turn.StopReason is { } reason ? ChatStore.StopReasonName(reason) : "error", turn.StopReason is null ? null : Usage, turn.Error);
@@ -134,8 +148,46 @@ public sealed partial class ChatSession(IAgentLauncher launcher, BoardBridge? bo
             turnLog = null;
             current = null;
             currentNo = 0;
+            turnEnded?.TrySetResult();
             Raise();
         }
+    }
+
+    // ── the chat belongs to one project ──
+
+    /// <summary>What a turn says when another project became the active one before its prompt went out.</summary>
+    public const string NotSent = "Not sent: another project became the active one.";
+
+    private string? project;              // the project this chat is about: its turns, its session; null for a new chat
+    private TaskCompletionSource? turnEnded;   // the running turn's end
+
+    /// <summary>The project this chat belongs to (its first prompt's or its session's), or null for a new, empty chat.</summary>
+    public string? Project => project;
+
+    /// <summary>Whether the chat is <paramref name="cwd"/>'s, or a new one that any project may take.</summary>
+    public bool BelongsTo(string cwd) => project is null || Same(project, cwd);
+
+    /// <summary>
+    /// Another project became the active one: the chat starts over, empty, for whichever project comes next. A running turn is cancelled (session/cancel) and given up to
+    /// 10 s to end, so its end is written to its own project's chat file; then the old project's agent is closed (which ends a turn that did not answer the cancel).
+    /// The old chat stays in the chats list. Never throws.
+    /// </summary>
+    public async Task NewChatAsync()
+    {
+        project = null;
+        (AgentLine, AgentFailed, failedCwd) = (null, false, null);
+        IAgentConnection? old = connection;
+        if (current is not null && turnEnded is { } ended)
+        {
+            try { await CancelAsync(); }
+            catch (Exception e) { log.LogWarning(e, "Cancelling the turn of the chat left behind failed"); }
+            await Task.WhenAny(ended.Task, Task.Delay(TimeSpan.FromSeconds(10)));
+        }
+        await CloseAsync(old);
+        lock (turns) turns.Clear();
+        lock (recorded) recorded.Clear();
+        Usage = null;
+        Raise();
     }
 
     /// <summary>Esc: session/cancel for the running turn; a waiting permission is answered cancelled. The turn then ends with the agent's answer.</summary>
@@ -157,15 +209,112 @@ public sealed partial class ChatSession(IAgentLauncher launcher, BoardBridge? bo
         return Task.CompletedTask;
     }
 
-    private async Task<(IAgentConnection, string)> ConnectAsync(string cwd, Turn turn)
+    // ── the session opened ahead of the first prompt: the bar lists the model and the mode before anything is sent ──
+
+    /// <summary>What the bar's status line says while the agent is opened ahead.</summary>
+    public const string Connecting = "Connecting to the agent";
+
+    /// <summary>The bar's line about the agent: <see cref="Connecting"/> (and what the start says) while a session is opened ahead, or why that failed; null otherwise.</summary>
+    public string? AgentLine { get; private set; }
+    /// <summary><see cref="AgentLine"/> is why the session could not be opened.</summary>
+    public bool AgentFailed { get; private set; }
+
+    private Task<(IAgentConnection, string)>? opening;   // the start in flight (opened ahead or by a send), and its project
+    private string? openingCwd;
+    private string? failedCwd;   // the project whose session could not be opened ahead: not tried again on its own; the next send tries
+    private bool prompted;       // a prompt went to the current session: it is the chat's, never closed as unused
+    private string? aheadCwd;    // the project an OpenAsync is under way for
+    private bool disposed;
+
+    private static bool Same(string? a, string? b) => a is not null && b is not null && string.Equals(Path.GetFullPath(a).TrimEnd('\\', '/'), Path.GetFullPath(b).TrimEnd('\\', '/'), StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Whether <see cref="OpenAsync"/> has something to do for <paramref name="cwd"/>: no turn runs, no live session or start for it, no prompted session (the chat's own is kept),
+    /// and its last open did not fail.
+    /// </summary>
+    public bool CanOpen(string cwd) => !disposed && current is null && !Same(failedCwd, cwd) && !Same(aheadCwd, cwd)
+        && !(opening is { IsCompleted: false } && Same(openingCwd, cwd))
+        && !(connection is not null && sessionId is not null && Same(sessionCwd, cwd));
+
+    /// <summary>
+    /// Opens the agent's session for <paramref name="cwd"/> ahead of the first prompt (the chat panel shows the project and its launcher is ready): the agent started, initialize
+    /// and session/new, whose config options the bar lists. The first send uses this session. Another project's unused session is closed. Never throws: a failure is <see cref="AgentLine"/>.
+    /// </summary>
+    public async Task OpenAsync(string cwd)
     {
-        if (connection is not null && sessionId is not null) return (connection, sessionId);
+        if (!CanOpen(cwd)) return;
+        aheadCwd = cwd;   // before anything is raised: a handler that asks again finds it under way
+        try
+        {
+            if (!BelongsTo(cwd)) await NewChatAsync();   // the chat of another project: this project starts its own
+            project ??= cwd;
+            (AgentLine, AgentFailed) = (Connecting, false);
+            Raise();
+            await ConnectAsync(cwd, _ => { });   // the launcher's "Starting the sandbox" is the sandbox's own line, already ready here: the bar keeps saying it connects
+            if (!AgentFailed) AgentLine = null;
+        }
+        catch (Exception e)
+        {
+            if (current is null)   // else a send joined the start: its turn says why
+            {
+                log.LogWarning("The agent session for {Repo} was not opened ahead: {Why}", cwd, e.Message);
+                (AgentLine, AgentFailed, failedCwd) = (e switch
+                {
+                    AgentErrorException { Code: AgentErrorException.AuthRequired } => LogInFirst,
+                    AgentEndedException => "The agent stopped: " + e.Message,
+                    _ => e.Message,
+                }, true, cwd);
+            }
+        }
+        finally { aheadCwd = null; }
+        Raise();
+    }
+
+    /// <summary>What to do when Claude is not logged in: the login lives in the sandbox, or on this computer when the agent runs there.</summary>
+    private string LogInFirst => unsandboxedStart ? "Log in to Claude on this computer (run claude auth login in a terminal), then try again." : "Log in to Claude in the sandbox, then try again.";
+
+    /// <summary>
+    /// The agent and session for <paramref name="cwd"/>: the live one, the one being opened for it (a send joins the pre-open), or a new one. A session of another project is
+    /// closed first: a prompt never goes to a session whose folder is not its project.
+    /// </summary>
+    private async Task<(IAgentConnection, string)> ConnectAsync(string cwd, Action<string> progress)
+    {
+        if (opening is { IsCompleted: false } running)
+        {
+            if (Same(openingCwd, cwd)) return await running;
+            try { await running; } catch (Exception) { }   // another project's start: let it end, it is closed below
+        }
+        if (connection is not null && sessionId is not null)
+        {
+            if (Same(sessionCwd, cwd)) return (connection, sessionId);
+            await CloseAsync(connection);
+        }
+        openingCwd = cwd;
+        return await (opening = StartSessionAsync(cwd, progress));
+    }
+
+    /// <summary>Starts the agent, initialize, session/new: the options it answers with are the bar's. A start that fails leaves no process behind.</summary>
+    private async Task<(IAgentConnection, string)> StartSessionAsync(string cwd, Action<string> progress)
+    {
         unsandboxedStart = Settings().Unsandboxed;   // as the launcher reads it now: auto-answer never applies to an agent started on the host
-        IAgentConnection agent = await launcher.StartAsync(cwd, CancellationToken.None, status => { turn.Status = status; Raise(); });
+        IAgentConnection agent = await launcher.StartAsync(cwd, CancellationToken.None, progress);
+        if (disposed) { await agent.DisposeAsync(); throw new ObjectDisposedException(nameof(ChatSession)); }   // the app closed while the sandbox was made ready
         agent.Updated += OnUpdate;
         agent.Ended += OnEnded;
         agent.RequestPermission = OnPermission;
         connection = agent;
+        try { return await NewSessionAsync(agent, cwd); }
+        catch (Exception)
+        {
+            agent.Ended -= OnEnded;
+            if (connection == agent) Drop();
+            await agent.DisposeAsync();
+            throw;
+        }
+    }
+
+    private async Task<(IAgentConnection, string)> NewSessionAsync(IAgentConnection agent, string cwd)
+    {
         AgentInfo info = await agent.InitializeAsync(CancellationToken.None);
         agentName = (string?)info.Raw["agentInfo"]?["name"];
         agentVersion = (string?)info.Raw["agentInfo"]?["version"];
@@ -376,14 +525,40 @@ public sealed partial class ChatSession(IAgentLauncher launcher, BoardBridge? bo
 
     private void OnEnded(string reason)
     {
+        bool unused = !prompted;
+        string? cwd = sessionCwd;
+        if (Drop() is not { } ended) return;
+        if (unused && current is null)
+        {   // a session opened ahead died before any prompt: said in the bar, and not opened again on its own (the next send tries)
+            (AgentLine, AgentFailed, failedCwd) = ("The agent stopped: " + reason, true, cwd);
+            Raise();
+        }
+        _ = ended.DisposeAsync().AsTask();
+    }
+
+    /// <summary>Forgets the agent: the next prompt starts a new agent and session, and a new chat file; the bar lists only what a running agent offers. Returns the agent dropped.</summary>
+    private IAgentConnection? Drop()
+    {
         IAgentConnection? ended = connection;
         connection = null;
-        sessionId = null;   // the next prompt starts a new agent and session
-        chat = null;        // and a new chat file
-        ConfigOptions = [];   // the bar lists only what a running agent offers
+        sessionId = null;
+        chat = null;
+        prompted = false;
+        (lastOptions, modelInUse) = (null, null);
+        ConfigOptions = [];
         Commands = [];
         Accepts = null;
-        if (ended is not null) _ = ended.DisposeAsync().AsTask();
+        return ended;
+    }
+
+    /// <summary>Closes <paramref name="which"/> when it is still the chat's agent (another project became the active one): its process ends.</summary>
+    private async Task CloseAsync(IAgentConnection? which)
+    {
+        if (which is null || connection != which) return;
+        which.Ended -= OnEnded;
+        Drop();
+        Raise();
+        await which.DisposeAsync();
     }
 
     private void Raise()
@@ -394,6 +569,7 @@ public sealed partial class ChatSession(IAgentLauncher launcher, BoardBridge? bo
 
     public async ValueTask DisposeAsync()
     {
+        disposed = true;   // a start still waiting for the sandbox ends its agent as soon as it has one
         if (connection is not { } agent) return;
         agent.Ended -= OnEnded;
         if (sessionId is { } s && current is not null)

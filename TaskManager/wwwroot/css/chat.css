@@ -134,9 +134,12 @@ aside.right-panel:has(.menu-pop) { z-index: 25; }   /* a menu or the Settings po
 .chat-split:hover::after, .chat-split:focus-visible::after, .chat-split.dragging::after { background: var(--accent); }
 body.is-splitting-rows { cursor: row-resize; user-select: none; }
 
-.chat-compose { flex: none; display: flex; flex-direction: column; gap: 4px; min-width: 0; }
-.chat-input-wrap { position: relative; }
-.chat .chat-input { display: block; height: var(--chat-input-h, 96px); resize: none; }
+/* the message box is the one part that gives way: its height is as dragged (at most 60% of the window, app.js), but when the bar, its status line and the chips need the room
+   (a narrow panel wraps them onto several lines) the box shrinks, down to 40px, so the bar and the status line under it are never pushed past the panel's bottom (overflow hidden) */
+.chat-compose { flex: 0 1 auto; min-height: 0; display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.chat-compose > * { flex: none; }
+.chat-compose > .chat-input-wrap { position: relative; flex: 0 1 auto; min-height: 0; display: flex; flex-direction: column; }
+.chat .chat-input { display: block; flex: 0 1 var(--chat-input-h, 96px); height: var(--chat-input-h, 96px); min-height: 40px; resize: none; }
 .chat-chips { display: flex; flex-wrap: wrap; gap: 4px; margin: 0; padding: 0; list-style: none; }
 .chat-chip { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; padding: 1px 4px 1px 8px; border: 1px solid var(--line-soft); border-radius: 999px; background: var(--card); color: var(--ink); font-size: var(--t-xs); }
 .chat-chip-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -153,14 +156,19 @@ body.is-splitting-rows { cursor: row-resize; user-select: none; }
 .slash-desc { margin-left: .5em; color: inherit; opacity: .8; }
 
 /* the bottom bar: attachments | model | mode | Settings, as drawn; it wraps on a narrow panel rather than cut a button off */
-.chat-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 4px; min-width: 0; font-size: var(--t-sm); }
-.chat-bar .menu-wrap, .chat-settings-wrap { display: inline-block; min-width: 0; max-width: 100%; }
+.chat-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; min-width: 0; overflow: hidden; font-size: var(--t-sm); }
+.chat-bar .menu-wrap, .chat-settings-wrap, .chat-bar-item { display: inline-block; min-width: 0; max-width: 100%; }   /* every item after the first is a wrapper: the bar drawn on its left would be clipped by a button's own overflow (it ellipsizes) */
 .chat-bar-btn { max-width: 100%; padding: 2px 6px; border: 1px solid transparent; border-radius: 6px; background: none; color: var(--ink); font: inherit; cursor: pointer;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chat-bar-btn:hover:not(:disabled), .chat-bar-btn:focus-visible, .chat-bar-btn[aria-expanded="true"] { border-color: var(--line-soft); background: var(--hover); color: var(--on-fill); outline: none; }
 .chat-bar-btn:disabled { color: var(--ink-2); cursor: default; }
-.chat-bar-sep { color: var(--ink-2); }
+.chat-bar > * { position: relative; }
+/* the bars between the items: each item's own, 3px to its left; on the first item of a wrapped line it falls outside the bar and the bar's overflow clips it, so none dangles */
+.chat-bar > * + *::before { content: ""; position: absolute; left: -3.5px; top: 18%; bottom: 18%; border-left: 1px solid var(--ink-2); }
+.chat-bar > .chat-unsandboxed::before, .chat-bar > .chat-sandbox::before { content: none; }   /* a badge and the sandbox's status line are not items of the row */
 .chat-unsandboxed { padding: 0 6px; border: 1px solid var(--alert); border-radius: 6px; color: var(--alert); font-weight: 700; font-size: var(--t-xs); letter-spacing: .02em; }
+.chat-sandbox { flex: 1 1 100%; min-width: 0; color: var(--ink-2); font-size: var(--t-xs); overflow-wrap: anywhere; }   /* the sandbox's state, under the buttons (the app starts it when the project opens) */
+.chat-sandbox.problem { color: var(--alert); }
 .chat-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 
 /* the Settings popover: placed by app.js (rtm.place) beside its button, never clipped by the panel */
@@ -169,13 +177,14 @@ body.is-splitting-rows { cursor: row-resize; user-select: none; }
 .chat-settings h3, .chat-settings legend { margin: 0 0 4px; padding: 0; font-size: var(--t-sm); font-weight: 700; }
 .chat-set-group { margin: 0; padding: 0 0 8px; border: 0; border-bottom: 1px solid var(--line-soft); }
 .chat-set-group:last-child { border-bottom: 0; padding-bottom: 0; }
-.chat-set-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.chat-set-row { display: grid; grid-template-columns: 8.5em minmax(0, 1fr); align-items: center; gap: 4px 8px; }   /* one label column and one value column for every row */
 .chat-set-row > span:first-child { color: var(--ink-2); }
 .chat-set-command { flex: 1; min-width: 0; padding: 3px 6px; border: 1px solid var(--line-soft); border-radius: 6px; background: var(--card); color: var(--ink); font-size: var(--t-xs); }
-.chat-set-name { overflow-wrap: anywhere; font-size: var(--t-xs); }
+.chat-set-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--t-xs); }   /* one line; the title has the whole name */
 .chat-set-days { width: 5em; padding: 2px 4px; border: 1px solid var(--line-soft); border-radius: 6px; background: var(--card); color: var(--ink); font: inherit; }
 .chat-set-check { display: flex; align-items: flex-start; gap: 6px; padding: 2px 0; cursor: pointer; }
-.chat-set-check input { margin-top: 3px; accent-color: var(--accent); }
+.chat-set-check input { flex: none; margin: 3px 0 0; accent-color: var(--accent); }
+.chat-set-check > span { min-width: 0; flex: 1; }
 .chat-set-note { margin: 2px 0 0; color: var(--ink-2); font-size: var(--t-xs); overflow-wrap: anywhere; }
 .chat-set-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
 .chat-set-btn { padding: 2px 10px; border: 1px solid var(--line); border-radius: 999px; background: var(--card); color: var(--ink); font: inherit; font-size: var(--t-xs); cursor: pointer; }

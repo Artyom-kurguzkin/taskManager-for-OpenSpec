@@ -114,7 +114,20 @@ window.rtmChat = (() => {
     });
   }
 
+  // The last click anywhere: on a link (a link in a reply is followed, it does not open the reply's menu too), and its count (2 and 3: a double or triple click selects text).
+  let linkClicked = false, clickCount = 1;
+  document.addEventListener("click", (e) => { linkClicked = !!e.target.closest?.("a[href]"); clickCount = e.detail; }, true);
+
   return {
+    /**
+     * Whether the click just made on a reply or event bubble is not meant to open its menu: it hit a link, it ended a text selection inside the bubble, or it was the first
+     * click of a double / triple click (asked after the time a second click takes; a selection made by the drag or the double click is there by then).
+     */
+    async ignoresClick(el) {
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      const s = getSelection();
+      return linkClicked || clickCount > 1 || !!(s && !s.isCollapsed && (el.contains(s.anchorNode) || el.contains(s.focusNode)));
+    },
     /** Called after each render of the strip: places its dots and starts following its column. */
     strip(el) {
       const col = columnOf(el);
