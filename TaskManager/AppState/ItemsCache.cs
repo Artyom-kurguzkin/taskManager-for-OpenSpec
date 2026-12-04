@@ -338,7 +338,7 @@ public static partial class ItemsCache
         (string stamp, long newest) = Stamps.Of(Path.Combine(item.Path, "events.log"));
         if (bodies.Events is { } held && held.Holds(generation, stamp)) return held.Value;
         DateTime readAt = Caches.S.Items.Clock();
-        IReadOnlyList<WorkItemEvent> read = Same.Keep(bodies.Events?.Value, (newest > 0 ? IndexDb.Of(root)?.Events(item.Path, StampOf(stamp)) : null) ?? WorkItemsApi.ReadEvents(id));   // the persisted index's, while events.log has the look it was read with (#wi254 C8)
+        IReadOnlyList<WorkItemEvent> read = Same.Keep(bodies.Events?.Value, (newest > 0 ? IndexDb.Of(root)?.Events(item.Path, StampOf(stamp)) : null)?.Where(e => e.Kind != "sync").ToList() ?? WorkItemsApi.ReadEvents(id));   // the persisted index's, while events.log has the look it was read with (#wi254 C8); it may still hold the "sync" lines it was built with (#wi251)
         bodies.Events = new(generation, stamp, newest, readAt, read);
         return read;
     }

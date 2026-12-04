@@ -33,6 +33,9 @@ public static class BoardMcp
     /// </summary>
     public static readonly AsyncLocal<(string? ChatId, int PromptNo)> Session = new();
 
+    /// <summary>The model the calling agent runs, when its host knows it (the chat panel's model choice): an agent that signs with a person's name writes as <c>agent [model]</c> (#wi217).</summary>
+    public static readonly AsyncLocal<string?> Model = new();
+
     /// <summary>The <c>via</c> of the events written in <paramref name="session"/>, or null outside a chat.</summary>
     public static string? ViaOf((string? ChatId, int PromptNo) session) =>
         session is { ChatId: { Length: > 0 } chat, PromptNo: > 0 and var n } ? $"chat:{chat}#p{n}" : null;

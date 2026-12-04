@@ -245,10 +245,18 @@ internal static class Program
         builder.Services.AddSingleton(mode);
         builder.Services.AddSingleton<FolderPicker>(title => self?.MainWindow.ShowOpenFolder(title ?? "Choose a repository with an openspec/ folder")?.FirstOrDefault());
         builder.Services.AddSingleton<FilePicker>(title => self?.MainWindow.ShowOpenFile(title)?.FirstOrDefault());
-        builder.Services.AddSingleton(new WindowFrame(() => self?.MainWindow.WindowHandle ?? IntPtr.Zero));
+        WindowFrame frame = new(() => self?.MainWindow.WindowHandle ?? IntPtr.Zero);
+        builder.Services.AddSingleton(frame);
+        builder.Services.AddSingleton<IWindowChrome>(frame);   // #wi255 1.20: the page's own title bar drives the window
         builder.Services.AddSingleton<Agents.IAgentLauncher>(Agents.Sandbox.SandboxLauncher.Create());   // #wi247: the chat agent runs in the project's sbx sandbox (or unsandboxed when chat-settings.json says so)
         builder.Services.AddSingleton(sp => new Agents.ChatStore(sp.GetRequiredService<BoardStorageSettings>()) { Retention = Agents.ChatSettings.Load(Agents.ChatSettings.DefaultPath).Retention });   // #wi247 C5: the chats kept in the data folder (C7: their retention is a setting)
-        builder.Services.AddSingleton(sp => { Agents.ChatSession chat = new(sp.GetRequiredService<Agents.IAgentLauncher>(), sp.GetService<Agents.BoardBridge>(), sp.GetService<Agents.ChatStore>()) { SettingsPath = Agents.ChatSettings.DefaultPath }; lock (chats) chats.Add(chat); return chat; });   // the window's agent chat: it outlives the panel being closed; its project settings (allowlist, auto-answer) are read from chat-settings.json
+        builder.Services.AddSingleton(sp => { Agents.ChatSession chat = new(sp.GetRequiredService<Agents.IAgentLauncher>(), sp.GetService<Agents.BoardBridge>(), sp.GetService<Agents.ChatStore>()) { SettingsPath = Agents.ChatSettings.DefaultPath }; lock (chats) chats.Add(chat); return chat; });
+        builder.Services.AddSingleton(sp => new Agents.ChatSessions(sp.GetRequiredService<Agents.ChatSession>(), () =>   // #wi255 1.2: each further chat pane has its own chat, ended on exit like the window's
+        {
+            Agents.ChatSession chat = new(sp.GetRequiredService<Agents.IAgentLauncher>(), sp.GetService<Agents.BoardBridge>(), sp.GetService<Agents.ChatStore>()) { SettingsPath = Agents.ChatSettings.DefaultPath };
+            lock (chats) chats.Add(chat);
+            return chat;
+        }));   // the window's agent chat: it outlives the panel being closed; its project settings (allowlist, auto-answer) are read from chat-settings.json
         builder.Services.AddSingleton(sp => new Agents.BoardBridge(new Mcp.BoardHost(() => sp.GetService<Workspace>()?.NotifyWritten(), DefaultToWorkingDirectory: false)));   // #wi247 C3: the board served to the chat's agent over its ACP pipe
         if (first is null) appWide(builder);
         else
@@ -262,6 +270,7 @@ internal static class Program
         window.MainWindow.WindowFocusIn += (_, _) => { lock (focused) focused.Add(window); RecheckSandbox(window); };
         window.MainWindow.WindowFocusOut += (_, _) => Unfocus(window);
         WebViewHealth.Attach(window.MainWindow);   // the web view's own failures (its process ending) are logged
+        window.MainWindow.WindowCreated += (_, _) => frame.RemoveCaption();   // #wi255 1.20: no native caption; MainLayout draws the title bar
         return window;
     }
 

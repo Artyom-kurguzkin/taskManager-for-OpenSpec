@@ -1,15 +1,50 @@
-@* One entry in a Menu. Closes the menu first, so a dialog opened by the handler isn't covered by it. *@
-<button type="button" role="menuitem" class="menu-item @Class" @onclick="Click">@ChildContent</button>
+@implements IDisposable
+@* One entry in a MenuList (a Menu's list, the command palette, the chat's tray). Closes the menu first, so a dialog opened by the handler isn't covered by it.
+   #wi255 1.17: the list's roving focus: tabindex 0 on the current entry, -1 on the others; Enter picks (the browser's own Enter click is stopped by rtm.focusFirst's keys). *@
+<button type="button" role="@(string.IsNullOrEmpty(Role) ? null : Role)" class="@Look @Class" disabled="@Disabled" tabindex="@(List is null ? null : on ? "0" : "-1")"
+        data-roving="@(List is null || Disabled ? null : "")" data-enter="@(OnClick.HasDelegate ? "" : null)"
+        @onclick="Click" @onkeydown="Key" @onfocus="Focused" @attributes="Attributes">@ChildContent</button>
 
 @code {
-    [CascadingParameter] private Menu? Menu { get; set; }
+    [CascadingParameter] private MenuList? List { get; set; }
     [Parameter] public EventCallback OnClick { get; set; }
     [Parameter] public string Class { get; set; } = "";
+    /// <summary>The look: menu-item in a menu, pal-opt in the palette, chat-bar-btn in the tray.</summary>
+    [Parameter] public string Look { get; set; } = "menu-item";
+    [Parameter] public string Role { get; set; } = "menuitem";
+    [Parameter] public bool Disabled { get; set; }
     [Parameter] public RenderFragment? ChildContent { get; set; }
+    [Parameter(CaptureUnmatchedValues = true)] public Dictionary<string, object>? Attributes { get; set; }
+
+    private bool on;
+
+    /// <summary>The menu's current choice (class cur): the list opens on it.</summary>
+    internal bool IsCur => Class.Split(' ').Contains("cur");
+
+    protected override void OnInitialized() => List?.Register(this);
+
+    protected override void OnParametersSet() => on = List?.IsActive(this) ?? false;
+
+    /// <summary>Drawn again when the list's current entry moved to or from this one.</summary>
+    internal void Refresh()
+    {
+        if (on == (List?.IsActive(this) ?? false)) return;
+        on = !on;
+        StateHasChanged();
+    }
 
     private async Task Click()
     {
-        Menu?.Close();
+        if (List is not null) await List.Picked();
         await OnClick.InvokeAsync();
     }
+
+    private async Task Key(KeyboardEventArgs e)
+    {
+        if (e.Key == "Enter" && OnClick.HasDelegate && !Disabled) await Click();
+    }
+
+    private void Focused() => List?.Focused(this);
+
+    public void Dispose() => List?.Unregister(this);
 }

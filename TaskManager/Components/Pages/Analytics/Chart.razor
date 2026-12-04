@@ -3,7 +3,7 @@
 @using Microsoft.AspNetCore.Components
 @using TaskManager.Components.Pages
 @* An inline SVG chart (column, bar, line or stacked column) of a ChartData: round-number ticks on the value axis, category labels
-   (turned or cut short, with the full text in a <title>, when they do not fit), a <title> on every mark for the hover text, and an
+   (turned or cut short, with the full text as its data-hint, when they do not fit), a data-hint on every mark for the window bar (#wi255 1.18), and an
    aria-label that sums the chart up. Colours are the board's CSS variables, so it follows the light and dark theme. *@
 @if (Data.Categories.Count == 0 || Data.Series.Count == 0)
 {
@@ -28,7 +28,7 @@ else
         }
         @foreach (Mark m in Marks)
         {
-            <rect class="m" x="@F(m.X)" y="@F(m.Y)" width="@F(m.W)" height="@F(m.H)" rx="2" style="fill:var(@m.Colour)"><title>@m.Title</title></rect>
+            <rect class="m" x="@F(m.X)" y="@F(m.Y)" width="@F(m.W)" height="@F(m.H)" rx="2" style="fill:var(@m.Colour)" data-hint="@m.Title" />
             if (m.Value is string v)
             {
                 @Txt("val", Horizontal ? m.X + m.W + 4 : m.X + m.W / 2, Horizontal ? m.Y + m.H / 2 + 4 : m.Y - 4, Horizontal ? "start" : "middle", v)
@@ -39,7 +39,7 @@ else
             <polyline class="ln" points="@l.Points" style="stroke:var(@l.Colour)" />
             @foreach (Mark m in l.Dots)
             {
-                <circle class="dot" cx="@F(m.X)" cy="@F(m.Y)" r="3.5" style="fill:var(@m.Colour)"><title>@m.Title</title></circle>
+                <circle class="dot" cx="@F(m.X)" cy="@F(m.Y)" r="3.5" style="fill:var(@m.Colour)" data-hint="@m.Title" />
             }
         }
         @* the axis lines last, over the marks *@
@@ -75,7 +75,7 @@ else
     private sealed record Mark(double X, double Y, double W, double H, string Colour, string Title, string? Value = null);
     private sealed record Polyline(string Points, string Colour, IReadOnlyList<Mark> Dots);
 
-    // ponytail: no zoom and no tooltips beyond the <title>s; reach for a chart library only if the charts ever need exploring, not reading.
+    // ponytail: no zoom and no hover text beyond the data-hints; reach for a chart library only if the charts ever need exploring, not reading.
     private const double T = 12, CharW = 6.2;
     private double W => 560;
     private double H => Horizontal ? Math.Max(300, T + 30 + N * (K * 13 + 9)) : 300;
@@ -111,11 +111,11 @@ else
     private bool Turned => !Horizontal && Data.Categories.Max(c => c.Length) > (int)(PlotW / N / CharW);   // the labels do not fit side by side
     private double Centre(int i) => (Horizontal ? T : X0) + (i + .5) * Slot;
 
-    // Razor reads a <text> tag as its own block marker, so the SVG text elements are written as markup here; the full text, when cut, goes in a <title>.
+    // Razor reads a <text> tag as its own block marker, so the SVG text elements are written as markup here; the full text, when cut, is its data-hint.
     private static MarkupString Txt(string cls, double x, double y, string anchor, string text, string? full = null, string? transform = null)
     {
         string e(string s) => System.Net.WebUtility.HtmlEncode(s);
-        return new($"<text class=\"{cls}\" x=\"{F(x)}\" y=\"{F(y)}\" text-anchor=\"{anchor}\"{(transform is null ? "" : $" transform=\"{transform}\"")}>{(full is not null && full != text ? $"<title>{e(full)}</title>" : "")}{e(text)}</text>");
+        return new($"<text class=\"{cls}\" x=\"{F(x)}\" y=\"{F(y)}\" text-anchor=\"{anchor}\"{(transform is null ? "" : $" transform=\"{transform}\"")}{(full is not null && full != text ? $" data-hint=\"{e(full)}\"" : "")}>{e(text)}</text>");
     }
 
     private static string Cut(string s, int n) => s.Length <= n ? s : s[..Math.Max(1, n - 1)] + "…";

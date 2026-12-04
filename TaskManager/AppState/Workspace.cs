@@ -65,8 +65,8 @@ public sealed partial class Workspace : IDisposable
         Caches.AdoptAsked += QueueAdopt;     // a reconcile found item files edited with no event: the sync adopts those folders (#wi254 2.12)
         Caches.Repaired += OnRepaired;
         GitHistoryApi.Changed += OnGitChanged;
-        Caches.Landed += OnCacheLanded;
-        Caches.Written += NotifyWritten;   // a board writer's command wrote: the pages after the quiet time, then the sync
+        Caches.LandedIn += OnCacheLanded;
+        Caches.Written += OnWritten;   // a board writer's command wrote: the pages after the quiet time, then the sync
         settings.Changed += OnSettingsChanged;
     }
 
@@ -308,6 +308,10 @@ public sealed partial class Workspace : IDisposable
                     Safely(project, "guide and tracking", () => { ConfigureProject(project); TrackWorklog(project); });
                 ResolveMerge(root);   // a merge left open before the app started (no MERGE_HEAD: no git)
                 if (TakeGuideNotice() is string notice) Say(notice);
+                // what the opening wrote (the first reconcile takes the board in) is told now, not a quiet time after Opened ended: a page drawn once the opening is done is not drawn again for it (#wi254 2.20)
+                try { BoardWriter.Idle().Wait(TimeSpan.FromSeconds(30)); }   // the commands the opening queued (the duplicate repair, a merge) have run: their writes are in the bursts told below
+                catch (AggregateException) { }   // a command's failure is its caller's; the pages are told regardless
+                foreach (string project in projects.Concat(unread).Concat(configure).Distinct(StringComparer.OrdinalIgnoreCase)) TellNow(project);
             }
             finally
             {
@@ -856,8 +860,18 @@ public sealed partial class Workspace : IDisposable
             if (!ok) Say(message, ToastKind.Warning);
     }
 
-    /// <summary>A cache's pass found something new (<see cref="Caches.Landed"/>): the pages read again (from the pool when raised on a board writer's thread, see <see cref="RaiseChanged"/>).</summary>
-    private void OnCacheLanded() => RaiseChanged();
+    /// <summary>A cache's pass found something new (<see cref="Caches.LandedIn"/>) in a project open here: the pages read again (from the pool when raised on a board writer's thread, see <see cref="RaiseChanged"/>).</summary>
+    private void OnCacheLanded(string root) { if (Holds(root)) RaiseChanged(); }
+
+    /// <summary>A board writer's command wrote (<see cref="Caches.Written"/>) in a project open here: the pages after the quiet time (<see cref="NotifyWritten(string)"/>).</summary>
+    private void OnWritten(string root) { if (Holds(root)) NotifyWritten(root); }
+
+    /// <summary>
+    /// Whether news of <paramref name="root"/> concerns this workspace's pages: a project it has open (a tab or the active one), or no repository at all. A repository an agent's call or a tool reached
+    /// in passing (a guest of the store, never a tab) has its own writer and caches, and its writes and landings drew every page again for nothing (#wi254 2.20).
+    /// </summary>
+    private static bool Holds(string root) =>
+        root.Length == 0 || OpenSpecStoreApi.OpenRoots.Any(r => SettingsStore.Key(r) == SettingsStore.Key(root));
 
     private int changedPosted;
 
@@ -999,8 +1013,8 @@ public sealed partial class Workspace : IDisposable
         Caches.AdoptAsked -= QueueAdopt;
         Caches.Repaired -= OnRepaired;
         GitHistoryApi.Changed -= OnGitChanged;
-        Caches.Landed -= OnCacheLanded;
-        Caches.Written -= NotifyWritten;
+        Caches.LandedIn -= OnCacheLanded;
+        Caches.Written -= OnWritten;
         if (sync is not null) sync.Touched -= OnSyncTouched;
     }
 }

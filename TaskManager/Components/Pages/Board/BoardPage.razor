@@ -66,7 +66,7 @@ else if (View == "list")
         <RenderBoundary Version="listVersion">
         <GroupOrderedGrid @ref="grid" Data="rows" KeyProperty="Key" Density="Density.Compact" Groups="groupDescriptors"
                         AllowSorting="true" AllowMultiColumnSorting="true" AllowFiltering="true" FilterMode="FilterMode.Advanced"
-                        FilterCaseSensitivity="FilterCaseSensitivity.CaseInsensitive" AllowColumnResize="true" AllowColumnReorder="true"
+                        FilterCaseSensitivity="FilterCaseSensitivity.CaseInsensitive" ShowColumnTitleAsTooltip="false" AllowColumnResize="true" AllowColumnReorder="true"
                         GroupFootersAlwaysVisible="false" ExpandMode="DataGridExpandMode.Multiple" ShowExpandColumn="false"
                         GroupRowExpand="g => { if (IsProjectGroup(g)) SetProjectCollapsed(g, false); else shutGroups.Remove(ShutKey(g)); }" GroupRowCollapse="g => { if (IsProjectGroup(g)) SetProjectCollapsed(g, true); else shutGroups.Add(ShutKey(g)); }"
                         GridLines="DataGridGridLines.Horizontal" EmptyText="Nothing matches the filters."
@@ -109,7 +109,7 @@ else if (View == "list")
             <Columns>
                 @* no gutter and no tick boxes: Shift-click selects a row, as it does a card, and a held press drags it (app.js) *@
                 <RadzenDataGridColumn TItem="GridRow" Property="Id" Title="ID" Visible="@Shown("ID")" HeaderTemplate="@Head("ID")" Width="72px" CssClass="num" Filterable="false">
-                    <Template Context="row">@if (row.Item is not null) { <span class="muted num id clip" title="#wi@(row.Id)">#wi@(row.Id)</span> }</Template>
+                    <Template Context="row">@if (row.Item is not null) { <span class="muted num id clip" data-hint="#wi@(row.Id)">#wi@(row.Id)</span> }</Template>
                 </RadzenDataGridColumn>
                 @* the title: the one-line title, like a task name in Asana or Linear. A row with subtasks has a chevron (they fold out under
                    it) that hangs in the title column's left padding, so every title starts where the "Title" header does *@
@@ -124,7 +124,7 @@ else if (View == "list")
                                     <button class="chev @(open ? "open" : "")" @onclick="() => ToggleRow(row)" aria-expanded="@open" aria-label="Subtasks">@Ui.Icon("chev")</button>
                                 }
                                 @* every click on the row is the row's (RowRender): it selects, as on a card; a click on the one selected row opens it *@
-                                <button class="row-title" title="@it.Title">@it.Title</button>
+                                <button class="row-title" data-hint="@it.Title">@it.Title</button>
                             </span>
                         }
                         else { <span class="muted">No items</span> }
@@ -151,10 +151,10 @@ else if (View == "list")
                     <Template Context="row">@if (row.Item is WorkItem it) { <ListPill Kind="label" Value="@(it.Label ?? "")" Pressed="PillPressed" ValueChanged="v => SetLabel(ProjectOf(row.Root), it, v)" /> }</Template>
                 </RadzenDataGridColumn>
                 <RadzenDataGridColumn TItem="GridRow" Property="Feature" Title="Feature" Visible="@Shown("Feature")" HeaderTemplate="@Head("Feature")" Width="132px">
-                    <Template Context="row">@if (row.Feature.Length > 0) { <span class="feat feat-one clip" title="@row.Feature">@row.Feature</span> }</Template>
+                    <Template Context="row">@if (row.Feature.Length > 0) { <span class="feat feat-one clip" data-hint="@row.Feature">@row.Feature</span> }</Template>
                 </RadzenDataGridColumn>
                 <RadzenDataGridColumn TItem="GridRow" Property="Contributors" Title="Contributors" Visible="@Shown("Contributors")" HeaderTemplate="@Head("Contributors")" Width="130px">
-                    <Template Context="row"><span class="clip" title="@row.Contributors">@row.Contributors</span></Template>
+                    <Template Context="row"><span class="clip" data-hint="@row.Contributors">@row.Contributors</span></Template>
                 </RadzenDataGridColumn>
                 <RadzenDataGridColumn TItem="GridRow" Property="Priority" Title="Priority" Visible="@Shown("Priority")" HeaderTemplate="@Head("Priority")" Width="100px">
                     <Template Context="row">@if (row.Item is WorkItem it) { <ListPill Kind="priority" Value="@it.Priority" Pressed="PillPressed" ValueChanged="v => SetPriority(ProjectOf(row.Root), it, v)" /> }</Template>
@@ -163,16 +163,16 @@ else if (View == "list")
                     <Template Context="row">@if (row.Item is WorkItem it) { <span class="pcell"><span class="prog"><i style="width:@(row.Progress)%"></i></span> <span class="muted num">@(SubtaskTally.Of(it, row.OpenBugs).Done)/@(SubtaskTally.Of(it, row.OpenBugs).Total)</span></span> }</Template>
                 </RadzenDataGridColumn>
                 <RadzenDataGridColumn TItem="GridRow" Property="Modified" Title="Updated" Visible="@Shown("Updated")" HeaderTemplate="@Head("Updated")" Width="132px" CssClass="num muted" Filterable="false">
-                    <Template Context="row"><span class="clip" title="@Stamp(row.Modified)">@Stamp(row.Modified)</span></Template>
+                    <Template Context="row"><span class="clip" data-hint="@Stamp(row.Modified)">@Stamp(row.Modified)</span></Template>
                 </RadzenDataGridColumn>
                 <RadzenDataGridColumn TItem="GridRow" Property="Started" Title="Started" Visible="@Shown("Started")" HeaderTemplate="@Head("Started")" Width="88px" CssClass="num muted" Filterable="false">
-                    <Template Context="row"><span class="clip" title="@Day(row.Started)">@Day(row.Started)</span></Template>
+                    <Template Context="row"><span class="clip" data-hint="@Day(row.Started)">@Day(row.Started)</span></Template>
                 </RadzenDataGridColumn>
                 <RadzenDataGridColumn TItem="GridRow" Property="Due" Title="Due" Visible="@Shown("Due")" HeaderTemplate="@Head("Due")" Width="88px" CssClass="num" Filterable="false">
-                    <Template Context="row"><span class="clip" title="@Day(row.Due)">@Day(row.Due)</span></Template>
+                    <Template Context="row"><span class="clip" data-hint="@Day(row.Due)">@Day(row.Due)</span></Template>
                 </RadzenDataGridColumn>
                 <RadzenDataGridColumn TItem="GridRow" Property="Moved" Title="In status since" Visible="@Shown("In status since")" HeaderTemplate="@Head("In status since")" Width="110px" CssClass="num muted" Filterable="false">
-                    <Template Context="row"><span class="clip" title="@Day(row.Moved)">@Day(row.Moved)</span></Template>
+                    <Template Context="row"><span class="clip" data-hint="@Day(row.Moved)">@Day(row.Moved)</span></Template>
                 </RadzenDataGridColumn>
             </Columns>
         </GroupOrderedGrid>
@@ -196,7 +196,7 @@ else
                             <Menu Label="Column options" IgnoreModifiedClick="true">
                                 <Activator>
                                     @* drag a header along the row to reorder columns, in every project at once *@
-                                    <header class="col-h hov @(selectedColumns.Contains(col.Key) ? "selected" : "")" data-sk title="Column options · drag to reorder" data-drag-col="@(col.Key != BoardModel.Unassigned)"
+                                    <header class="col-h hov @(selectedColumns.Contains(col.Key) ? "selected" : "")" data-sk data-hint="Column options · drag to reorder" data-drag-col="@(col.Key != BoardModel.Unassigned)"
                                             @ondragstart="() => StartColumnDrag(HeadKeys, BoardModel.ColumnKey(Opt, col.Key))">
                                         <h3>@col.Label</h3><span class="count">@projects.Where(p => !Collapsed(p)).Sum(p => p.Sections[0].Columns.Where(c => c.Key == col.Key).Sum(c => BoardModel.Count(c.Items, O.Unit)))</span>
                                     </header>
@@ -233,13 +233,13 @@ else
                                         @foreach (BoardColumn col in sec.Columns)
                                         {
                                             @* data-drop / data-key: wwwroot/js/app.js drags with pointer events and sends synthetic dragstart / drop events to these handlers *@
-                                            <section class="col @(col.Absent ? "absent" : "")" data-drop data-key="@col.Key" title="@(col.Absent ? $"{p.Name} has no {col.Label} status: drop a card here to add it" : null)" @ondrop="() => Drop(p, col, null)" @ondrop:stopPropagation="true">
+                                            <section class="col @(col.Absent ? "absent" : "")" data-drop data-key="@col.Key" data-hint="@(col.Absent ? $"{p.Name} has no {col.Label} status: drop a card here to add it" : null)" @ondrop="() => Drop(p, col, null)" @ondrop:stopPropagation="true">
                                                 @if (!Aligned)
                                                 {
                                                     <Menu Label="Column options" IgnoreModifiedClick="true">
                                                         <Activator>
                                                             @* drag a header along the row to reorder columns; Shift-click selects it, Left / Right then move it *@
-                                                            <header class="col-h hov @(selectedColumns.Contains(col.Key) ? "selected" : "")" data-sk title="Column options · drag to reorder" data-drag-col="@(col.Key != BoardModel.Unassigned)" @onclick="Quiet(e => ColumnClick(col.Key, e))"
+                                                            <header class="col-h hov @(selectedColumns.Contains(col.Key) ? "selected" : "")" data-sk data-hint="Column options · drag to reorder" data-drag-col="@(col.Key != BoardModel.Unassigned)" @onclick="Quiet(e => ColumnClick(col.Key, e))"
                                                                     @ondragstart="() => StartColumnDrag(sec.Columns.Select(c => BoardModel.ColumnKey(Opt, c.Key)).ToList(), BoardModel.ColumnKey(Opt, col.Key))"><h3>@col.Label</h3><span class="count">@BoardModel.Count(col.Items, O.Unit)</span></header>
                                                         </Activator>
                                                         <Items>@GroupActions(p, col, "column")</Items>
@@ -334,7 +334,7 @@ else
     {
         <Menu Label="Group options" IgnoreModifiedClick="true">
             <Activator>
-                <button type="button" class="gname-btn" aria-haspopup="menu" title="Group options" aria-label="Group options for @col.Label">
+                <button type="button" class="gname-btn" aria-haspopup="menu" data-hint="Group options" aria-label="Group options for @col.Label">
                     <b class="gname" style="@(Opt.GroupBy == "status" ? $"--fill:var({Ui.Band(col.Label)})" : null)">@col.Label</b>
                 </button>
             </Activator>
@@ -348,7 +348,7 @@ else
     {
         <span class="th-l">@column</span>
         @* its own mouseup, or the header would also sort *@
-        <button type="button" class="th-hide" aria-label="Hide @column column" title="Hide column" @onmouseup:stopPropagation="true" @onclick:stopPropagation="true"
+        <button type="button" class="th-hide" aria-label="Hide @column column" data-hint="Hide column" @onmouseup:stopPropagation="true" @onclick:stopPropagation="true"
                 @onclick="() => Set(BoardModel.ToggleHidden(O, BoardModel.ListColumnKey(column)))">×</button>
     };
 
@@ -364,7 +364,7 @@ else
                 <section class="col head-only" data-key="@col.Key" @ondrop="() => DropColumn(keys, BoardModel.ColumnKey(Opt, col.Key))" @ondrop:stopPropagation="true">
                     <Menu Label="Column options" IgnoreModifiedClick="true">
                         <Activator>
-                            <header class="col-h hov @(selectedColumns.Contains(col.Key) ? "selected" : "")" data-sk title="Column options · drag to reorder" data-drag-col="@(col.Key != BoardModel.Unassigned)" @onclick="Quiet(e => ColumnClick(col.Key, e))"
+                            <header class="col-h hov @(selectedColumns.Contains(col.Key) ? "selected" : "")" data-sk data-hint="Column options · drag to reorder" data-drag-col="@(col.Key != BoardModel.Unassigned)" @onclick="Quiet(e => ColumnClick(col.Key, e))"
                                     @ondragstart="() => StartColumnDrag(keys, BoardModel.ColumnKey(Opt, col.Key))"><h3>@col.Label</h3><span class="count">@BoardModel.Count(col.Items, O.Unit)</span></header>
                         </Activator>
                         <Items>@GroupActions(p, col, "column")</Items>
@@ -378,10 +378,10 @@ else
         {
             string rowKey = BoardModel.RowKey(Opt.Swimlane, row.Key);
             @* Shift-click selects the row (the arrow keys then move it), a drag moves it (app.js, kind "swim"), the × hides it *@
-            <div class="swim-h @(selectedRows.Contains(rowKey) ? "selected" : "")" data-swim="@row.Key" title="Shift-click to select · drag to reorder"
+            <div class="swim-h @(selectedRows.Contains(rowKey) ? "selected" : "")" data-swim="@row.Key" data-hint="Shift-click to select · drag to reorder"
                  @onclick="Quiet(e => RowClick(rowKey, e))" @ondragstart="() => StartRowDrag(rowKeys, rowKey)" @ondrop="() => DropRow(rowKey)" @ondrop:stopPropagation="true">
                 <span>@row.Label</span><span class="count">@BoardModel.Count(row.Items, O.Unit)</span>
-                <button type="button" class="swim-hide" aria-label="Hide row @row.Label" title="Hide row" @onclick:stopPropagation="true"
+                <button type="button" class="swim-hide" aria-label="Hide row @row.Label" data-hint="Hide row" @onclick:stopPropagation="true"
                         @onclick="() => HideRow(rowKey)">×</button>
             </div>
             <div class="cat-cols swim" data-swim="@row.Key" @ondrop="() => DropRow(null)">

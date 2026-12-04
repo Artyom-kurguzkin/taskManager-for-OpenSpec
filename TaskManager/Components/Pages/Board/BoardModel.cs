@@ -477,12 +477,16 @@ public static class BoardModel
 
     /// <summary>
     /// The fields a view arranges by, so it need not show them again on every item: board and calendar, the columns and rows; list, its groups and subgroups;
-    /// all three, the colour field. Field names as in <see cref="Fields"/>; "none" and empty settings arrange by nothing.
+    /// all three, the colour field. Field names as in <see cref="Fields"/>; "none" and empty settings arrange by nothing. With <paramref name="filters"/> (the examined item's
+    /// details, #wi215), a filter that leaves one value also names its field: a person picked in who (contributor), a category filtered to one value.
     /// </summary>
-    public static IReadOnlySet<string> ArrangedFields(BoardOptions o, string view)
+    public static IReadOnlySet<string> ArrangedFields(BoardOptions o, string view, bool filters = false)
     {
         BoardOptions arranged = view == "list" ? o.ForList() : o;
-        return new HashSet<string>(new[] { arranged.GroupBy, arranged.Swimlane, o.ColorBy }.Where(f => !string.IsNullOrEmpty(f) && f != NoSwimlane)!);
+        IEnumerable<string?> fields = [arranged.GroupBy, arranged.Swimlane, o.ColorBy];
+        if (filters)
+            fields = fields.Append(o.Who != "all" ? "contributor" : null).Concat((o.Categories ?? new Dictionary<string, IReadOnlyList<string>>()).Where(c => c.Value.Count == 1).Select(c => c.Key));
+        return new HashSet<string>(fields.Where(f => !string.IsNullOrEmpty(f) && f != NoSwimlane)!);
     }
 
     /// <summary>The list column that repeats the columns' grouping, or null.</summary>

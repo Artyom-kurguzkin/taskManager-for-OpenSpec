@@ -32,62 +32,22 @@
                @onchange="e => SetTitle((string)e.Value!)" />
         @if (item.Hidden)
         {
-            <button class="btn ghost hide-item" title="Shows it on the board again" @onclick="() => RunInBackground(() => WorkItemsApi.Unhide(Id))">Restore</button>
+            <button class="btn ghost hide-item" data-hint="Shows it on the board again" @onclick="() => RunInBackground(() => WorkItemsApi.Unhide(Id))">Restore</button>
         }
         @if (!Detached)
         {
-            <button type="button" class="ic split-btn" aria-label="Separate window" title="Open in a separate window" @onclick="OpenSeparateWindow">⇱</button>
+            <button type="button" class="ic split-btn" aria-label="Separate window" data-hint="Open in a separate window" @onclick="OpenSeparateWindow">⇱</button>
             <BackButton />
         }
     </div>
     @if (item.Hidden && Resolution is null) { <p class="warning">Hidden in this app. Restore it from the side menu's Hidden section.</p> }
     else if (item.Hidden) { <p class="warning">Hidden from the board@(Resolution is string how ? $" by its resolution: {how}" : ""). Restore it to show it again.</p> }
-    <div class="head kvs">
-        <div class="kv"><label>feature</label>
-            <Dropdown @key="featureKey" Label="feature" Class="mini" Placeholder="no feature" Options="FeatureChoices" Value="@(item.Features.FirstOrDefault()?.Path ?? "")" ValueChanged="SetFeature" />
-        </div>
-        <div class="kv contributors"><label>contributors</label>
-            @* the agent that created or changed the item is a contributor too; while unreviewed its chip is the review control *@
-            @foreach (string p in item.Contributors)
-            {
-                if (IsAgent(p) && item.AgentUnreviewed)
-                {
-                    <button type="button" class="chip agent-contrib unreviewed" title="@AgentChip.TipFor(item.AgentBy, item.AgentAt)" @onclick="ReviewItem">@p</button>
-                }
-                else
-                {
-                    <span class="chip x @(IsAgent(p) ? "agent-contrib" : null)" title="Remove" @onclick="() => RemoveContributor(p)">@p</span>
-                }
-            }
-            @if (!string.IsNullOrWhiteSpace(item.AgentBy) && !item.Contributors.Any(IsAgent))
-            {
-                if (item.AgentUnreviewed)
-                {
-                    <button type="button" class="chip agent-contrib unreviewed" title="@AgentChip.TipFor(item.AgentBy, item.AgentAt)" @onclick="ReviewItem">@item.AgentBy</button>
-                }
-                else
-                {
-                    <span class="chip agent-contrib" title="Agent">@item.AgentBy</span>
-                }
-            }
-            @* known people, or any name typed in the filter *@
-            <PickerMenu TItem="string" Label="Add a contributor" ButtonClass="box dd mini" Boxed Placeholder="Type a name…" Items="PeopleChoices" Text="p => [p]"
-                        OnPick="AddContributor" OnTyped="AddContributor"><ItemTemplate Context="p">@p</ItemTemplate></PickerMenu>
-        </div>
-        <div class="kv status-field"><label>status</label><Pill Kind="status" Value="@item.Status" ReadOnly="item.Archived" ValueChanged="SetStatus" /></div>
-        <div class="kv"><label>priority</label><Pill Kind="priority" Value="@item.Priority" ValueChanged="SetPriority" /></div>
-        <div class="kv"><label>label</label><Pill Kind="label" Value="@(item.Label ?? "")" ValueChanged="SetLabel" /></div>
-        @* start and due as one range *@
-        <div class="kv"><label>dates</label><DateRange Start="item.Started" End="item.Due" Changed="SetDates" /></div>
-        <div class="kv moved-field"><label>in @item.Status since</label><span class="chip">@Ui.Day(item.Moved ?? DateOnly.FromDateTime(item.Created))</span></div>
-        @* the newest commit that touched the item's folder, or "uncommitted" while its files are changed or new *@
-        @if (dirty) { <div class="kv last-commit"><label>last commit</label><span class="chip" title="Its files have changes that are not committed yet">uncommitted</span></div> }
-        else if (lastCommit is not null) { <div class="kv last-commit"><label>last commit</label><span class="chip" title="@lastCommit.Subject">@lastCommit.Hash</span></div> }
-    </div>
     @if (item.Warning is not null) { <p class="warning">@item.Warning</p> }
 
     @* Two full views under the header; the current one is marked: the worklog (it opens first; the description is its first entry), and the
        linked tasks (subtasks, what this item waits on, what waits on it, and what is related to it). *@
+    @* the top of the feed (#wi252): while it is out of view the side menu's Details section folds (app.js, rtm.watchFeedTop) *@
+    <div class="feed-top" @ref="feedTop" aria-hidden="true"></div>
     <div class="item-views"><Seg Name="item-view" Options="Views" Value="@view" ValueChanged="SetView" /></div>
 
     @if (view == "worklog")
@@ -145,7 +105,7 @@
                         bool done = WorkItemsApi.IsResolved(d);
                         <div class="sub dep waits @(done ? "done" : "blocking-me")" data-sk @onclick="@(() => Nav.NavigateTo($"item/{d.Id}"))">
                             <span class="mono">#wi@(d.Id)</span><span class="s-t">@d.Title</span><span class="tag lbl dep-s" style="--fill:var(@Ui.Band(d.Archived ? "Completed" : d.Status))">@(d.Archived ? "Completed" : d.Status)</span>
-                            <button class="ic" aria-label="Remove dependency" title="Remove dependency" @onclick:stopPropagation="true"
+                            <button class="ic" aria-label="Remove dependency" data-hint="Remove dependency" @onclick:stopPropagation="true"
                                     @onclick="() => RunInBackground(() => WorkItemsApi.RemoveDependency(Id, d.Id))">×</button>
                         </div>
                     }
@@ -190,10 +150,10 @@
                                 group = r.From;
                                 <li class="rel" data-kind="@r.Kind">
                                     <span class="k">@r.Kind</span>
-                                    @if (IsUrl(r.Target)) { <a class="rel-open" href="@r.Target" target="_blank" rel="noopener" title="@r.Target">@r.Name</a> }
-                                    else if (r.Kind is "plan" or "doc") { <a class="rel-open" href="doc/@r.Target" title="@r.Target">@r.Name</a> }
-                                    else { <button type="button" class="rel-open" title="@r.Target" @onclick="() => OpenFile(r.Target)">@r.Name</button> }
-                                    @if (r.Stored) { <button type="button" class="ic rel-x" aria-label="Unlink @r.Name" title="Unlink (the file stays)" @onclick="() => Unlink(r)">×</button> }
+                                    @if (IsUrl(r.Target)) { <a class="rel-open" href="@r.Target" target="_blank" rel="noopener" data-hint="@r.Target">@r.Name</a> }
+                                    else if (r.Kind is "plan" or "doc") { <a class="rel-open" href="doc/@r.Target" data-hint="@r.Target">@r.Name</a> }
+                                    else { <button type="button" class="rel-open" data-hint="@r.Target" @onclick="() => OpenFile(r.Target)">@r.Name</button> }
+                                    @if (r.Stored) { <button type="button" class="ic rel-x" aria-label="Unlink @r.Name" data-hint="Unlink (the file stays)" @onclick="() => Unlink(r)">×</button> }
                                 </li>
                             }
                         </ul>
@@ -215,7 +175,7 @@
     <div class="actionbar" data-sk>
         <span class="n">@subSel.Count subtask@(subSel.Count == 1 ? "" : "s")</span>
         <button class="btn primary" data-sk @onclick="MoveSubtasks">@(subSel.Count == 1 ? "Make it a work item" : "Move into a separate work item")</button>
-        <button class="btn dep" data-sk @onclick="MoveSubtasksAsDependency" title="Creates a new work item and blocks this one until it's done">Make it a dependency</button>
+        <button class="btn dep" data-sk @onclick="MoveSubtasksAsDependency" data-hint="Creates a new work item and blocks this one until it's done">Make it a dependency</button>
         <button class="btn ghost" @onclick="() => subSel.Clear()">Clear</button>
     </div>
 }
@@ -444,10 +404,10 @@
 
     /// <summary>An unresolved bug as a subtask row: marked Bug, its box resolves it, its text and its #nN link open the note in the worklog.</summary>
     private RenderFragment BugRow(Note b) => @<div @key="@("bug" + b.Id)" class="sub bug" data-sk data-bug="@b.Id">
-        <input type="checkbox" checked="@false" @onchange="() => RunInBackground(() => NotesApi.SetResolved(b.Id, true))" aria-label="Resolved" title="Tick when the bug is fixed" />
+        <input type="checkbox" checked="@false" @onchange="() => RunInBackground(() => NotesApi.SetResolved(b.Id, true))" aria-label="Resolved" data-hint="Tick when the bug is fixed" />
         <span class="bug-mark">Bug</span>
-        <span class="s-t" title="Open the note in the worklog" @onclick="() => OpenNote(b.Id)">@BugText(b)</span>
-        <button type="button" class="sub-from mono" title="Open the note in the worklog" @onclick="() => OpenNote(b.Id)">#n@(b.Id)</button>
+        <span class="s-t" data-hint="Open the note in the worklog" @onclick="() => OpenNote(b.Id)">@BugText(b)</span>
+        <button type="button" class="sub-from mono" data-hint="Open the note in the worklog" @onclick="() => OpenNote(b.Id)">#n@(b.Id)</button>
     </div>;
 
     /// <summary>One subtask row: its box, its text (click edits it, Shift-click selects it) and its number at the end of the line.</summary>
@@ -462,15 +422,91 @@
         }
         else
         {
-            <span class="s-t" title="Click to edit · Shift-click to select, then make it a work item" @onclick="e => SubClick(e, s)">@ShownText(s)</span>
-            @if (NoteOf(s) is int from) { <button type="button" class="sub-from" title="Open the note in the worklog" @onclick="() => OpenNote(from)">from #n@(from)</button> }
+            <span class="s-t" data-hint="Click to edit · Shift-click to select, then make it a work item" @onclick="e => SubClick(e, s)">@ShownText(s)</span>
+            @if (NoteOf(s) is int from) { <button type="button" class="sub-from" data-hint="Open the note in the worklog" @onclick="() => OpenNote(from)">from #n@(from)</button> }
         }
         @if (s.Agent is not null) { <AgentChip By="@s.Agent" OnReview="() => RunInBackground(() => WorkItemsApi.MarkSubtaskReviewed(Id, s.Number))" /> }
         <span class="mono">@s.Number</span>
     </div>;
 
+    /// <summary>
+    /// The item's fields, drawn by the side menu's Details section (#wi252), not by the header: the same editors, bound to this page. The one list of the
+    /// fields: a rule about which ones to show belongs here.
+    /// </summary>
+    private RenderFragment MetaFields => b => { if (item is not null) ShownFields(b); };   // drawn by the menu, maybe after the item went: then nothing
+    private RenderFragment ShownFields => @<div class="head kvs">
+        <div class="kv"><label>feature</label>
+            <Dropdown @key="featureKey" Label="feature" Class="mini" Placeholder="no feature" Options="FeatureChoices" Value="@(item.Features.FirstOrDefault()?.Path ?? "")" ValueChanged="SetFeature" />
+        </div>
+        <div class="kv contributors"><label>contributors</label>
+            @* the agent that created or changed the item is a contributor too; while unreviewed its chip is the review control *@
+            @foreach (string p in item.Contributors)
+            {
+                if (IsAgent(p) && item.AgentUnreviewed)
+                {
+                    <button type="button" class="chip agent-contrib unreviewed" data-hint="@AgentChip.TipFor(item.AgentBy, item.AgentAt)" @onclick="ReviewItem">@p</button>
+                }
+                else
+                {
+                    <span class="chip x @(IsAgent(p) ? "agent-contrib" : null)" data-hint="Remove" @onclick="() => RemoveContributor(p)">@p</span>
+                }
+            }
+            @if (!string.IsNullOrWhiteSpace(item.AgentBy) && !item.Contributors.Any(IsAgent))
+            {
+                if (item.AgentUnreviewed)
+                {
+                    <button type="button" class="chip agent-contrib unreviewed" data-hint="@AgentChip.TipFor(item.AgentBy, item.AgentAt)" @onclick="ReviewItem">@item.AgentBy</button>
+                }
+                else
+                {
+                    <span class="chip agent-contrib" data-hint="Agent">@item.AgentBy</span>
+                }
+            }
+            @* known people, or any name typed in the filter *@
+            <PickerMenu TItem="string" Label="Add a contributor" ButtonClass="box dd mini" Boxed Placeholder="Type a name…" Items="PeopleChoices" Text="p => [p]"
+                        OnPick="AddContributor" OnTyped="AddContributor"><ItemTemplate Context="p">@p</ItemTemplate></PickerMenu>
+        </div>
+        <div class="kv status-field"><label>status</label><Pill Kind="status" Value="@item.Status" ReadOnly="item.Archived" ValueChanged="SetStatus" /></div>
+        <div class="kv"><label>priority</label><Pill Kind="priority" Value="@item.Priority" ValueChanged="SetPriority" /></div>
+        <div class="kv"><label>label</label><Pill Kind="label" Value="@(item.Label ?? "")" ValueChanged="SetLabel" /></div>
+        @* start and due as one range *@
+        <div class="kv"><label>dates</label><DateRange Start="item.Started" End="item.Due" Changed="SetDates" /></div>
+        <div class="kv moved-field"><label>in @item.Status since</label><span class="chip">@Ui.Day(item.Moved ?? DateOnly.FromDateTime(item.Created))</span></div>
+        @* the newest commit that touched the item's folder, or "uncommitted" while its files are changed or new *@
+        @if (dirty) { <div class="kv last-commit"><label>last commit</label><span class="chip" data-hint="Its files have changes that are not committed yet">uncommitted</span></div> }
+        else if (lastCommit is not null) { <div class="kv last-commit"><label>last commit</label><span class="chip" data-hint="@lastCommit.Subject">@lastCommit.Hash</span></div> }
+    </div>;
+
+    [CascadingParameter] public Pane? Pane { get; set; }
+
+    private ElementReference feedTop;
+    private string? watchedTop;   // the feed-top element the script watches (a new one after the page showed no item)
+    private DotNetObjectReference<WorkItemPage>? self;
+
+    /// <summary>The script's scroll observer: the top of the feed went out of view (<paramref name="away"/>) or came back into it.</summary>
+    [JSInvokable] public void FeedTopChanged(bool away) => Popups.SetItemMetaScrolled(this, away);
+
+    /// <summary>Each draw hands the menu the fields again (they show what this draw shows); the first draw of the feed's top starts the scroll observer.</summary>
+    private async Task PublishFields()
+    {
+        if (item is null) { Popups.ClearItemMeta(this); watchedTop = null; return; }
+        Popups.SetItemMeta(this, Pane, MetaFields);
+        if (feedTop.Id is not string top || top == watchedTop) return;
+        watchedTop = top;
+        try { await Js.InvokeVoidAsync("rtm.watchFeedTop", feedTop, self ??= DotNetObjectReference.Create(this)); }
+        catch (Exception e) when (e is JSException or JSDisconnectedException or InvalidOperationException) { }
+    }
+
+    public override void Dispose()
+    {
+        Popups.ClearItemMeta(this);
+        self?.Dispose();
+        base.Dispose();
+    }
+
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
+        await PublishFields();
         if (firstRender && await IsNarrow()) { narrow = true; StateHasChanged(); }
         if (focusSub) { focusSub = false; try { await subBox.FocusAsync(); } catch (InvalidOperationException) { } }
         if (scrollToSub && flashSub is not null)

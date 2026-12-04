@@ -4,11 +4,13 @@
 //  - a dot's click (or the overlay's Jump) scrolls the column to that prompt;
 //  - in the overlay, Esc closes it and the divider is dragged (or moved with the arrow keys) to size the prompts list; its height is kept per computer (ChatOverlay.SplitChanged).
 window.rtmChat = (() => {
-  const columnOf = (el) => el?.closest?.(".chat-main")?.querySelector(".chat-turns");
+  // the column of the chat holding el; from the side menu's prompts filter (#wi255 1.2), the tracked chat pane's
+  const columnOf = (el) => el?.closest?.(".chat-main")?.querySelector(".chat-turns")
+    ?? (el?.closest?.("nav.side") ? document.querySelector("main.panes > section.pane.active .chat-turns") ?? document.querySelector("main > .chat-pane .chat-turns") : null);
   const turnsOf = (col) => [...col.querySelectorAll(":scope > .chat-turn")];
   const watched = new WeakSet();
 
-  /** Each dot at its prompt's place in the column; the tooltip of a dot in the lower half opens upwards. */
+  /** Each dot at its prompt's place in the column. */
   function place(col) {
     const strip = col.closest(".chat-main")?.querySelector(".prompt-strip");
     if (!strip) return;
@@ -18,7 +20,6 @@ window.rtmChat = (() => {
       if (!t) return;
       const p = Math.min(100, (100 * t.offsetTop) / h);
       dot.style.top = `min(${p.toFixed(1)}%, calc(100% - 14px))`;
-      if (p > 50) dot.dataset.low = ""; else delete dot.dataset.low;
     });
   }
 

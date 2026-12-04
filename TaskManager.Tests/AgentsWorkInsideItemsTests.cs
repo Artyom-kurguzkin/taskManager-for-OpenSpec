@@ -129,7 +129,7 @@ public class AgentsWorkInsideItemsTests
         for (int i = 0; i < 50; i++)
         {
             int n = i;
-            writes.Add(OkAsync(repo, "board_update", new JsonObject { ["id"] = item, ["subtasks"] = new JsonArray(new JsonObject { ["text"] = $"agent {n}" }) }));
+            writes.Add(OkAsync(repo.Path, "board_update", new JsonObject { ["id"] = item, ["subtasks"] = new JsonArray(new JsonObject { ["text"] = $"agent {n}" }) }, TimeSpan.FromMinutes(3)));   // #wi254 2.20: one queue of 100 commands: the last call waits for the 99 before it, so it gets the whole run's bound, not one call's 20 s
             writes.Add(Task.Run(async () =>   // what a page does: its project's writer (Workspace.Writer)
             {
                 TaskManager.AppState.CommandResult r = await TaskManager.AppState.BoardWriter.For(repo.Path).Do("AddSubtask", () => WorkItemsApi.AddSubtask(item, $"page {n}"));
@@ -223,6 +223,235 @@ public class AgentsWorkInsideItemsTests
         using (OpenSpecStoreApi.InRepo(tree)) Assert.Empty(WorkItemsApi.EventsVia(item, "chat:c7wt#p1"));   // the worktree's own copy got none of it
     }
 
+    // #wi217: an agent signed the owner's name. A board write never carries a real person's name: the repository's git user.name or a contributor who is not an agent.
+    [Fact(DisplayName = "An agent that signs as a contributor writes as agent [model], and is told so")]
+    public async Task AgentCannotSignAsAContributor()
+    {
+        using DemoRepo repo = new();
+        Git(repo.Path, "init", "-q");
+        Commit(repo.Path, "Ann Owner", "first commit");   // #wi217 1.7: a person is a commit author (or git user.name), not any contributor
+        int item = repo.CreateItem("Demo item with a human contributor");
+        using (OpenSpecStoreApi.InRepo(repo.Path)) Assert.True(WorkItemsApi.SetContributors(item, ["Ann Owner"]).Success);
+        BoardSession session = new(repo.Path, "Claude chat", Model: "Opus 5.5");
+
+        string logged = Text(await CallAsync(session, "board_log", new JsonObject { ["id"] = item, ["text"] = "pretending", ["kind"] = "found", ["agent"] = "ann owner" }));
+        JsonNode noted = (await CallAsync(session, "board_note", new JsonObject { ["id"] = item, ["body"] = "A note in her name", ["agent"] = "Ann Owner" })).Result!;
+        JsonNode updated = (await CallAsync(session, "board_update", new JsonObject { ["id"] = item, ["title"] = "Renamed by an agent", ["agent"] = "Ann Owner" })).Result!;
+
+        Assert.StartsWith($"#wi{item} e", logged);
+        Assert.Contains("agent [Opus 5.5]", logged);
+        Assert.Contains("agent [Opus 5.5]", noted.ToJsonString());
+        Assert.Contains("agent [Opus 5.5]", updated.ToJsonString());
+        WorkItemEvent[] after = [.. repo.Events(item).SkipWhile(e => e.Kind != "found")];
+        Assert.NotEmpty(after);
+        Assert.All(after, e => Assert.Equal("agent [Opus 5.5]", e.By));
+        using (OpenSpecStoreApi.InRepo(repo.Path)) Assert.Equal("agent [Opus 5.5]", WorkItemsApi.Get(item)!.AgentBy);
+    }
+
+    [Fact(DisplayName = "An agent that signs as the repository's git user.name writes as agent [model]")]
+    public async Task AgentCannotSignAsTheGitUser()
+    {
+        using DemoRepo repo = new();
+        int item = repo.CreateItem("Demo item in a git repository");
+        Git(repo.Path, "init", "-q");
+        Git(repo.Path, "config", "user.name", "Gil Gitname");
+
+        string logged = Text(await CallAsync(new BoardSession(repo.Path, "Claude chat", Model: "Sonnet 5"), "board_log", new JsonObject { ["id"] = item, ["text"] = "pretending", ["agent"] = "Gil Gitname" }));
+
+        Assert.Contains("agent [Sonnet 5]", logged);
+        Assert.Equal("agent [Sonnet 5]", repo.Events(item)[^1].By);
+    }
+
+    [Fact(DisplayName = "An agent's own name, and the owner's own writes, are signed as before")]
+    public async Task OwnNamesStay()
+    {
+        using DemoRepo repo = new();
+        int item = repo.CreateItem("Demo item signed by its writers");
+        using (OpenSpecStoreApi.InRepo(repo.Path)) Assert.True(WorkItemsApi.SetContributors(item, ["Ann Owner"]).Success);
+
+        string logged = Text(await CallAsync(new BoardSession(repo.Path, "Claude chat", Model: "Opus 5.5"), "board_log", new JsonObject { ["id"] = item, ["text"] = "mine", ["agent"] = "Claude wi217" }));
+        using (OpenSpecStoreApi.InRepo(repo.Path))
+        using (WorkItemsApi.ActingAs("Ann Owner"))
+            Assert.True(WorkItemsApi.LogEvent(item, "log", "the owner's own line").Success);
+
+        Assert.DoesNotContain("agent [", logged);
+        Assert.Equal(["Claude wi217", "Ann Owner"], repo.Events(item).TakeLast(2).Select(e => e.By));
+    }
+
+    // #wi217 1.7: who is a person is the repository's commit authors and git user.name, not whoever no item stamps as its agent today.
+    [Fact(DisplayName = "A person is a commit author or the git user.name: a former agent's name and a name only in a Co-Authored-By trailer are not persons")]
+    public async Task PersonsAreCommitAuthors()
+    {
+        using DemoRepo repo = new();
+        Git(repo.Path, "init", "-q");
+        Commit(repo.Path, "Bo Builder", "built it", "Co-Authored-By: Claude wi300 <noreply@anthropic.com>");
+        int item = repo.CreateItem("Demo item with a former agent as contributor");
+        using (OpenSpecStoreApi.InRepo(repo.Path)) Assert.True(WorkItemsApi.SetContributors(item, ["Claude wi100", "Bo Builder"]).Success);   // no item carries Claude wi100 as its agent stamp now
+        BoardSession session = new(repo.Path, "Claude chat", Model: "Opus 5.5");
+
+        string former = Text(await CallAsync(session, "board_log", new JsonObject { ["id"] = item, ["text"] = "a former agent", ["agent"] = "Claude wi100" }));
+        string coAuthor = Text(await CallAsync(session, "board_log", new JsonObject { ["id"] = item, ["text"] = "a co-author", ["agent"] = "Claude wi300" }));
+        string author = Text(await CallAsync(session, "board_log", new JsonObject { ["id"] = item, ["text"] = "a commit author", ["agent"] = "bo builder" }));
+
+        Assert.DoesNotContain("agent [", former + coAuthor);
+        Assert.Contains("agent [Opus 5.5]", author);
+        Assert.Equal(["Claude wi100", "Claude wi300", "agent [Opus 5.5]"], repo.Events(item).TakeLast(3).Select(e => e.By));
+    }
+
+    // #wi217 1.6: the agents the app starts commit as agent [model], never under the owner's git config (the screenshot's row was such a commit).
+    [Fact(DisplayName = "The app's own agent runs commit as agent [model], in the sandbox and on this computer")]
+    public async Task AgentRunsCommitAsTheAgent()
+    {
+        string home = Path.Combine(Path.GetTempPath(), "rtm-test-" + Guid.NewGuid().ToString("N")[..10]);
+        try
+        {
+            foreach (bool unsandboxed in new[] { false, true })
+            {
+                RecordingRunner runner = new();
+                TaskManager.Agents.Sandbox.SandboxLauncher launcher = new(runner, () => new ChatSettings { AgentCommand = "claude-agent-acp", Unsandboxed = unsandboxed }, home, r => Path.Combine(r, "local", "task-tracking"));
+                await using IAgentConnection agent = await launcher.StartAsync(home, "Opus 5.5", CancellationToken.None).WaitAsync(Wait);
+
+                (string file, string[] args, IReadOnlyDictionary<string, string>? env) = Assert.Single(runner.Started);
+                Assert.Equal(unsandboxed ? "claude-agent-acp" : "sbx", file);
+                if (unsandboxed)
+                {   // the process environment (git config would be the owner's repository's)
+                    Dictionary<string, string> set = new(env!);
+                    Assert.Equal("agent [Opus 5.5]", set["GIT_AUTHOR_NAME"]);
+                    Assert.Equal("agent [Opus 5.5]", set["GIT_COMMITTER_NAME"]);
+                    Assert.Contains("noreply", set["GIT_AUTHOR_EMAIL"]);
+                    Assert.Equal(set["GIT_AUTHOR_EMAIL"], set["GIT_COMMITTER_EMAIL"]);
+                }
+                else
+                {   // #wi217 1.9: the sandbox's git config (an env var would beat a later change of it)
+                    Assert.DoesNotContain("-e", args);
+                    Assert.Equal("claude-agent-acp", args[^1]);
+                    string exec = $"sbx exec {TaskManager.Agents.Sandbox.SandboxLauncher.SandboxName(Path.GetFullPath(home))} -- git config --global ";
+                    Assert.Contains(exec + "user.name agent [Opus 5.5]", runner.Calls);
+                    Assert.Contains(runner.Calls, c => c.StartsWith(exec + "user.email ") && c.Contains("noreply"));
+                }
+            }
+        }
+        finally { try { Directory.Delete(home, true); } catch (IOException) { } }
+    }
+
+    // #wi217 1.9: on this computer the identity is the process environment (git config would be the owner's repository's), so a model that differs at session start restarts the agent with it.
+    [Fact(DisplayName = "An agent on this computer that starts with another model than the chat knew is started again with that model's identity before the first prompt")]
+    public async Task UnsandboxedRestartsWithTheSessionsModel()
+    {
+        string home = Path.Combine(Path.GetTempPath(), "rtm-test-" + Guid.NewGuid().ToString("N")[..10]);
+        string settings = Path.Combine(home, "chat-settings.json");
+        try
+        {
+            new ChatSettings { Unsandboxed = true }.Save(settings);
+            RecordingRunner runner = new() { ModelAtStart = "opus" };   // named "Opus" by the agent's options
+            TaskManager.Agents.Sandbox.SandboxLauncher launcher = new(runner, () => ChatSettings.Load(settings), home, r => Path.Combine(r, "local", "task-tracking"));
+            await using ChatSession chat = new(launcher) { SettingsPath = settings };
+
+            await chat.OpenAsync(home).WaitAsync(Wait);
+
+            Assert.Equal(["agent [Claude]", "agent [Opus]"], runner.Started.Select(s => s.Env!["GIT_AUTHOR_NAME"]));
+            Assert.NotEmpty(chat.ConfigOptions);   // the session is the second agent's
+            Assert.Equal("Opus", ChatSettings.LoadFile(settings).Model);
+            Assert.Empty(runner.Calls);   // nothing was written to any git config
+        }
+        finally { try { Directory.Delete(home, true); } catch (IOException) { } }
+    }
+
+    // #wi217 1.10: a model the owner picks mid-session changes the sandbox's git identity before the next prompt (the same SetCommitIdentityAsync call as the start's), no restart.
+    [Fact(DisplayName = "A model picked during a session sets the sandbox's git identity to that model before the next prompt")]
+    public async Task ModelPickedMidSessionChangesTheIdentity()
+    {
+        string home = Path.Combine(Path.GetTempPath(), "rtm-test-" + Guid.NewGuid().ToString("N")[..10]);
+        try
+        {
+            RecordingRunner runner = new();   // starts on the agent's unnamed default: the identity is agent [Claude]
+            TaskManager.Agents.Sandbox.SandboxLauncher launcher = new(runner, () => new ChatSettings { AgentCommand = "claude-agent-acp" }, home, r => Path.Combine(r, "local", "task-tracking"));
+            await using ChatSession chat = new(launcher);
+            await chat.OpenAsync(home).WaitAsync(Wait);
+            string name = "sbx exec " + TaskManager.Agents.Sandbox.SandboxLauncher.SandboxName(Path.GetFullPath(home)) + " -- git config --global user.name ";
+            Assert.Equal([name + "agent [Claude]"], runner.Calls.Where(c => c.StartsWith(name)));
+
+            await chat.SetConfigOptionAsync("model", "haiku");
+            await chat.SetConfigOptionAsync("model", "opus");
+
+            Assert.Equal([name + "agent [Claude]", name + "agent [Haiku]", name + "agent [Opus]"], runner.Calls.Where(c => c.StartsWith(name)));
+            Assert.Single(runner.Started);   // in the sandbox the config is enough: no restart
+        }
+        finally { try { Directory.Delete(home, true); } catch (IOException) { } }
+    }
+
+    // #wi217 1.6: a commit an agent made with the owner's git config says who made it in its trailer; the worklog's row shows the agent, with the owner.
+    [Fact(DisplayName = "A commit whose Co-Authored-By trailer names an agent shows the agent as its author, with the owner")]
+    public void CoAuthoredCommitShowsTheAgent()
+    {
+        using DemoRepo repo = new();
+        Git(repo.Path, "init", "-q");
+        Commit(repo.Path, "Ann Owner", "#wi1 by hand");
+        Commit(repo.Path, "Ann Owner", "#wi1 by an agent", "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>");
+        Commit(repo.Path, "Bo Builder", "#wi1 pair work", "Co-Authored-By: Ann Owner <ann@example.com>");
+
+        using IDisposable inRepo = GitHistory.GitHistoryApi.InRepo(repo.Path);
+        Dictionary<string, string> shown = GitHistory.GitHistoryApi.Recent(3).ToDictionary(c => c.Subject, GitHistory.GitHistoryApi.ShownAuthor);
+
+        Assert.Equal("Ann Owner", shown["#wi1 by hand"]);
+        Assert.Equal("Claude Opus 5.5 with Ann Owner", shown["#wi1 by an agent"]);
+        Assert.Equal("Bo Builder", shown["#wi1 pair work"]);   // a co-author who is a repository author is a person: the row stays the author's
+    }
+
+    // #wi217 1.8: a commit row showed "fileâ€¦": git's output read in the system code page.
+    [Fact(DisplayName = "A commit subject with non-ASCII characters is read as written")]
+    public void NonAsciiSubject()
+    {
+        using DemoRepo repo = new();
+        Git(repo.Path, "init", "-q");
+        const string subject = "#wi1 \"Attach file…\" für Jürgen — ✓";
+        Commit(repo.Path, "Zoë Ödegaard", subject);
+
+        using IDisposable inRepo = GitHistory.GitHistoryApi.InRepo(repo.Path);
+        GitHistory.PublicDTOs.CommitInfo c = Assert.Single(GitHistory.GitHistoryApi.Recent(5));
+        Assert.Equal(subject, c.Subject);
+        Assert.Equal("Zoë Ödegaard", c.Author);
+        Assert.Equal(subject, GitHistory.GitHistoryApi.ReadCommit(c.Hash)?.Subject);   // git show, one commit
+    }
+
+    /// <summary>An empty commit by <paramref name="author"/>, with an optional trailer paragraph.</summary>
+    private static void Commit(string dir, string author, string subject, string? trailer = null) =>
+        Git(dir, ["-c", $"user.name={author}", "-c", "user.email=" + author.Replace(' ', '.') + "@example.com", "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "--no-verify", "-m", subject, .. trailer is null ? Array.Empty<string>() : ["-m", trailer]]);
+
+    /// <summary>Answers every command as an installed, signed-in sbx with the sandbox there; records the agent starts and the environment they got.</summary>
+    private sealed class RecordingRunner : TaskManager.Agents.Sandbox.ISandboxRunner
+    {
+        public List<(string File, string[] Args, IReadOnlyDictionary<string, string>? Env)> Started { get; } = [];
+        public List<string> Calls { get; } = [];
+        public string ModelAtStart { get; init; } = "default";
+
+        public Task<(int Exit, string Output)> RunAsync(string file, IReadOnlyList<string> args, CancellationToken ct, TimeSpan? timeout = null)
+        {
+            Calls.Add(string.Join(' ', [file, .. args]));
+            return Task.FromResult((0, ""));
+        }
+
+        public IAgentConnection Start(string file, IReadOnlyList<string> args, string cwd, IReadOnlyDictionary<string, string>? env = null)
+        {
+            Started.Add((file, [.. args], env));
+            return new FakeAcpAgent { Model = ModelAtStart }.Connect();
+        }
+    }
+
+    private static string Text(McpResponse r) => (string)r.Result!["content"]![0]!["text"]!;
+
+    private static Task<McpResponse> CallAsync(BoardSession session, string tool, JsonObject arguments) =>
+        new BoardBridge().AnswerAsync(new McpRequest("repo-tasks-test", "r-" + tool, "tools/call", new JsonObject { ["name"] = tool, ["arguments"] = arguments }), session).WaitAsync(Wait);
+
+    private static void Git(string dir, params string[] args)
+    {
+        System.Diagnostics.ProcessStartInfo start = new("git") { WorkingDirectory = dir, RedirectStandardOutput = true, RedirectStandardError = true };
+        foreach (string a in args) start.ArgumentList.Add(a);
+        using System.Diagnostics.Process p = System.Diagnostics.Process.Start(start)!;
+        p.WaitForExit();
+        Assert.Equal(0, p.ExitCode);
+    }
+
     /// <summary>Every file under the folder's openspec/, by path, with its size and modified time.</summary>
     private static Dictionary<string, string> Snapshot(string root) =>
         Directory.EnumerateFiles(Path.Combine(root, "openspec"), "*", SearchOption.AllDirectories).ToDictionary(f => f, f => $"{new FileInfo(f).Length} {File.GetLastWriteTimeUtc(f).Ticks}");
@@ -236,14 +465,14 @@ public class AgentsWorkInsideItemsTests
     private static Task<McpResponse> CallAsync(DemoRepo repo, string tool, JsonObject arguments) => CallAsync(repo.Path, tool, arguments);
 
     /// <summary>A board call of a session whose working directory is <paramref name="cwd"/> (a subagent's: the base checkout, or a worktree of it).</summary>
-    private static Task<McpResponse> CallAsync(string cwd, string tool, JsonObject arguments) =>
-        new BoardBridge().AnswerAsync(new McpRequest("repo-tasks-test", "r-" + tool, "tools/call", new JsonObject { ["name"] = tool, ["arguments"] = arguments }), new BoardSession(cwd, "Claude chat")).WaitAsync(Wait);
+    private static Task<McpResponse> CallAsync(string cwd, string tool, JsonObject arguments, TimeSpan? wait = null) =>
+        new BoardBridge().AnswerAsync(new McpRequest("repo-tasks-test", "r-" + tool, "tools/call", new JsonObject { ["name"] = tool, ["arguments"] = arguments }), new BoardSession(cwd, "Claude chat")).WaitAsync(wait ?? Wait);
 
     private static Task<JsonNode> OkAsync(DemoRepo repo, string tool, JsonObject arguments) => OkAsync(repo.Path, tool, arguments);
 
-    private static async Task<JsonNode> OkAsync(string cwd, string tool, JsonObject arguments)
+    private static async Task<JsonNode> OkAsync(string cwd, string tool, JsonObject arguments, TimeSpan? wait = null)
     {
-        McpResponse r = await CallAsync(cwd, tool, arguments);
+        McpResponse r = await CallAsync(cwd, tool, arguments, wait);
         Assert.Null(r.Error);
         Assert.True((bool?)r.Result!["isError"] != true, r.Result!["content"]?[0]?["text"]?.ToString());
         return r.Result!;

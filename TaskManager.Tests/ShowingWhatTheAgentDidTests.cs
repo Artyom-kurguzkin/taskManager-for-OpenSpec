@@ -458,7 +458,7 @@ public sealed class ShowingWhatTheAgentDidTests : IDisposable
         await nav.InvokeAsync(() => nav.Find(".tabs-btn").ParentElement!.Click());   // the projects menu
         nav.WaitForAssertion(() => Assert.Equal(Path.GetFileName(repo.Path), Assert.Single(nav.FindAll("[role=menu] .cur .nm")).TextContent.Trim()), Wait);
         panel.WaitForAssertion(() => Assert.Equal(Path.GetFileName(repo.Path), panel.Find(".chat-project").TextContent.Trim()), Wait);
-        Assert.Equal(repo.Path, panel.Find(".chat-project").GetAttribute("title"));
+        Assert.Equal(repo.Path, panel.Find(".chat-project").GetAttribute("data-hint"));
 
         // choosing the other project's tab moves the board and its mark; the chat keeps its project and says so
         Assert.True(ws.Switch(other.Path).Success);

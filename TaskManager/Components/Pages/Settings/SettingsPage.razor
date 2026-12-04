@@ -66,7 +66,7 @@
                     <tr data-setting="user-settings">
                         <th scope="row">User settings</th>
                         <td>
-                            <div class="set-loc"><span class="set-path" title="@Settings.FilePath">@System.IO.Path.GetDirectoryName(Settings.FilePath)</span></div>
+                            <div class="set-loc"><span class="set-path" data-hint="@Settings.FilePath">@System.IO.Path.GetDirectoryName(Settings.FilePath)</span></div>
                             <div class="set-loc">
                                 <input class="box text-in" data-sk value="@settingsFolder" placeholder="Folder to move the settings to…" @onchange="e => settingsFolder = (string?)e.Value ?? string.Empty" aria-label="User settings folder" />
                                 @if (Picker is not null) { <button class="btn pick-settings-folder" data-sk @onclick="BrowseSettings">Browse…</button> }
@@ -86,7 +86,7 @@
                             </div>
                             <div class="att-row att-actions">
                                 <button class="btn open-logs-folder" data-sk @onclick="OpenLogsFolder">Open folder</button>
-                                <button class="btn open-current-log" data-sk title="Open this run's log file in the default editor" @onclick="OpenCurrentLog">Open current log</button>
+                                <button class="btn open-current-log" data-sk data-hint="Open this run's log file in the default editor" @onclick="OpenCurrentLog">Open current log</button>
                                 <button class="btn use-default-logs" data-sk disabled="@(Settings.Current.LogsDir is null)" @onclick="() => ApplyLogsFolder(null)">Use default</button>
                                 <button class="btn move-logs" data-sk @onclick="MoveLogs">Move existing logs here</button>
                             </div>
@@ -100,7 +100,7 @@
                             @foreach (string project in Workspace.Projects)
                             {
                                 <div class="set-loc">
-                                    <span class="set-path" title="@project">@ProjectName(project)</span>
+                                    <span class="set-path" data-hint="@project">@ProjectName(project)</span>
                                     <button class="btn rebuild-index" data-sk data-index-of="@ProjectName(project)" @onclick="() => RebuildIndex(project)">Rebuild index</button>
                                 </div>
                             }
@@ -154,7 +154,7 @@
                         <th scope="row">Location</th>
                         <td>
                             <div class="set-loc">
-                                <span class="set-path" title="@repo">@repo</span>
+                                <span class="set-path" data-hint="@repo">@repo</span>
                                 <button class="btn show-folder" data-sk @onclick="() => ShowInFolder(repo)">Show in folder</button>
                             </div>
                         </td>

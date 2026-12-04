@@ -1,0 +1,12 @@
+@namespace TaskManager.Components.Pages
+@page "/chat-settings"
+@* #wi255 1.16: the chat's Settings as a page in a pane (a pane is a page): a chat's Settings label opens it beside the tracked pane, or goes to it when it is open (Panes.OpenOrGo).
+   It holds what the Settings popover held (connection and sandbox, board tools, auto-answer, retention) for the open project; the bars read a save at once (ChatSettings.Saved). *@
+<div class="sheet chat-settings-page">
+    <h2>Chat settings</h2>
+    <TaskManager.Components.Chat.ChatSettingsForm Root="@Workspace.Root" />
+</div>
+
+@code {
+    [Inject] private Workspace Workspace { get; set; } = default!;
+}

@@ -7,25 +7,33 @@
 @inject NavigationManager Nav
 @inject SettingsStore Settings
 @* The side menu while a work item is examined (a click on a card or row with the menu expanded): its metadata and a count of what hangs on it, in
-   plain lines, in place of the Organise, Filters and Hidden blocks. "Open" opens the item (a second click on it does too), "Done" lets go. *@
+   plain lines, in place of the Organise, Filters and Hidden blocks. "Open" opens the item (a second click on it does too), "Done" lets go.
+   A field the view already shows by its columns, rows, colour or a one-value filter is left out (the list's rule, BoardModel.ArrangedFields; #wi215). *@
 @if (view is { } v)
 {
     <div class="examine" role="group" aria-label="Examined work item" @onclick:stopPropagation="true">
         <div class="nav-h"><span>Examining</span></div>
         <div class="ex-title"><span class="muted">#wi@(v.Item.Id)</span> @v.Item.Title</div>
-        @Line("feature", v.Features.Length > 0 ? v.Features : "none")
-        @Line("status", v.Item.Status)
-        @Line("priority", v.Item.Priority)
-        @Line("label", v.Item.Label ?? "none")
-        @Line("who", v.Item.Contributors.Count > 0 ? string.Join(", ", v.Item.Contributors) : "nobody")
-        @Line("started", Day(v.Item.Started))
-        @Line("due", Day(v.Item.Due))
+        @{ var arranged = Arranged; }
+        @if (!arranged.Contains("feature")) { @Line("feature", v.Features.Length > 0 ? v.Features : "none") }
+        @if (!arranged.Contains("status")) { @Line("status", v.Item.Status) }
+        @if (!arranged.Contains("priority")) { @Line("priority", v.Item.Priority) }
+        @if (!arranged.Contains("label")) { @Line("label", v.Item.Label ?? "none") }
+        @if (!arranged.Contains("contributor")) { @Line("who", v.Item.Contributors.Count > 0 ? string.Join(", ", v.Item.Contributors) : "nobody") }
+        @if (!arranged.Contains("started")) { @Line("started", Day(v.Item.Started)) }
+        @if (!arranged.Contains("due")) { @Line("due", Day(v.Item.Due)) }
         @Line("updated", Ui.DayWithYear(DateOnly.FromDateTime(v.Item.Modified)))
         @if (v.Commit is { } commit) { @Line("last commit", commit) }
         <div class="nav-h ex-sum">Summary</div>
         @Line("notes", v.Notes.ToString())
         @Line("bugs", v.Bugs.ToString())
-        @Line("subtasks", v.OpenSubtasks.ToString(), "open subtasks")
+        @* how busy it has been: its feed entries per day over the last 14 days, in place of a subtask count (the subtasks are listed below) *@
+        <div class="ex-line ex-velocity" data-line="velocity" data-hint="@($"{v.Velocity.Sum()} entr{(v.Velocity.Sum() == 1 ? "y" : "ies")} in the last {v.Velocity.Length} days")">
+            <span>activity</span>
+            <svg width="84" height="18" viewBox="0 0 84 18" role="img" aria-label="Feed entries per day, last @v.Velocity.Length days" style="overflow:visible">
+                <polyline points="@TaskManager.Helpers.Velocity.Points(v.Velocity)" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round" />
+            </svg>
+        </div>
         @Line("waiting", v.Waiting.ToString(), "waiting on it")
         @Line("needs", v.Needs.ToString(), "it waits on")
         @* the item decomposed: its groups and open subtasks as rows (done ones folded behind a count); a click or a drag on one asks what it becomes *@
@@ -45,7 +53,7 @@
                 }
                 else
                 {
-                    <button type="button" class="ex-sub" data-sub="@s.Number" draggable="true" title="Make it a work item of its own, or one this item waits on"
+                    <button type="button" class="ex-sub" data-sub="@s.Number" draggable="true" data-hint="Make it a work item of its own, or one this item waits on"
                             @onclick="() => Ask(s)" @ondragstart="() => Ask(s)" @ondragstart:preventDefault="true"><span class="ex-num">@s.Number</span><span class="ex-txt">@s.Text</span></button>
                 }
             }
@@ -54,7 +62,7 @@
         {
             <button type="button" class="ex-link ex-sub-folded" aria-expanded="@(showDone ? "true" : "false")" @onclick="() => showDone = !showDone">@(showDone ? "hide done" : $"{v.Item.Subtasks.Count(s => s.Done)} done")</button>
         }
-        <button type="button" class="ex-link ex-all-subtasks" title="The board shows every work item's subtasks as cards" @onclick="ShowAllSubtasks">All subtasks on the board</button>
+        <button type="button" class="ex-link ex-all-subtasks" data-hint="The board shows every work item's subtasks as cards" @onclick="ShowAllSubtasks">All subtasks on the board</button>
         <div class="ex-acts">
             <button type="button" class="ex-link ex-open" @onclick="Open">Open</button>
             <button type="button" class="ex-link ex-done" @onclick="() => Popups.Examine(null)">Done</button>
@@ -63,7 +71,10 @@
 }
 
 @code {
-    private sealed record View(WorkItem Item, string Features, int Notes, int Bugs, int OpenSubtasks, int Waiting, int Needs, string? Commit);
+    private sealed record View(WorkItem Item, string Features, int Notes, int Bugs, int Waiting, int Needs, string? Commit, int[] Velocity);
+
+    /// <summary>The fields the board, list or calendar beside the panel already shows for every item: its columns, rows, colour and one-value filters.</summary>
+    private IReadOnlySet<string> Arranged => Workspace.ViewRoot is string r ? TaskManager.Components.Pages.BoardModel.ArrangedFields(Settings.Board(r), Settings.Board(r).View, filters: true) : new HashSet<string>();
 
     private View? view;
     private bool showDone;
@@ -85,10 +96,14 @@
     {
         Popups.ExamineChanged += OnExamined;
         Workspace.Changed += OnExamined;
+        Settings.Changed += OnSettings;
         Read();
     }
 
     private void OnExamined() => InvokeAsync(() => { Read(); StateHasChanged(); });
+
+    /// <summary>The view's arrangement may have changed: the fields shown follow it (nothing is read again).</summary>
+    private void OnSettings() { if (view is not null) _ = InvokeAsync(StateHasChanged); }
 
     private long reads;   // the newest read: an older one that lands after it is dropped
     private bool disposed;
@@ -112,9 +127,9 @@
                     if (ItemsCache.Get(id) is not { } item) return null;
                     IReadOnlyDictionary<string, string> names = Workspace.FeatureNames;
                     IReadOnlyList<Notes.PublicDTOs.Note> notes = NotesCache.ForWorkItem(id);
+                    int[] velocity = TaskManager.Helpers.Velocity.PerDay(WorkItemsApi.GetEvents(id).Select(e => e.At).Concat(notes.Select(n => n.Created)), Ui.Today());   // the feed: its events and its notes
                     return new View(item, string.Join(", ", item.Features.Select(f => names.GetValueOrDefault(f.Path, f.Path))), notes.Count, notes.Count(n => n.IsBug),
-                        item.Subtasks.Count(s => !s.Done) + notes.Count(n => n.IsOpenBug), WorkItemsApi.GetBlocking(id).Count(w => !w.Archived), item.DependsOn?.Count ?? 0,
-                        CommitLine(item));
+                        WorkItemsApi.GetBlocking(id).Count(w => !w.Archived), item.DependsOn?.Count ?? 0, CommitLine(item), velocity);
                 });
             }
             catch (Exception e)   // files moving under the read: the last view stays, the next change reads again
@@ -173,5 +188,6 @@
         disposed = true;
         Popups.ExamineChanged -= OnExamined;
         Workspace.Changed -= OnExamined;
+        Settings.Changed -= OnSettings;
     }
 }

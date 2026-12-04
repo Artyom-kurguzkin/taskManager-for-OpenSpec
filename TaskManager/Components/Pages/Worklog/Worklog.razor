@@ -29,7 +29,7 @@
             <RenderBoundary Version="feedVersion * 2 + (open ? 1 : 0)">
             <Menu @ref="dayMenus[day.Date]" Label="@($"Add to {DayLabel(day.Date)}")" Class="wk-day-menu" ShiftClick>
                 <Activator>
-                    <div class="wk-date hov" data-sk role="button" tabindex="0" aria-expanded="@(open ? "true" : "false")" title="Click to fold · Shift-click to add an entry"
+                    <div class="wk-date hov" data-sk role="button" tabindex="0" aria-expanded="@(open ? "true" : "false")" data-hint="Click to fold · Shift-click to add an entry"
                          @onclick="e => ToggleDay(day.Date, e)" @onkeydown="e => DayKey(e, day.Date)">
                         <span class="chev" aria-hidden="true">@(open ? "▾" : "▸")</span><span class="wk-date-t">@DayLabel(day.Date)</span>
                     </div>
@@ -39,9 +39,9 @@
                     <MenuItem OnClick="() => AddNote(day.Date, NoteKinds.Decision)">Add decision</MenuItem>
                     <MenuItem OnClick="() => AddNote(day.Date, NoteKinds.Bug)">Add bug</MenuItem>
                     <MenuItem OnClick="LinkDocument">Link document</MenuItem>
-                    @if (run.File is null) { <button type="button" role="menuitem" class="menu-item" disabled title="No test results file configured">Link test</button> }
+                    @if (run.File is null) { <MenuItem Disabled data-hint="No test results file configured">Link test</MenuItem> }
                     else { <MenuItem OnClick="() => OpenPicker(day.Date, TestPicker)">Link test</MenuItem> }
-                    @if (!IsRepository) { <button type="button" role="menuitem" class="menu-item" disabled title="Not a git repository">Link commit</button> }
+                    @if (!IsRepository) { <MenuItem Disabled data-hint="Not a git repository">Link commit</MenuItem> }
                     else { <MenuItem OnClick="() => OpenPicker(day.Date, CommitPicker)">Link commit</MenuItem> }
                     <MenuItem OnClick="() => OpenSubtaskInput(day.Date)">Add subtask</MenuItem>
                 </Items>
@@ -101,7 +101,7 @@
         {
             <Menu @ref="descMenu" Label="Description" Class="wk-menu" ShiftClick>
                 <Activator>
-                    <article class="wk-e wk-desc" data-kind="description" tabindex="0" data-sk title="Shift-click to edit" @onkeydown="DescriptionKey">
+                    <article class="wk-e wk-desc" data-kind="description" tabindex="0" data-sk data-hint="Shift-click to edit" @onkeydown="DescriptionKey">
                         <div class="wk-main">
                             <div class="wk-line"><span class="wk-label">Description</span></div>
                             @if (descriptionHtml is MarkupString text) { <div class="desc wk-body" data-outline>@text</div> }
@@ -416,7 +416,7 @@
             DateTime at = c.Date.Kind == DateTimeKind.Utc ? c.Date.ToLocalTime() : c.Date;
             rows.Add(new Row
             {
-                Key = (linked ? "c" : "m") + c.Hash, Kind = linked ? "commit" : "mention", At = at, By = c.Author, Commit = c, Order = order++,
+                Key = (linked ? "c" : "m") + c.Hash, Kind = linked ? "commit" : "mention", At = at, By = GitHistory.GitHistoryApi.ShownAuthor(c), Commit = c, Order = order++,
                 Mention = mentioning.FirstOrDefault(m => m.Commit.Hash == c.Hash).Mention, Unlink = linked ? $"commit:{c.Hash}" : null,
             });
         }
@@ -474,7 +474,7 @@
                     <span class="wk-mark" aria-hidden="true"></span>
                     @if (editCapped || editExpanded)
                     {
-                        <button type="button" class="ic wk-expand" aria-label="@(editExpanded ? "Collapse editor" : "Expand editor")" title="@(editExpanded ? "Collapse editor" : "Expand editor")" @onclick="ToggleExpanded">@Ui.Icon(editExpanded ? "collapse" : "expand")</button>
+                        <button type="button" class="ic wk-expand" aria-label="@(editExpanded ? "Collapse editor" : "Expand editor")" data-hint="@(editExpanded ? "Collapse editor" : "Expand editor")" @onclick="ToggleExpanded">@Ui.Icon(editExpanded ? "collapse" : "expand")</button>
                     }
                     <div class="wk-main">
                         <input class="wk-title-in" value="@editTitle" @oninput="TitleTyped" aria-label="Note title" />
@@ -503,7 +503,7 @@
     </text>;
 
     private RenderFragment Line(Row r) => @<article class="wk-e @(r.Note is not null ? "wk-note " + NoteClass(r.Note) : Choices(r).Count > 0 ? "wk-ev hov" : "wk-ev") @(r.Note is null && r.Kind == "decision" ? "wk-decision" : null) @((r.Note is not null && r.Note.Id == flashNote) || (r.Note is null && r.EventId is not null && r.EventId == flashEvent) ? "flash" : null)" data-note="@r.Note?.Id" data-event="@(r.Note is null ? r.EventId : null)" data-kind="@(r.Note is not null ? NoteName(r.Note) : r.Kind)" tabindex="0" data-sk="@(Choices(r).Count == 0 ? null : "")"
-                 title="@(r.Note is not null ? "Shift-click to edit or convert" : r.Unlink is not null ? "Shift-click to unlink" : Choices(r).Count > 0 ? "Shift-click to convert" : null)" @onkeydown="e => EntryKey(e, r)">
+                 data-hint="@(r.Note is not null ? "Shift-click to edit or convert" : r.Unlink is not null ? "Shift-click to unlink" : Choices(r).Count > 0 ? "Shift-click to convert" : null)" @onkeydown="e => EntryKey(e, r)">
         <span class="wk-mark" aria-hidden="true"></span>
         <div class="wk-main">
             @if (r.Note is Note n)
@@ -552,7 +552,6 @@
             case "dependency-removed": <span>no longer waits on @Dependency(r.Text)</span> break;
             case "title" or "priority" or "label" or "dates" or "feature": <span>@r.Kind: @r.Text.Replace(" -> ", " → ")</span> break;
             case "merged-from": <span>merged @r.Text into this item</span> break;
-            case "sync": <span class="wk-kind">sync</span> <span class="wk-etext">@r.Text</span> break;
             case "contributor-added": <span>added contributor @r.Text</span> break;
             case "contributor-removed": <span>removed contributor @r.Text</span> break;
             case "plan-linked": <span>linked a plan: @DocLink(r.Text)</span> break;
@@ -611,7 +610,7 @@
         @{
             string outcome = run.Results.FirstOrDefault(x => $"{x.Suite} / {x.Test}" == testKey)?.Outcome ?? "none";
         }
-        <span class="wk-dot @outcome" role="img" aria-label="@(outcome == "none" ? "not in the results" : outcome)" title="@(outcome == "none" ? "Not in the results" : outcome)"></span>
+        <span class="wk-dot @outcome" role="img" aria-label="@(outcome == "none" ? "not in the results" : outcome)" data-hint="@(outcome == "none" ? "Not in the results" : outcome)"></span>
     </text>;
 
     /// <summary>A note's text, without a first "# heading" that only repeats its title.</summary>
@@ -936,7 +935,7 @@
     private RenderFragment SubtaskPart(string part) => @<text>
         @if (part.StartsWith("subtask ") && part[8..] is string number && item.Subtasks.Any(s => s.Number == number))
         {
-            <button type="button" class="wk-jump" title="Show it in Linked tasks" @onclick="() => OnOpenSubtask.InvokeAsync(number)">@part</button>
+            <button type="button" class="wk-jump" data-hint="Show it in Linked tasks" @onclick="() => OnOpenSubtask.InvokeAsync(number)">@part</button>
         }
         else { @part }
     </text>;

@@ -4,8 +4,9 @@ created: 2026-12-03
 x-rtm:
   id: 253
   title: quickly select multiple items patch
-  status: Backlog
+  status: In Progress
   contributors: [Artyom-kurguzkin]
   features: [general-ux]
   label: enhancement
-  moved: 2026-12-03
+  started: 2026-12-04
+  moved: 2026-12-04

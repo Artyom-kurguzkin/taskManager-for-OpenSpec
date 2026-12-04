@@ -132,6 +132,33 @@ public sealed class UiService
 
     public event Action? LayoutChanged;
 
+    /// <summary>#wi255 1.3: the side menu section being dragged (its MenuSectionHead's Sec), or null. While one is, the right menu shows even when empty, to be dropped on.</summary>
+    public string? DraggedSection { get; private set; }
+
+    public void DragSection(string? section)
+    {
+        if (section == DraggedSection) return;
+        DraggedSection = section;
+        LayoutChanged?.Invoke();
+    }
+
+    /// <summary>
+    /// #wi255 1.16: the right menu shown (true) or hidden (false) by Ctrl+Shift+&gt;, whatever it holds; null: shown while it holds a section. Shown and empty, it is a drop target.
+    /// </summary>
+    public bool? RightMenuShown { get; private set; }
+
+    /// <summary>Ctrl+Shift+&gt;: the right menu draws itself (SideNav Right) and answers with <see cref="SetRightMenuShown"/>, the opposite of what it shows now.</summary>
+    public event Action? RightMenuToggled;
+
+    public void ToggleRightMenu() => RightMenuToggled?.Invoke();
+
+    public void SetRightMenuShown(bool? shown)
+    {
+        if (shown == RightMenuShown) return;
+        RightMenuShown = shown;
+        LayoutChanged?.Invoke();
+    }
+
     public void SetNarrowWindow(bool narrow)
     {
         if (narrow == NarrowWindow) return;
@@ -155,6 +182,13 @@ public sealed class UiService
         if (expanded == MenuExpanded) return;
         MenuExpanded = expanded;
         if (!expanded) Examine(null);   // no menu, nowhere to show the metadata
+    }
+
+    /// <summary>#wi255 1.2: the menu opens (expanded) and is told to draw; already expanded, it draws again (a section of it may have opened).</summary>
+    public void ExpandMenu()
+    {
+        SetMenuExpanded(true);
+        LayoutChanged?.Invoke();
     }
 
     /// <summary>Ctrl+Shift+&lt;: the menu's collapse button, from the keyboard. Same state; the menu is told to draw.</summary>
@@ -255,6 +289,71 @@ public sealed class UiService
         w.People = people;
         if (w.Filter.Who != "all" && !people.Contains(w.Filter.Who)) w.Filter = w.Filter with { Who = "all" };   // that person is not in this item's feed
         WorklogChanged?.Invoke();
+    }
+
+    // ── The open work item's fields: the side menu's Details section draws them (#wi252) ──
+
+    /// <summary>Fired when a work item page publishes its fields again (it drew), leaves, or its feed scrolls away from or back to its top.</summary>
+    public event Action? ItemMetaChanged;
+
+    /// <summary>One work item page's fields: the markup the page draws them with (its editors, bound to the page), stamped each time the page draws.</summary>
+    private sealed class ItemMetaState(object owner, Pane? pane)
+    {
+        public object Owner { get; } = owner;
+        public Pane? Pane { get; } = pane;
+        public Microsoft.AspNetCore.Components.RenderFragment Fields { get; set; } = _ => { };
+        public long Stamp { get; set; }
+        public bool ScrolledAway { get; set; }
+    }
+
+    private readonly List<ItemMetaState> metas = [];
+    private long metaStamps;
+
+    private ItemMetaState? CurrentMeta => metas.FirstOrDefault(m => m.Pane == Panes.Active) ?? metas.FirstOrDefault(m => m.Pane is null);
+
+    /// <summary>The fields of the work item in the active pane (one with no pane counts for whichever is active), or null when no item page is there.</summary>
+    public Microsoft.AspNetCore.Components.RenderFragment? ItemMeta => CurrentMeta?.Fields;
+
+    /// <summary>Changes whenever <see cref="ItemMeta"/> would draw differently: the side menu draws again when it does.</summary>
+    public long ItemMetaStamp => CurrentMeta?.Stamp ?? 0;
+
+    /// <summary>The active item's feed is scrolled away from its top: the Details section folds until it is back near the top, or a click opens it.</summary>
+    public bool ItemMetaScrolledAway => CurrentMeta?.ScrolledAway ?? false;
+
+    /// <summary>A work item page (the <paramref name="owner"/>) in <paramref name="pane"/> drew: the menu draws its fields again.</summary>
+    public void SetItemMeta(object owner, Pane? pane, Microsoft.AspNetCore.Components.RenderFragment fields)
+    {
+        ItemMetaState? state = metas.FirstOrDefault(m => ReferenceEquals(m.Owner, owner));
+        if (state is null || state.Pane != pane)
+        {
+            metas.RemoveAll(m => ReferenceEquals(m.Owner, owner) || m.Pane == pane);
+            metas.Add(state = new ItemMetaState(owner, pane));
+        }
+        state.Fields = fields;
+        state.Stamp = Interlocked.Increment(ref metaStamps);
+        ItemMetaChanged?.Invoke();
+    }
+
+    /// <summary>The page's feed went away from its top (<paramref name="away"/>) or came back near it (the page's scroll observer).</summary>
+    public void SetItemMetaScrolled(object owner, bool away)
+    {
+        if (metas.FirstOrDefault(m => ReferenceEquals(m.Owner, owner)) is not { } state || state.ScrolledAway == away) return;
+        state.ScrolledAway = away;
+        ItemMetaChanged?.Invoke();
+    }
+
+    /// <summary>A click on the Details header while the scroll folded it: open again, until the feed next leaves its top.</summary>
+    public void UnfoldItemMeta()
+    {
+        if (CurrentMeta is not { ScrolledAway: true } state) return;
+        state.ScrolledAway = false;
+        ItemMetaChanged?.Invoke();
+    }
+
+    /// <summary>The page leaves, or shows no item: its fields go from the menu.</summary>
+    public void ClearItemMeta(object owner)
+    {
+        if (metas.RemoveAll(m => ReferenceEquals(m.Owner, owner)) > 0) ItemMetaChanged?.Invoke();
     }
 
     // ── The outline: the headings of the markdown a page shows, listed in the side menu (#wi243) ──

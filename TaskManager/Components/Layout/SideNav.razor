@@ -8,6 +8,28 @@
 @* Left icon rail; ☰ expands it to labels, the board's view options and the list of hidden columns.
    On narrow windows the same markup lays out as a top header bar (see app.css "side menu"), where the view icon opens the options. *@
 @* Decision 3 (#wi254): a board another Repo Tasks instance owns is open read-only here; the banner names the holder until this app takes the board's writer lock (tried every 5 s). *@
+@if (Right)
+{
+    @* #wi255 1.3: the right menu. It holds the sections the user dragged here from the left one (their side is saved in the user settings) and is drawn only while it shows one,
+       or while a section is being dragged, so there is somewhere to drop it. It shows its sections whether the left menu is expanded or the icon rail. *@
+    if (RightVisible)
+    {
+        <nav class="side expanded side-right @(dragging ? "is-drop" : "")" aria-label="Right menu" @onclick="LetGo" @ondragover:preventDefault="true" @ondragover="() => { }" @ondrop="() => Drop(true)">
+            @if (RightDays && Popups.WorklogOpen is { } rlog)
+            {
+                <div class="nav-view nav-worklog" role="group" aria-label="Days">@DaysSection(rlog)</div>
+            }
+            @if (RightOutline) { @OutlineSection(Popups.Outline) }
+            @if (RightPrompts && TrackedChat is { } rchat) { @PromptsSection(rchat) }
+            @if (RightBoard)
+            {
+                <div class="nav-opts"><SideNavOptions ListView="@ListView" Right="true" /></div>
+            }
+            @if (!RightShown) { <div class="nav-drop-hint muted">Drop a section here</div> }
+        </nav>
+    }
+    return;
+}
 @foreach (string repo in Workspace.Projects)
 {
     if (Workspace.ReadOnly(repo) is string banner)
@@ -17,13 +39,13 @@
         </div>
     }
 }
-<nav class="side @(expanded ? "expanded" : "")" @onclick="LetGo">
+<nav class="side @(expanded ? "expanded" : "") @(dragging ? "is-drop" : "")" @onclick="LetGo" @ondragover:preventDefault="true" @ondragover="() => { }" @ondrop="() => Drop(false)">
     @* The collapse icon is the rail's first row; expanded, it shares the first visible row instead (the projects row, or the Worklog header). *@
     @if (!ToggleInRow) { @Toggle(false) }
     @if (PaneNumber is int tab)
     {
         @* split: the one menu acts on the active pane; the rail has room for the number only *@
-        <div class="nav-tab" title="This menu acts on tab @tab" aria-label="Tab @tab">@(expanded ? $"Tab {tab}" : tab.ToString())</div>
+        <div class="nav-tab" data-hint="This menu acts on tab @tab" aria-label="Tab @tab">@(expanded ? $"Tab {tab}" : tab.ToString())</div>
     }
     @if (Workspace.Root is not null)
     {
@@ -32,7 +54,7 @@
         <div class="nav-row">
         <Menu Label="Switch repository">
             <Activator>
-                <button class="nav-btn tabs-btn" aria-label="Open repositories" title="Switch repository" aria-haspopup="menu">
+                <button class="nav-btn tabs-btn" aria-label="Open repositories" data-hint="Switch repository" aria-haspopup="menu">
                     @Ui.Icon("swap")<span class="nav-l">@Workspace.OpenRepos.Count open</span>
                 </button>
             </Activator>
@@ -41,13 +63,13 @@
                 {
                     <MenuItem Class="@(IsShown(repo) ? "cur" : "")" OnClick="() => Switch(repo)">
                         <span class="nm">@System.IO.Path.GetFileName(repo)</span>
-                        @if (Workspace.WorktreeHint(repo) is string tree) { <span class="proj-wt" title="Opened through this git worktree: the board is the repository's one">(worktree @tree)</span> }
+                        @if (Workspace.WorktreeHint(repo) is string tree) { <span class="proj-wt" data-hint="Opened through this git worktree: the board is the repository's one">(worktree @tree)</span> }
                         @if (Workspace.OpenRepos.Count > 1)
                         {
                             @* show or hide the project on the board without switching to it (the same setting as "Hide project") *@
                             bool hidden = Settings.ProjectHidden(repo);
                             <span class="ic proj-eye @(hidden ? "off" : "")" role="button" tabindex="0" aria-label="@(hidden ? "Show" : "Hide") project @System.IO.Path.GetFileName(repo)"
-                                  title="@(hidden ? "Hidden from the board: show it" : "Hide from the board")" @onclick:stopPropagation="true" @onclick="() => Settings.ToggleProjectHidden(repo)">@Ui.Icon(hidden ? "eyeoff" : "eye")</span>
+                                  data-hint="@(hidden ? "Hidden from the board: show it" : "Hide from the board")" @onclick:stopPropagation="true" @onclick="() => Settings.ToggleProjectHidden(repo)">@Ui.Icon(hidden ? "eyeoff" : "eye")</span>
                         }
                     </MenuItem>
                 }
@@ -59,7 +81,7 @@
         </div>
         <Menu Label="Board, list or calendar">
             <Activator>
-                <button class="nav-btn" aria-label="Layout" title="Board, list or calendar" aria-haspopup="menu">
+                <button class="nav-btn" aria-label="Layout" data-hint="Board, list or calendar" aria-haspopup="menu">
                     @Ui.Icon(ViewIcon)<span class="nav-l">@BoardPage.Views.First(v => v.Item1 == o.View).Item2</span><span class="nav-l nav-caret">@Ui.Icon("caret")</span>
                 </button>
             </Activator>
@@ -70,7 +92,7 @@
                 <MenuItem Class="@(o.View == "analytics" ? "cur" : "")" OnClick='() => Show("analytics")'>@Ui.Icon("chart") Analytics</MenuItem>
             </Items>
         </Menu>
-        <button class="nav-btn nav-new" aria-label="New work item" title="New work item" @onclick="NewItem">@Ui.Icon("plus")<span class="nav-l">New work item</span></button>
+        <button class="nav-btn nav-new" aria-label="New work item" data-hint="New work item" @onclick="NewItem">@Ui.Icon("plus")<span class="nav-l">New work item</span></button>
         }
         @if (!expanded)
         {
@@ -78,63 +100,63 @@
             bool listView = OnBoard && o.View == "list";
             bool on = listView ? o.ShowSubtasks : o.Compact;   // the board compacts its cards; the list unfolds every row's subtasks
             <button class="nav-btn compact-btn @(OnBoard && on ? "is-sel" : "")" aria-label="@(listView ? "Show subtasks" : "Compact cards")" aria-pressed="@(on ? "true" : "false")"
-                    title="@(listView ? (on ? "Subtasks: shown" : "Subtasks: folded") : on ? "Compact cards: on" : "Compact cards: off")"
+                    data-hint="@(listView ? (on ? "Subtasks: shown" : "Subtasks: folded") : on ? "Compact cards: on" : "Compact cards: off")"
                     disabled="@(!OnBoard)" @onclick="() => Set(listView ? ViewOptions() with { ShowSubtasks = !on } : ViewOptions() with { Compact = !on })">@Ui.Icon("compact")</button>
-            <button class="nav-btn hidden-btn" aria-label="Show all hidden" title="Show all hidden"
+            <button class="nav-btn hidden-btn" aria-label="Show all hidden" data-hint="Show all hidden"
                     disabled="@(!OnBoard)" @onclick="Workspace.ShowAllHidden">@Ui.Icon("eye")</button>
         }
         @if (!expanded && Popups.WorklogOpen is { } openLog) { @AddEntryMenu(openLog, true) }
-        <button class="nav-btn nav-view-btn @(expanded ? "is-open" : "")" aria-label="View options" title="View options" @onclick="ToggleMenu">@Ui.Icon("sliders")</button>
+        @if (!expanded && Popups.ItemMeta is { } railFields) { @DetailsMenu(railFields) }
+        <button class="nav-btn nav-view-btn @(expanded ? "is-open" : "")" aria-label="View options" data-hint="View options" @onclick="ToggleMenu">@Ui.Icon("sliders")</button>
+        @if (expanded && Popups.ItemMeta is { } fields)
+        {
+            @* The open work item's fields (#wi252): the page's own editors, drawn here instead of in its header. The section folds while the feed is scrolled away from
+               its top and opens again near the top, unless it was folded by hand (the saved fold). *@
+            bool detailsOpen = DetailsOpen;
+            <div class="nav-view nav-item-meta" role="group" aria-label="Details">
+                <div class="nav-sec-row">
+                    <button type="button" class="nav-h nav-sec-h @(detailsOpen ? "is-open" : "")" data-sec="@DetailsSection" aria-expanded="@(detailsOpen ? "true" : "false")" aria-controls="sec-details-body"
+                            @onclick="ToggleDetails"><span class="nav-sec-chev" aria-hidden="true">@Ui.Icon("caret")</span><span class="nav-sec-t">Details</span></button>
+                    @if (ItemFillsWindow) { @Toggle(true) }
+                </div>
+                <div class="nav-sec-body" id="sec-details-body" hidden="@(!detailsOpen)">
+                    @if (detailsOpen) { @fields }
+                </div>
+            </div>
+        }
         @if (expanded && Popups.WorklogOpen is { } worklog)
         {
             @* An open worklog has its own filters and actions here, first: *@
             WorklogFilters wf = Popups.WorklogFilter;
             <div class="nav-view nav-worklog" role="group" aria-label="Worklog">
-                <div class="nav-h"><span>Worklog</span>@if (ItemFillsWindow) { @Toggle(true) }</div>
+                <div class="nav-h"><span>Worklog</span>@if (ItemFillsWindow && Popups.ItemMeta is null) { @Toggle(true) }</div>
                 <div class="nav-pills">
                     @* with every kind on a click shows only that kind; then clicks add or remove kinds (never none); "all" brings every kind back *@
                     @foreach (string kind in WorklogFilters.Kinds) { @Pill(kind, wf.Has(kind), _ => Popups.ClickWorklogKind(kind)) }
-                    @if (!wf.AllKinds) { <button type="button" class="nav-feed-all" title="Show every kind of entry" @onclick="() => Popups.FilterWorklog(wf.ShowAllKinds())">all</button> }
+                    @if (!wf.AllKinds) { <button type="button" class="nav-feed-all" data-hint="Show every kind of entry" @onclick="() => Popups.FilterWorklog(wf.ShowAllKinds())">all</button> }
                 </div>
                 <div class="field"><label>who</label><Dropdown Label="who" Class="@SideNavOptions.Look(wf.Who, "all")" Options="WorklogPeople" Value="@wf.Who" ValueChanged="v => Popups.FilterWorklog(wf with { Who = v })" /></div>
                 @* one button instead of a list of actions: a menu of what the entry is *@
                 @AddEntryMenu(worklog, false)
-                @if (Popups.WorklogDays.Count > 0)
+                @if (Popups.WorklogDays.FirstOrDefault(d => d.Special == WorklogDay.DescriptionEntry) is { } descr)
                 {
-                    <div class="nav-h">Days</div>
-                    <div class="nav-acts">
-                        @foreach (WorklogDay day in Popups.WorklogDays)
-                        {
-                            if (day.Special == WorklogDay.DescriptionEntry)
-                            {
-                                @* Description jumps to the item's first post. The unresolved bugs have no row here: the Bugs pill above is their way in. *@
-                                <button type="button" class="nav-day nav-day-@day.Special" title="Jump to the description" @onclick="() => worklog.JumpToDescription?.Invoke()">@day.Label</button>
-                                continue;
-                            }
-                            if (day.Special is not null) continue;
-                            bool picked = Popups.WorklogSelectedDays.Contains(day.Date);
-                            @* a plain click jumps to the day; Shift-click picks it: the feed then shows only the picked days *@
-                            <button type="button" class="nav-day @(picked ? "is-sel" : "")" aria-pressed="@(picked ? "true" : "false")" title="Click to jump · Shift-click to show only the picked days"
-                                    @onclick="e => DayClick(e, day.Date, worklog)">@day.Label<span class="count">@day.Count</span></button>
-                        }
-                        @if (Popups.WorklogSelectedDays.Count > 0) { <button type="button" class="nav-days-all" @onclick="Popups.ClearWorklogDays">Show all days</button> }
-                    </div>
+                    @* Description jumps to the item's first post. It sits outside the Days fold (and stays in this menu when Days is dragged to the right one), so it stays reachable
+                       while Days is folded (#wi215). The unresolved bugs have no row: the Bugs pill above is their way in. *@
+                    <button type="button" class="nav-day nav-day-@descr.Special" data-hint="Jump to the description" @onclick="() => worklog.JumpToDescription?.Invoke()">@descr.Label</button>
+                }
+                @if (Popups.WorklogDays.Count > 0 && !Settings.MenuSectionOnRight("days"))
+                {
+                    @DaysSection(worklog)
                 }
             </div>
         }
-        @if (expanded && Popups.Outline is { Count: > 0 } outline)
+        @if (expanded && Popups.Outline is { Count: > 0 } outline && !Settings.MenuSectionOnRight("outline"))
         {
-            @* The headings of the markdown the active pane shows (a note, a document, a description): a click scrolls the pane to the heading; the one in view is marked (app.js, rtm.watchOutline). *@
-            int top = outline.Min(h => h.Level);
-            <div class="nav-view nav-outline" role="navigation" aria-label="Outline">
-                <div class="nav-h"><span>Outline</span></div>
-                <div class="nav-acts">
-                    @foreach (OutlineEntry h in outline)
-                    {
-                        <button type="button" class="nav-out" style="--lv:@(h.Level - top)" data-id="@h.Id" title="@h.Text" @onclick="() => JumpToHeading(h)">@h.Text</button>
-                    }
-                </div>
-            </div>
+            @OutlineSection(outline)
+        }
+        @if (expanded && TrackedChat is { } tracked && !Settings.MenuSectionOnRight(PromptsSec))
+        {
+            @PromptsSection(tracked)
         }
         @if (expanded && OnBoard)
         {
@@ -147,10 +169,15 @@
         }
     }
     <span class="spacer"></span>
-    <button class="nav-btn @(OnSettings ? "is-sel" : "")" aria-label="Settings" title="Settings" @onclick='() => Nav.NavigateTo("settings")'>@Ui.Icon("gear")<span class="nav-l">Settings</span></button>
+    <button class="nav-btn @(OnSettings ? "is-sel" : "")" aria-label="Settings" data-hint="Settings" @onclick='() => Nav.NavigateTo("settings")'>@Ui.Icon("gear")<span class="nav-l">Settings</span></button>
 </nav>
 
 @code {
+    /// <summary>The menu section that holds the open work item's fields (#wi252).</summary>
+    public const string DetailsSection = "details";
+    /// <summary>The saved fold of the Details section: it starts open, so a fold by hand is what is saved (the other sections save what is open).</summary>
+    public const string DetailsFolded = "details-folded";
+
     [Inject] private Workspace Workspace { get; set; } = default!;
     [Inject] private SettingsStore Settings { get; set; } = default!;
     [Inject] private NavigationManager Nav { get; set; } = default!;
@@ -160,19 +187,113 @@
     [Inject] private IServiceProvider Services { get; set; } = default!;
     private FolderPicker? Picker => Services.GetService(typeof(FolderPicker)) as FolderPicker;
 
-    private bool expanded { get => Popups.MenuExpanded; set => Popups.SetMenuExpanded(value); }   // the board reads it: only an expanded menu examines
+    private bool expanded { get => Popups.MenuExpanded; set => Popups.SetMenuExpanded(value); }
+
+    /// <summary>#wi255 1.3: this is the right menu (MainLayout draws both): it holds the sections dragged to it, the left one everything else.</summary>
+    [Parameter] public bool Right { get; set; }
+
+    /// <summary>The sections of the board's options (SideNavOptions draws them); a click on the board examines nothing in the right menu.</summary>
+    internal static readonly string[] BoardSections = ["organise", "filters", "hidden"];
+    private bool dragging => Popups.DraggedSection is not null;
+    private bool RightDays => Settings.MenuSectionOnRight("days") && Popups.WorklogOpen is not null && Popups.WorklogDays.Count > 0;
+    private bool RightOutline => Settings.MenuSectionOnRight("outline") && Popups.Outline.Count > 0;
+    private bool RightBoard => OnBoard && !examining && BoardSections.Any(Settings.MenuSectionOnRight);
+    /// <summary>The right menu shows a section now (a section's side is saved; it shows where its content is: Days on a work item, the board's on the board).</summary>
+    private bool RightPrompts => Settings.MenuSectionOnRight(PromptsSec) && TrackedChat is not null;
+    private bool RightShown => RightDays || RightOutline || RightBoard || RightPrompts;
+    /// <summary>The right menu is drawn: while a section is dragged; else as Ctrl+Shift+&gt; last set it (#wi255 1.16), and without that while it shows a section.</summary>
+    private bool RightVisible => dragging || (Popups.RightMenuShown ?? RightShown);
+
+    /// <summary>Ctrl+Shift+&gt;: the right menu hides when drawn, shows (empty, a drop target, when it holds nothing) when not.</summary>
+    private void OnRightMenuToggled() { if (Right) Popups.SetRightMenuShown(!RightVisible); }
+
+    private const string PromptsSec = TaskManager.Components.Chat.PromptStrip.PromptsSection;
+    private bool promptsOpen => Settings.MenuSectionOpen(PromptsSec);
+
+    /// <summary>#wi255 1.2: the chat of the pane the menu tracks, when that pane is a chat (its own, from ChatSessions; the window's without them); null for a browser view.</summary>
+    private TaskManager.Agents.ChatSession? TrackedChat => !Popups.Panes.Active.IsChat ? null
+        : Services.GetService(typeof(TaskManager.Agents.ChatSessions)) is TaskManager.Agents.ChatSessions chats ? chats.For(Popups.Panes.Active)
+        : Services.GetService(typeof(TaskManager.Agents.ChatSession)) as TaskManager.Agents.ChatSession;
+
+    /// <summary>
+    /// #wi255 1.2: the prompts filter of the tracked chat pane (select prompts, event types, search, the stored chats), moved out of the pane's overlay into the menu as a section.
+    /// It acts on that pane's chat; another chat pane tracked, another chat's filter (a new overlay, keyed by the chat).
+    /// </summary>
+    private RenderFragment PromptsSection(TaskManager.Agents.ChatSession chat) => __builder =>
+    {
+        <div class="nav-view nav-prompts" role="group" aria-label="Prompts">
+            <MenuSectionHead Sec="@PromptsSec" Title="Prompts" Open="promptsOpen" />
+            @if (promptsOpen)
+            {
+                <div class="nav-sec-body" id="sec-prompts-body">
+                    <CascadingValue Value="chat" IsFixed="true" @key="chat">
+                        <TaskManager.Components.Chat.ChatOverlay Finder="chat.Finder" Root="@TaskManager.Components.Chat.ChatPanel.RootOf(chat, Workspace)" InMenu="true" />
+                    </CascadingValue>
+                </div>
+            }
+        </div>
+    };
+
+    /// <summary>A section header was dropped on this menu: the section moves here (saved), and the drag ends.</summary>
+    private void Drop(bool right)
+    {
+        if (Popups.DraggedSection is string sec) Settings.SetMenuSectionSide(sec, right);
+        if (right && Popups.RightMenuShown == false) Popups.SetRightMenuShown(null);   // dropped on a right menu Ctrl+Shift+> had hidden: it shows what it holds again
+        Popups.DragSection(null);
+    }
+
+    /// <summary>The Days fold of the open worklog, in the menu it sits in. Folded until the user opens it, like every section of the menu (#wi215 1.5).</summary>
+    private RenderFragment DaysSection(WorklogActions worklog) => __builder =>
+    {
+        <MenuSectionHead Sec="days" Title="Days" Open="daysOpen" />
+        @if (daysOpen)
+        {
+        <div class="nav-acts" id="sec-days-body">
+            @foreach (WorklogDay day in Popups.WorklogDays)
+            {
+                if (day.Special is not null) continue;
+                bool picked = Popups.WorklogSelectedDays.Contains(day.Date);
+                @* a plain click jumps to the day; Shift-click picks it: the feed then shows only the picked days *@
+                <button type="button" class="nav-day @(picked ? "is-sel" : "")" aria-pressed="@(picked ? "true" : "false")" data-hint="Click to jump · Shift-click to show only the picked days"
+                        @onclick="e => DayClick(e, day.Date, worklog)">@day.Label<span class="count">@day.Count</span></button>
+            }
+            @if (Popups.WorklogSelectedDays.Count > 0) { <button type="button" class="nav-days-all" @onclick="Popups.ClearWorklogDays">Show all days</button> }
+        </div>
+        }
+    };
+
+    /// <summary>The headings of the markdown the active pane shows (a note, a document, a description): a click scrolls the pane to the heading; the one in view is marked (app.js, rtm.watchOutline).</summary>
+    private RenderFragment OutlineSection(IReadOnlyList<OutlineEntry> outline) => __builder =>
+    {
+        int top = outline.Min(h => h.Level);
+        <div class="nav-view nav-outline" role="navigation" aria-label="Outline">
+            <MenuSectionHead Sec="outline" Title="Outline" Open="outlineOpen" />
+            @if (outlineOpen)
+            {
+            <div class="nav-acts" id="sec-outline-body">
+                @foreach (OutlineEntry h in outline)
+                {
+                    <button type="button" class="nav-out" style="--lv:@(h.Level - top)" data-id="@h.Id" data-hint="@h.Text" @onclick="() => JumpToHeading(h)">@h.Text</button>
+                }
+            </div>
+            }
+        </div>
+    };
+    // the work item's folds, saved in the user settings like the board's (folded until opened)
+    private bool daysOpen => Settings.MenuSectionOpen("days");
+    private bool outlineOpen => Settings.MenuSectionOpen("outline");   // the board reads it: only an expanded menu examines
 
     /// <summary>Expanded, the collapse icon has no row of its own: it ends the projects row, or the Worklog header while a work item fills the window (no projects row then).</summary>
-    private bool ToggleInRow => expanded && Workspace.Root is not null && (!ItemFillsWindow || Popups.WorklogOpen is not null);
+    private bool ToggleInRow => expanded && Workspace.Root is not null && (!ItemFillsWindow || Popups.WorklogOpen is not null || Popups.ItemMeta is not null);
     private RenderFragment Toggle(bool inRow) =>
-        @<button class="@(inRow ? "ic nav-toggle" : "nav-btn nav-toggle")" aria-label="Menu" aria-expanded="@(expanded ? "true" : "false")" title="@(expanded ? "Collapse menu (Ctrl+Shift+<)" : "Expand menu (Ctrl+Shift+<)")"
+        @<button class="@(inRow ? "ic nav-toggle" : "nav-btn nav-toggle")" aria-label="Menu" aria-expanded="@(expanded ? "true" : "false")" data-hint="@(expanded ? "Collapse menu (Ctrl+Shift+<)" : "Expand menu (Ctrl+Shift+<)")"
                  @onclick="ToggleMenu">@Ui.Icon("menu")</button>;
 
     /// <summary>The menu of what an entry can be: a labelled button in the expanded Worklog block, a plus icon on the collapsed rail; one list of items for both.</summary>
     private RenderFragment AddEntryMenu(WorklogActions worklog, bool icon) =>
         @<Menu Label="Add entry" Class="nav-add-menu">
             <Activator>
-                @if (icon) { <button type="button" class="nav-btn nav-new nav-add-icon" aria-label="Add entry" title="Add entry" aria-haspopup="menu">@Ui.Icon("plus")</button> }
+                @if (icon) { <button type="button" class="nav-btn nav-new nav-add-icon" aria-label="Add entry" data-hint="Add entry" aria-haspopup="menu">@Ui.Icon("plus")</button> }
                 else { <button type="button" class="nav-btn nav-new nav-add" aria-haspopup="menu">@Ui.Icon("plus") Add entry</button> }
             </Activator>
             <Items>
@@ -182,9 +303,20 @@
                 <MenuItem OnClick="worklog.AddSubtask">Subtask</MenuItem>
                 <MenuItem OnClick="worklog.LinkDocument">Link document</MenuItem>
                 @if (worklog.CanLinkTest?.Invoke() ?? true) { <MenuItem OnClick="worklog.LinkTest">Link test</MenuItem> }
-                else { <button type="button" role="menuitem" class="menu-item" disabled title="No test results file configured">Link test</button> }
+                else { <MenuItem Disabled data-hint="No test results file configured">Link test</MenuItem> }
                 @if (worklog.CanLinkCommit?.Invoke() ?? true) { <MenuItem OnClick="worklog.LinkCommit">Link commit</MenuItem> }
-                else { <button type="button" role="menuitem" class="menu-item" disabled title="Not a git repository">Link commit</button> }
+                else { <MenuItem Disabled data-hint="Not a git repository">Link commit</MenuItem> }
+            </Items>
+        </Menu>;
+
+    /// <summary>The collapsed rail's Details icon: the same fields as the Details section, in the rail's popover (<see cref="Menu"/>, like Add entry).</summary>
+    private RenderFragment DetailsMenu(RenderFragment fields) =>
+        @<Menu Label="Details" Class="nav-details-menu">
+            <Activator>
+                <button type="button" class="nav-btn nav-details-icon" aria-label="Details" data-hint="Details" aria-haspopup="menu">@Ui.Icon("doc")</button>
+            </Activator>
+            <Items>
+                <div class="nav-item-meta">@fields</div>
             </Items>
         </Menu>;
 
@@ -219,6 +351,16 @@
     private bool OnSettings => Path.StartsWith("settings", StringComparison.OrdinalIgnoreCase);
     private bool examining => Popups.Examined is not null;
 
+    /// <summary>The Details section shows the fields: opened (the saved fold) and not folded by the feed's scroll.</summary>
+    private bool DetailsOpen => !Settings.MenuSectionOpen(DetailsFolded) && !Popups.ItemMetaScrolledAway;
+
+    /// <summary>Folded by the scroll, a click opens it again (the saved fold stays open); otherwise it folds or opens it, saved.</summary>
+    private void ToggleDetails()
+    {
+        if (!Settings.MenuSectionOpen(DetailsFolded) && Popups.ItemMetaScrolledAway) Popups.UnfoldItemMeta();
+        else Settings.ToggleMenuSection(DetailsFolded);
+    }
+
     // ---- when the menu draws ----
 
     /// <summary>Events here change state through Settings, Workspace and UiService, which tell the menu (Redraw); a handler never draws it by itself.</summary>
@@ -241,17 +383,18 @@
     /// </summary>
     private sealed record WorklogKey(WorklogActions Actions, WorklogFilters Filter, string People, string Days, string Picked, bool CanLinkTest, bool CanLinkCommit);
     private sealed record NavKey(bool Expanded, bool OnBoard, int? Tab, bool Fills, bool OnSettings, string? Root, string? ViewRoot, string Repos, string HiddenRepos, string View,
-        bool Compact, bool Subtasks, bool Examining, WorklogKey? Worklog, (WorklogActions Actions, bool CanLinkTest, bool CanLinkCommit)? RailLog, string Outline, string ReadOnly);
+        bool Compact, bool Subtasks, bool Examining, WorklogKey? Worklog, (WorklogActions Actions, bool CanLinkTest, bool CanLinkCommit)? RailLog, string Outline, string ReadOnly, bool DaysOpen, bool OutlineShown, long ItemMeta, bool DetailsOpen,
+        bool Right, string RightSections, string? Dragged, bool HasDays, int? TrackedChat, bool PromptsOpen, bool? RightMenuShown);
 
-    /// <summary>The Outline block's content, as text; empty when the menu is a rail or the text has too few headings.</summary>
-    private string OutlineKey => expanded ? string.Join('|', Popups.Outline.Select(h => $"{h.Level}:{h.Id}:{h.Text}")) : "";
+    /// <summary>The Outline block's headings, as text; empty when the menu is a rail, the section is folded or the text has too few headings (the page script then marks none).</summary>
+    private string OutlineKey => (Right || expanded) && outlineOpen && Settings.MenuSectionOnRight("outline") == Right ? string.Join('|', Popups.Outline.Select(h => $"{h.Level}:{h.Id}:{h.Text}")) : "";
 
     private NavKey MakeKey()
     {
         BoardOptions options = ViewOptions();
         bool open = expanded;
         IReadOnlyList<string> repos = Workspace.OpenRepos;
-        WorklogKey? worklog = open && Popups.WorklogOpen is { } w
+        WorklogKey? worklog = (open || Right) && Popups.WorklogOpen is { } w
             ? new WorklogKey(w, Popups.WorklogFilter, string.Join('|', Popups.WorklogPeople), string.Join('|', Popups.WorklogDays), string.Join('|', Popups.WorklogSelectedDays.Order()),
                 w.CanLinkTest?.Invoke() ?? true, w.CanLinkCommit?.Invoke() ?? true)
             : null;
@@ -259,7 +402,11 @@
         (WorklogActions, bool, bool)? railLog = !open && Popups.WorklogOpen is { } r ? (r, r.CanLinkTest?.Invoke() ?? true, r.CanLinkCommit?.Invoke() ?? true) : null;
         return new NavKey(open, OnBoard, PaneNumber, ItemFillsWindow, OnSettings, Workspace.Root, Workspace.ViewRoot, string.Join('|', repos), string.Concat(repos.Select(r => Settings.ProjectHidden(r) ? '1' : '0')),
             options.View, !open && options.Compact, !open && options.ShowSubtasks, examining, worklog, railLog, OutlineKey,
-            string.Join('|', Workspace.Projects.Select(Workspace.ReadOnly)));   // decision 3: a read-only banner comes and goes
+            string.Join('|', Workspace.Projects.Select(Workspace.ReadOnly)),   // decision 3: a read-only banner comes and goes
+            daysOpen, (open || Right) && Popups.Outline.Count > 0,   // folded, the Outline header still comes and goes with the headings
+            Right ? 0 : Popups.ItemMetaStamp, open && DetailsOpen,   // #wi252: the item page drew its fields again, or the Details section folded
+            Right, string.Join('|', Settings.Current.RightMenuSections ?? []), Popups.DraggedSection, Popups.WorklogOpen is not null && Popups.WorklogDays.Count > 0,
+            Popups.Panes.Active.IsChat ? Popups.Panes.Active.Id : null, promptsOpen, Popups.RightMenuShown);   // #wi255 1.2: the tracked pane is a chat: its prompts filter   // #wi255 1.3: which menu holds which section, and a drag going on
     }
 
     private NavKey? requested;
@@ -272,8 +419,10 @@
         Workspace.Changed += Redraw;
         Popups.WorklogChanged += Redraw;
         Popups.OutlineChanged += Redraw;
+        Popups.ItemMetaChanged += Redraw;
         Popups.LayoutChanged += Redraw;
         Popups.Panes.Changed += Redraw;
+        Popups.RightMenuToggled += OnRightMenuToggled;
         Nav.LocationChanged += OnNavigated;
     }
 
@@ -296,6 +445,7 @@
     /// <summary>The page script marks the heading in view while the Outline is shown; told again whenever the list or the pane changes, and to stop when the block goes.</summary>
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
+        if (Settings.MenuSectionOnRight("outline") != Right) { watching = ""; return; }   // the other menu holds the Outline: it marks the heading in view
         string now = OutlineKey is { Length: > 0 } k ? PaneNumber + "/" + k : "";
         if (now == watching) return;
         watching = now;
@@ -372,8 +522,10 @@
         Workspace.Changed -= Redraw;
         Popups.WorklogChanged -= Redraw;
         Popups.OutlineChanged -= Redraw;
+        Popups.ItemMetaChanged -= Redraw;
         Popups.LayoutChanged -= Redraw;
         Popups.Panes.Changed -= Redraw;
+        Popups.RightMenuToggled -= OnRightMenuToggled;
         Nav.LocationChanged -= OnNavigated;
     }
 }

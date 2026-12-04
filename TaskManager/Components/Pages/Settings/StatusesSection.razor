@@ -18,9 +18,9 @@
                         <span class="muted st-count">@(n == 0 ? "no work items" : n == 1 ? "1 work item" : $"{n} work items")</span>
                         @if (fixedOne) { <span class="muted st-fixed">always there</span> }
                         <span class="st-tools">
-                            <button type="button" class="ic st-up" aria-label="Move @status up" title="Move up" disabled="@(at == 0)" @onclick="() => Move(status, -1)">@Ui.Icon("up")</button>
-                            <button type="button" class="ic st-down" aria-label="Move @status down" title="Move down" disabled="@(at == statuses.Count - 1)" @onclick="() => Move(status, 1)">@Ui.Icon("down")</button>
-                            @if (!fixedOne) { <button type="button" class="ic st-remove" aria-label="Remove @status" title="Remove" @onclick="() => Remove(status)">@Ui.Icon("trash")</button> }
+                            <button type="button" class="ic st-up" aria-label="Move @status up" data-hint="Move up" disabled="@(at == 0)" @onclick="() => Move(status, -1)">@Ui.Icon("up")</button>
+                            <button type="button" class="ic st-down" aria-label="Move @status down" data-hint="Move down" disabled="@(at == statuses.Count - 1)" @onclick="() => Move(status, 1)">@Ui.Icon("down")</button>
+                            @if (!fixedOne) { <button type="button" class="ic st-remove" aria-label="Remove @status" data-hint="Remove" @onclick="() => Remove(status)">@Ui.Icon("trash")</button> }
                         </span>
                     </li>
                 }

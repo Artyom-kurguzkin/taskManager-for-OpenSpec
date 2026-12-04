@@ -1,0 +1,18 @@
+@inject SettingsStore Settings
+@inject UiService Popups
+@* A side menu section's header: a click target with a chevron that folds the block under it. Every section starts folded; the user's open ones are saved in the
+   user settings (OpenMenuSections), so a section stays as it was left. Folded, it carries a short summary of what is set inside, so an active filter shows without opening it.
+   #wi255 1.3: the header is dragged to the other side menu (HTML5 drag and drop: the menu dropped on saves the section's side, RightMenuSections). *@
+<button type="button" class="nav-h nav-sec-h @(Open ? "is-open" : "")" data-sec="@Sec" aria-expanded="@(Open ? "true" : "false")" aria-controls="@($"sec-{Sec}-body")"
+        data-hint="@(Summary is null ? $"{Title} · drag to the other side menu" : $"{Title} · {Summary}")" @onclick="() => Settings.ToggleMenuSection(Sec)"
+        draggable="true" @ondragstart="() => Popups.DragSection(Sec)" @ondragend="() => Popups.DragSection(null)">
+    <span class="nav-sec-chev" aria-hidden="true">@Ui.Icon("caret")</span><span class="nav-sec-t">@Title</span>@if (!Open && Summary is not null) { <span class="nav-sec-sum">@(" · " + Summary)</span> }
+</button>
+
+@code {
+    [Parameter, EditorRequired] public string Sec { get; set; } = "";
+    [Parameter, EditorRequired] public string Title { get; set; } = "";
+    [Parameter] public string? Summary { get; set; }
+    /// <summary>Open as the menu last read it (Settings.MenuSectionOpen): the menu passes it, so this draws with the menu's key.</summary>
+    [Parameter] public bool Open { get; set; }
+}

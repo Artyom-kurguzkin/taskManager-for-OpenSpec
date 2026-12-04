@@ -18,8 +18,8 @@ public interface ISandboxRunner
     /// </summary>
     Task<(int Exit, string Output)> RunAsync(string file, IReadOnlyList<string> args, CancellationToken ct, TimeSpan? timeout = null);
 
-    /// <summary>Starts the agent process with its stdio piped and connects to it over ACP.</summary>
-    IAgentConnection Start(string file, IReadOnlyList<string> args, string cwd);
+    /// <summary>Starts the agent process with its stdio piped and connects to it over ACP; <paramref name="env"/> is added to its environment.</summary>
+    IAgentConnection Start(string file, IReadOnlyList<string> args, string cwd, IReadOnlyDictionary<string, string>? env = null);
 }
 
 /// <summary>Opens the login terminal of a project's sandbox (<see cref="SandboxLauncher.OpenLoginTerminal"/>): the app's one registered action; tests register a fake.</summary>
@@ -55,7 +55,9 @@ public sealed class SandboxLauncher(ISandboxRunner runner, Func<ChatSettings> se
         return $"rtm-{(leaf.Length > 0 ? leaf[..Math.Min(leaf.Length, 48)].TrimEnd('-') + "-" : "")}{hash}";
     }
 
-    public async Task<IAgentConnection> StartAsync(string cwd, CancellationToken ct, Action<string>? progress = null)
+    public Task<IAgentConnection> StartAsync(string cwd, CancellationToken ct, Action<string>? progress = null) => StartAsync(cwd, null, ct, progress);
+
+    public async Task<IAgentConnection> StartAsync(string cwd, string? model, CancellationToken ct, Action<string>? progress = null)
     {
         ChatSettings s = settings();
         string[] command = ChatSettings.Words(s.AgentCommand);
@@ -63,12 +65,46 @@ public sealed class SandboxLauncher(ISandboxRunner runner, Func<ChatSettings> se
         string repo = Path.GetFullPath(cwd).TrimEnd('\\');
         if (s.Unsandboxed)
         {
-            try { return runner.Start(command[0], command[1..], repo); }
+            try { return runner.Start(command[0], command[1..], repo, CommitIdentity(model)); }
             catch (Win32Exception) { throw new InvalidOperationException(CommandMissing(command[0], sandboxed: false)); }   // not .NET's "An error occurred trying to start process ..."
         }
         progress?.Invoke(Starting);
         string name = await EnsureJoinedAsync(repo, progress, ct);   // joins the ensure the app started when the project opened, if it is still running
+        await SetCommitIdentityAsync(repo, model, ct);   // git config in the sandbox, not the environment: an env var would beat a later change of it
         return new SandboxConnection(runner.Start("sbx", ["exec", "-i", name, .. command], repo), command[0]) { Instructions = HiddenNote(repo) };   // exec starts a stopped sandbox; its working folder is the repository
+    }
+
+    /// <summary>
+    /// #wi217: who the agent's commits are by: <c>agent [model]</c> (the chat's chosen model, else Claude) with a noreply address, as author and committer. Set in the agent's environment,
+    /// they override every git config, so its commits are never the owner's.
+    /// </summary>
+    public static IReadOnlyDictionary<string, string> CommitIdentity(string? model)
+    {
+        string m = Regex.Replace(model ?? "", @"[<>\r\n\0]", "").Trim();
+        string name = $"agent [{(m.Length > 0 ? m : "Claude")}]";
+        const string email = "agent@noreply.invalid";
+        return new Dictionary<string, string> { ["GIT_AUTHOR_NAME"] = name, ["GIT_AUTHOR_EMAIL"] = email, ["GIT_COMMITTER_NAME"] = name, ["GIT_COMMITTER_EMAIL"] = email };
+    }
+
+    /// <summary>
+    /// #wi217 1.9, the one place the identity of a running agent changes: the sandbox's global git user.name and user.email (the agent's commits there are never the owner's; a failed
+    /// config is logged, the agent still starts). On this computer the identity is the agent's environment, fixed at its start: false, the chat starts the agent again.
+    /// </summary>
+    public async Task<bool> SetCommitIdentityAsync(string cwd, string? model, CancellationToken ct)
+    {
+        if (settings().Unsandboxed) return false;
+        string name = SandboxName(cwd);
+        IReadOnlyDictionary<string, string> identity = CommitIdentity(model);
+        foreach ((string key, string value) in new[] { ("user.name", identity["GIT_AUTHOR_NAME"]), ("user.email", identity["GIT_AUTHOR_EMAIL"]) })
+        {
+            try
+            {
+                (int exit, string output) = await runner.RunAsync("sbx", ["exec", name, "--", "git", "config", "--global", key, value], ct, TimeSpan.FromSeconds(30));
+                if (exit != 0) log.LogWarning("The sandbox {Name}'s git {Key} was not set: {Output}", name, key, output.Trim());
+            }
+            catch (Exception e) when (e is Win32Exception or TimeoutException) { log.LogWarning("The sandbox {Name}'s git {Key} was not set: {Why}", name, key, e.Message); }
+        }
+        return true;
     }
 
     /// <summary>What the owner reads when the agent command does not exist where the agent runs (#wi247): the command, and where to change it.</summary>
@@ -426,9 +462,11 @@ public sealed class SandboxProcesses : ISandboxRunner
         }
     }
 
-    public IAgentConnection Start(string file, IReadOnlyList<string> args, string cwd)
+    public IAgentConnection Start(string file, IReadOnlyList<string> args, string cwd, IReadOnlyDictionary<string, string>? env = null)
     {
-        Process process = Process.Start(Info(file, args, cwd)) ?? throw new InvalidOperationException($"The agent did not start: {file}");
+        ProcessStartInfo start = Info(file, args, cwd);
+        foreach ((string key, string value) in env ?? new Dictionary<string, string>()) start.Environment[key] = value;
+        Process process = Process.Start(start) ?? throw new InvalidOperationException($"The agent did not start: {file}");
         return new AcpClient(process.StandardOutput, process.StandardInput, process.StandardError, () =>
         {
             try { if (!process.HasExited) process.Kill(entireProcessTree: true); }

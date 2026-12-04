@@ -19,9 +19,9 @@ namespace TaskManager.Agents;
 
 /// <summary>
 /// Who a chat's board call is for: the repository (on this computer) and the agent's name, the chat and the prompt in flight (<paramref name="PromptNo"/> from 1; 0 outside a prompt),
-/// and the board tools the session may use (null: all of them; C7's Settings will set them per project).
+/// and the board tools the session may use (null: all of them; C7's Settings will set them per project); <paramref name="Model"/>: the model the chat runs, signed as <c>agent [model]</c> when the agent gives a person's name (#wi217).
 /// </summary>
-public sealed record BoardSession(string Repo, string Agent, string? ChatId = null, int PromptNo = 0, IReadOnlySet<string>? Tools = null);
+public sealed record BoardSession(string Repo, string Agent, string? ChatId = null, int PromptNo = 0, IReadOnlySet<string>? Tools = null, string? Model = null);
 
 /// <summary>
 /// The board served to a chat's agent over its own ACP pipe (#wi247 C3, route 1 of the plan's 2.2): the agent's MCP requests arrive as <c>mcp/message</c> and are answered here,
@@ -96,6 +96,7 @@ public sealed class BoardBridge
         // This call's caller and prompt (AsyncLocals: they flow into the tool and end with this method).
         BoardMcp.Caller.Value = (session.Repo, session.Agent);
         BoardMcp.Session.Value = (session.ChatId, session.PromptNo);
+        BoardMcp.Model.Value = session.Model;
         RequestContext<CallToolRequestParams> context = new(server.Value, new JsonRpcRequest { Id = new RequestId(request.RequestId), Method = RequestMethods.ToolsCall, Params = request.Params }, call) { Services = services };
         CallToolResult result;
         try { result = await tool.InvokeAsync(context, ct); }

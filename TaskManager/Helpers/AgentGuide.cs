@@ -217,7 +217,6 @@ public static class AgentGuide
           - `attachment-added`: `n<note>: <file>`, e.g. `n44: screenshot.png`.
           - `spec-removed`: `specs/<capability>/spec.md`, when you delete a delta spec; `spec-moved`: `specs/<old> -> specs/<new>`, when you rename a feature's spec folder. Without the line, a sync takes the missing file for an accident and puts it back.
           - `attachment-removed`: `n<note>: <file>`, when you take an attachment off a note (same reason).
-          - `sync`: written by the app's sync, never by you: what it put back or followed on its own, e.g. `put back tasks.md: it was missing on this computer and nothing says it was removed on purpose`.
         - Linked documents are `x-rtm.docs: [<path>, …]` in the `x-rtm:` block: repo-relative paths, on one line.
         - What the log cannot say, a command you ran and what came back, a decision, a blocker, the result of a chunk of work, goes in a note (section 2), one short note per event, as you go.
 

@@ -4,9 +4,13 @@ created: 2026-12-03
 x-rtm:
   id: 251
   title: sync logs show up in work item feed
-  status: Planning
+  status: In Review
   priority: high
   contributors: [Artyom-kurguzkin]
   features: [work-feed]
   label: bug
-  moved: 2026-12-03
+  started: 2026-12-04
+  moved: 2026-12-04
+  tests: [{suite: WorkFeedWithoutSyncLogsTests, test: "A sync line already in events.log is not in the item's feed nor in its events, while the item's other events and a sync conflict are"}, {suite: WorkFeedWithoutSyncLogsTests, test: "board_get's worklog does not list a sync line, and its total does not count it"}, {suite: WorkFeedWithoutSyncLogsTests, test: "A sync that put a file back writes nothing to the item's events.log: it is in the app log only"}]
+  agentBy: Claude wi251
+  agentAt: 2026-12-04T10:48:25

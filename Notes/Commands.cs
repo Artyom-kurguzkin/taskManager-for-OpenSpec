@@ -68,7 +68,7 @@ internal static class Commands
             (bool ok, string message) = OpenSpecStoreApi.WriteText(note.Path, whole);
             if (!ok) return (false, message, []);
             if (text != old) Events.Edit(note.WorkItemId, id, new() { ["body"] = text }, $"n{id}: text edited");
-            if (title is not null && title != note.Title) Events.Edit(note.WorkItemId, id, new() { ["title"] = title }, $"n{id}: titled \"{title}\"");
+            if (title is not null && title != note.Title) { Events.Edit(note.WorkItemId, id, new() { ["title"] = title }, $"n{id}: titled \"{title}\""); RetextSubtasks(note, title, text); }
             note = note with { Body = text };
         }
         return PromoteSubtasks(note);
@@ -218,6 +218,14 @@ internal static class Commands
         return (ok, message);
     }
 
+    /// <summary>The subtasks made from the note (lines ending in its <c>#nN</c>) follow its new title, so tasks.md says what the note says. A default title takes the first line of the body, which is the new one when the editor saves both.</summary>
+    private static void RetextSubtasks(Note note, string title, string? body = null)
+    {
+        if (Conversions.SubtaskText(note with { Title = title, Body = body ?? note.Body }) is not string text || WorkItemsApi.Get(note.WorkItemId) is not WorkItem item) return;
+        foreach (Subtask s in item.Subtasks.Where(s => !s.Number.StartsWith('#') && Conversions.SubtaskReference(s.Text).Note == note.Id && Conversions.SubtaskReference(s.Text).Text != text))
+            WorkItemsApi.SetSubtaskText(note.WorkItemId, s.Number, $"{text} #n{note.Id}");
+    }
+
     /// <summary>Titles the note: writes the frontmatter <c>title:</c> only, the body (and any heading in it) is left alone.</summary>
     internal static (bool Success, string Message) SetTitle(int id, string title)
     {
@@ -231,7 +239,7 @@ internal static class Commands
         string before = meta.Title ?? "";
         meta.Title = title;
         (bool ok, string message) = OpenSpecStoreApi.WriteText(note.Path, NoteFile.Compose(meta, body));
-        if (ok && title != before) Events.Edit(note.WorkItemId, id, new() { ["title"] = title }, $"n{id}: titled \"{title}\"");
+        if (ok && title != before) { Events.Edit(note.WorkItemId, id, new() { ["title"] = title }, $"n{id}: titled \"{title}\""); RetextSubtasks(note, title); }
         return (ok, message);
     }
 

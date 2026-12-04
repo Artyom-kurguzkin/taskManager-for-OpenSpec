@@ -3,8 +3,16 @@
 
 /* the panel: the turns scroll, the input stays at the bottom */
 aside.right-panel:has(> .chat) { overflow: hidden; }
-aside.right-panel:has(.menu-pop) { z-index: 25; }   /* a menu or the Settings popover is open: the panel (a stacking context of its own) lies above the splitters and the page's edge fade, which drew over the part that hangs out to its left */
+aside.right-panel:has(.menu-pop) { z-index: 25; }   /* a menu is open: the panel (a stacking context of its own) lies above the splitters and the page's edge fade, which drew over the part that hangs out to its left */
 .chat { display: flex; flex-direction: column; height: 100%; gap: 8px; }
+/* #wi255 1.2: a chat pane, the surface the right panel had; with one pane it fills main */
+.chat-pane { height: 100%; min-height: 0; overflow: hidden; padding: 6px 12px; background: var(--paper); }
+main:has(> .chat-pane) { overflow: hidden; }
+.chat-pane:has(.menu-pop) { position: relative; z-index: 25; }
+/* the prompts filter as a section of the side menu: in its flow, not over a column */
+.chat-overlay.in-menu { grid-column: auto; grid-row: auto; z-index: auto; position: static; align-self: stretch; padding: 0; border: 0; border-radius: 0; background: none; box-shadow: none; }
+.chat-overlay.in-menu .ov-sel { height: clamp(60px, var(--ov-sel-h, 160px), 50vh); }
+.chat-overlay.in-menu .ov-divider { margin-inline: 0; }
 .chat-turns { flex: 1; min-height: 0; overflow: hidden auto; display: flex; flex-direction: column; gap: 6px; padding: 2px; }
 .chat-turn { display: flex; flex-direction: column; gap: 6px; }
 .chat-prompt { align-self: flex-end; max-width: 90%; padding: 6px 10px; border-radius: 10px; background: var(--stone); color: var(--on-fill); white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -85,11 +93,6 @@ aside.right-panel:has(.menu-pop) { z-index: 25; }   /* a menu or the Settings po
 .strip-dot:hover, .strip-dot:focus-visible { background: var(--ink-2); }
 .strip-dot.marked { width: 14px; height: 14px; border-color: var(--alert); background: var(--alert); }
 .strip-mark { display: block; color: var(--on-alert); font-size: 9px; font-weight: 800; line-height: 10px; text-align: center; }
-.strip-tip { position: absolute; right: calc(100% + 8px); top: -6px; z-index: 6; display: none; width: max-content; max-width: min(260px, calc(var(--right-w, 280px) - 60px)); padding: 6px 8px;
-  border: 1px solid var(--line); border-radius: 8px; background: var(--card); color: var(--ink); box-shadow: 3px 3px 0 var(--shadow-soft); font-size: var(--t-xs); font-weight: 400; text-align: left; white-space: normal; overflow-wrap: anywhere; }
-.strip-dot[data-low] .strip-tip { top: auto; bottom: -6px; }
-.strip-dot:hover .strip-tip, .strip-dot:focus-visible .strip-tip { display: block; }
-.strip-tip-when { display: block; margin-top: 2px; color: var(--ink-2); }
 
 .chat-overlay { grid-column: 1; grid-row: 1 / -1; z-index: 5; position: relative; display: flex; flex-direction: column; min-height: 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px;
   background: var(--card); color: var(--ink); box-shadow: 4px 4px 0 var(--shadow-soft); font-size: var(--t-sm); }
@@ -126,7 +129,7 @@ aside.right-panel:has(.menu-pop) { z-index: 25; }   /* a menu or the Settings po
 .ov-hint, .ov-empty { margin: 0; color: var(--ink-2); font-size: var(--t-xs); }
 .ov-chats-sec { flex: 1; min-height: 60px; margin-top: 10px; overflow: hidden auto; }
 
-/* ── #wi247 C7: the input pane under its drag line, the bottom bar, the Settings popover, a reply's note link ── */
+/* ── #wi247 C7: the input pane under its drag line, the bottom bar, the Settings page, a reply's note link ── */
 .plan-status { margin-right: .5em; }   /* C4 review: the status word kept a gap before the entry's text ("completed Log the findings") */
 
 /* the drag line above the message box: a horizontal separator (app.js moves it, --chat-input-h); only a 2px accent line shows, on hover, focus and drag, as the other splitters */
@@ -166,14 +169,24 @@ body.is-splitting-rows { cursor: row-resize; user-select: none; }
 .chat-bar > * { position: relative; }
 /* the bars between the items: each item's own, 3px to its left; on the first item of a wrapped line it falls outside the bar and the bar's overflow clips it, so none dangles */
 .chat-bar > * + *::before { content: ""; position: absolute; left: -3.5px; top: 18%; bottom: 18%; border-left: 1px solid var(--ink-2); }
-.chat-bar > .chat-unsandboxed::before, .chat-bar > .chat-sandbox::before { content: none; }   /* a badge and the sandbox's status line are not items of the row */
+/* #wi255 1.1: the options slide up out of the Settings label on hover and down when the pointer leaves (no transform: a menu's fixed backdrop inside must stay fixed to the window) */
+.chat-bar-dock { position: relative; display: flex; flex-direction: column; min-width: 0; }
+/* #wi255 1.17: open (ChatBottomBar: the pointer came, it closes 300 ms after it left), the dock's pointer area reaches past it, so a slightly missed pointer keeps the tray up */
+.chat-bar-dock.open::before { content: ""; position: absolute; inset: -16px -16px -8px; }
+.chat-bar-tray, .chat-bar-foot { position: relative; }   /* above that margin, so their buttons take the clicks */
+.chat-bar-tray { max-height: 0; opacity: 0; overflow: hidden; visibility: hidden; transition: max-height .2s ease, opacity .2s ease, visibility 0s linear .2s; }
+.chat-bar-dock.open .chat-bar-tray, .chat-bar-dock:focus-within .chat-bar-tray, .chat-bar-dock:has(.menu-pop) .chat-bar-tray {
+  max-height: 12em; opacity: 1; visibility: visible; transition: max-height .2s ease, opacity .2s ease, visibility 0s; }
+.chat-bar-foot { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; min-width: 0; font-size: var(--t-xs); }
+.chat-bar-foot .chat-settings-btn { padding: 0 4px; color: var(--ink-2); }
+.chat-bar-foot .chat-sandbox { flex: 1 1 auto; }
 .chat-unsandboxed { padding: 0 6px; border: 1px solid var(--alert); border-radius: 6px; color: var(--alert); font-weight: 700; font-size: var(--t-xs); letter-spacing: .02em; }
 .chat-sandbox { flex: 1 1 100%; min-width: 0; color: var(--ink-2); font-size: var(--t-xs); overflow-wrap: anywhere; }   /* the sandbox's state, under the buttons (the app starts it when the project opens) */
 .chat-sandbox.problem { color: var(--alert); }
 .chat-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 
-/* the Settings popover: placed by app.js (rtm.place) beside its button, never clipped by the panel */
-.chat-settings-pop { width: min(360px, calc(100vw - 16px)); max-height: min(85vh, 780px); white-space: normal; }
+/* #wi255 1.16: the chat settings, a page in a pane (ChatSettingsPage) */
+.chat-settings-page .chat-settings { max-width: 560px; }
 .chat-settings { display: flex; flex-direction: column; gap: 10px; padding: 4px 6px; font-size: var(--t-sm); }
 .chat-settings h3, .chat-settings legend { margin: 0 0 4px; padding: 0; font-size: var(--t-sm); font-weight: 700; }
 .chat-set-group { margin: 0; padding: 0 0 8px; border: 0; border-bottom: 1px solid var(--line-soft); }

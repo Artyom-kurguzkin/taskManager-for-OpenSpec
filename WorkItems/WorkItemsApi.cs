@@ -251,7 +251,7 @@ public static partial class WorkItemsApi
 
     /// <summary>The events of the change folder <paramref name="dir"/> read from its events.log now, as <see cref="ReadEvents"/> lists them (what the host's persisted index keeps, #wi254 C8).</summary>
     public static IReadOnlyList<WorkItemEvent> EventsAt(string dir) =>
-        [.. Infrastructure.EventLog.Read(dir).Where(e => e.Kind is not ("agent-stamped" or "imported"))];   // the stamp every agent call writes is bookkeeping for replay, not a step of the work: the worklog never listed it
+        [.. Infrastructure.EventLog.Read(dir).Where(e => e.Kind is not ("agent-stamped" or "imported" or "sync"))];   // the stamp every agent call writes is bookkeeping for replay, not a step of the work: the worklog never listed it; "sync" lines (older versions logged the sync's steps there, #wi251) are technical, not events of the item
 
     /// <summary>The description (proposal body) of the change folder <paramref name="dir"/> read now; "" when it has no proposal.md (what the host's persisted index keeps and searches, #wi254 C8).</summary>
     public static string DescriptionAt(string dir) =>

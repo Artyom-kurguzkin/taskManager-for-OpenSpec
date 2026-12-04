@@ -24,7 +24,12 @@ public sealed record AppSettings(
     int? MenuWidth = null,         // the expanded side menu's width in px, as dragged; null = the default; read clamped to PanelWidths' limits
     int? RightPanelWidth = null,   // the right panel's width in px, the same
     List<string>? ChatKinds = null,    // #wi247 C6: the chat overlay's event-type filter (PromptFinder kinds); null = every kind
-    int? ChatOverlaySplit = null);     // the chat overlay's divider: the height of its prompts list in px; null = the default
+    int? ChatOverlaySplit = null,      // the chat overlay's divider: the height of its prompts list in px; null = the default
+    List<string>? RightMenuSections = null,   // #wi255 1.3: the side menu's sections (MenuSectionHead's Sec) the user dragged to the right menu; null = every section on the left
+    List<SavedPane>? PaneLayout = null);      // #wi255 1.2: the window's panes left to right (kind and width); null = one browser view
+
+/// <summary>A pane of the saved layout (#wi255 1.2): "browser" or "chat", and its width in px as dragged (null: an equal share).</summary>
+public sealed record SavedPane(string Kind, double? Width = null);
 
 /// <summary>The widths the user can drag the side menu and the right panel to (#wi239), in px.</summary>
 public static class PanelWidths
@@ -250,7 +255,7 @@ public sealed class SettingsStore
     public void Update(Func<AppSettings, AppSettings> change) => Apply(change, log: true);
 
     // What the log says of a change of the settings (#wi178: one ui line per user action): the settings the user chose. Which tabs are open, the last repository, the boards' arrangements (written by SaveBoard) and the menu's folds are no news.
-    private static readonly System.Reflection.PropertyInfo[] Logged = [.. typeof(AppSettings).GetProperties().Where(p => p.Name is not ("LastRepo" or "OpenRepos" or "Boards" or "OpenMenuSections" or "CollapsedProjects"))];
+    private static readonly System.Reflection.PropertyInfo[] Logged = [.. typeof(AppSettings).GetProperties().Where(p => p.Name is not ("LastRepo" or "OpenRepos" or "Boards" or "OpenMenuSections" or "CollapsedProjects" or "RightMenuSections" or "PaneLayout"))];
 
     private void Apply(Func<AppSettings, AppSettings> change, bool log)
     {
@@ -551,6 +556,21 @@ public sealed class SettingsStore
     public void ToggleProjectHidden(string repo) => Update(s => s with { HiddenProjects = Toggle(s.HiddenProjects, Key(repo)) });
     public bool MenuSectionOpen(string section) => Current.OpenMenuSections?.Contains(section) ?? false;
     public void ToggleMenuSection(string section) => Update(s => s with { OpenMenuSections = Toggle(s.OpenMenuSections, section) });
+    /// <summary>#wi255 1.2: the window's panes as they are now; one browser view is the default and saves nothing.</summary>
+    public void SavePaneLayout(IReadOnlyList<SavedPane> panes)
+    {
+        List<SavedPane>? layout = panes.Count == 1 && panes[0].Kind != Panes.ChatKind ? null : [.. panes];
+        if ((Current.PaneLayout ?? []).SequenceEqual(layout ?? [])) return;
+        Update(s => s with { PaneLayout = layout });
+    }
+    /// <summary>#wi255 1.3: the section sits in the right menu (dragged there); otherwise in the left one.</summary>
+    public bool MenuSectionOnRight(string section) => Current.RightMenuSections?.Contains(section) ?? false;
+    /// <summary>Puts the section in the right menu or back in the left one (a drop on that menu); nothing changes when it is there already.</summary>
+    public void SetMenuSectionSide(string section, bool right)
+    {
+        if (MenuSectionOnRight(section) == right) return;
+        Update(s => s with { RightMenuSections = Normalise(Toggle(s.RightMenuSections, section)) });
+    }
     public void ToggleProjectCollapsed(string repo) => Update(s => s with { CollapsedProjects = Toggle(s.CollapsedProjects, Key(repo)) });
     /// <summary>The repository-relative folder that holds plans, as it is written into the agent guide (forward slashes, no trailing slash).</summary>
     public const string DefaultPlansDir = "DevResources/plans";

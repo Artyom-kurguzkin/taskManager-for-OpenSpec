@@ -4,15 +4,18 @@
 <Menu Label="@Label" Class="@Class" OpenAtOnce="OpenAtOnce" OnClosed="OnClosed">
     <Activator><button type="button" class="@ButtonClass" data-sk="@(Boxed ? "" : null)" aria-label="@Label">@ButtonText</button></Activator>
     <Items>
-        <input class="menu-filter" placeholder="@Placeholder" aria-label="@Placeholder" @bind="filter" @bind:event="oninput" @onkeydown="OnKey" />
-        @foreach (TItem item in Items.Where(Matches))
-        {
-            <MenuItem OnClick="() => Pick(item)">@ItemTemplate(item)</MenuItem>
-        }
-        @if (OnTyped.HasDelegate && Typed is string typed && !Items.Any(i => Text(i).Any(f => f.Equals(typed, StringComparison.OrdinalIgnoreCase))))
-        {
-            <MenuItem OnClick="() => Add(typed)">+ add “@typed”</MenuItem>
-        }
+        <input class="menu-filter" placeholder="@Placeholder" aria-label="@Placeholder" @bind="filter" @bind:event="oninput" @onkeydown="OnKey" @onkeydown:stopPropagation="true" />
+        @* drawn anew for each filter text, so the list's items register in the order they are shown (#wi255 1.17) *@
+        <div class="menu-items" @key="filter">
+            @foreach (TItem item in Items.Where(Matches))
+            {
+                <MenuItem OnClick="() => Pick(item)">@ItemTemplate(item)</MenuItem>
+            }
+            @if (OnTyped.HasDelegate && Typed is string typed && !Items.Any(i => Text(i).Any(f => f.Equals(typed, StringComparison.OrdinalIgnoreCase))))
+            {
+                <MenuItem OnClick="() => Add(typed)">+ add “@typed”</MenuItem>
+            }
+        </div>
     </Items>
 </Menu>
 

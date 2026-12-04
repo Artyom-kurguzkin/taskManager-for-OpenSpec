@@ -36,8 +36,10 @@ internal static class GitCli
         {
             WorkingDirectory = root, RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, CreateNoWindow = true,
             StandardOutputEncoding = System.Text.Encoding.UTF8,      // file contents (git show) are UTF-8: the system code page would turn every non-ASCII character into another one when a merge writes them back
+            StandardErrorEncoding = System.Text.Encoding.UTF8,
         };
-        foreach (string a in args) psi.ArgumentList.Add(a);
+        // #wi217: subjects and authors as UTF-8 whatever the repository's config says, and paths unquoted (octal escapes otherwise): read as UTF-8 above, never "fileâ€¦"
+        foreach (string a in (string[])["-c", "core.quotepath=off", "-c", "i18n.logOutputEncoding=utf-8", .. args]) psi.ArgumentList.Add(a);
         try
         {
             using Process p = Process.Start(psi)!;

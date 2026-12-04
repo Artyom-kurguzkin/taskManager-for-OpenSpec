@@ -82,14 +82,15 @@ public sealed class FindingPromptsTests : IDisposable
         {
             IElement dot = dots[i];
             Assert.Equal("button", dot.TagName.ToLowerInvariant());   // reachable by Tab, Enter jumps
-            IElement tip = panel.Find("#" + dot.GetAttribute("aria-describedby"));
-            Assert.Equal("tooltip", tip.GetAttribute("role"));
+            string hint = dot.GetAttribute("data-hint")!;   // #wi255 1.18: no tooltip; the window bar shows the hint on hover or focus
             string when = PromptFinder.When(chat.Turns[i].At);
-            Assert.Contains(when, tip.TextContent);
-            Assert.Contains(prompts[i][..Math.Min(200, prompts[i].Length)], tip.TextContent);
+            Assert.StartsWith(when, hint);
+            Assert.Contains(prompts[i][..Math.Min(40, prompts[i].Length)], hint);
+            Assert.True(hint.Length <= 100, hint);   // one line of the bar
             Assert.Contains(prompts[i][..Math.Min(200, prompts[i].Length)], dot.GetAttribute("aria-label"));   // the prompt is its accessible name
         }
-        Assert.DoesNotContain(longPrompt[..201], panel.Find("#" + dots[1].GetAttribute("aria-describedby")).TextContent);   // the first 200 characters only
+        Assert.EndsWith("…", dots[1].GetAttribute("data-hint"));   // a long prompt is cut to fit
+        Assert.Empty(panel.FindAll("[role=tooltip]"));
         // placed at its proportional position until chat.js measures the column
         Assert.Equal(["top:0%", "top:33.3%", "top:66.7%"], dots.Select(d => d.GetAttribute("style")!.Replace(" ", "").TrimEnd(';')));
 
@@ -223,7 +224,7 @@ public sealed class FindingPromptsTests : IDisposable
         Assert.Equal(["the older chat about the readme"], PromptsShown(panel));
         Assert.Single(panel.FindAll(".chat-turns .bubble.ev-board"));   // the subtask it added (#wi248: an agent no longer creates items)
         Assert.Contains(FakeAcpAgent.All.Note("the older chat about the readme"), panel.Find(".chat-turns .bubble.ev-note").TextContent);
-        Assert.Single(panel.FindAll(".chat-turns .bubble.ev-decision"));   // the note is looked up: a decision
+        panel.WaitForAssertion(() => Assert.Single(panel.FindAll(".chat-turns .bubble.ev-decision")), Wait);   // the note is looked up: a decision (once the notes index has the note written just before)
         IElement tool = Assert.Single(panel.FindAll(".chat-turns .bubble.tool"));   // written twice, shown once
         Assert.Contains("completed", tool.TextContent);
         Assert.Contains("Answered: Allow once", panel.Find(".chat-turns .bubble.perm").TextContent);
@@ -357,10 +358,11 @@ public sealed class FindingPromptsTests : IDisposable
         IRenderedComponent<TaskManager.Components.Layout.MainLayout> layout = ctx.Render<TaskManager.Components.Layout.MainLayout>(p => p.Add(c => c.Body, b => b.AddContent(0, "page")));
         layout.WaitForAssertion(() => Assert.True(ctx.Services.GetRequiredService<UiService>().NarrowWindow), Wait);   // the layout was told: the test is in the narrow case
 
-        await layout.InvokeAsync(() => layout.Instance.ToggleRightPanel());   // Ctrl+Shift+.
+        await layout.InvokeAsync(() => layout.Instance.OpenPalette());   // Alt+\, Chat (#wi255 1.2: the chat is a pane beside the tracked one; 1.16: Ctrl+Shift+> is the right menu's)
+        await layout.InvokeAsync(() => layout.FindAll(".palette [role=option]").Single(o => o.TextContent.Contains("Chat")).Click());
 
-        Assert.NotNull(layout.Find("aside.right-panel > .chat"));   // the panel is built, not hidden by the CSS or left out
-        await layout.InvokeAsync(() => layout.Instance.ToggleRightPanel());
-        Assert.Empty(layout.FindAll("aside.right-panel"));
+        Assert.NotNull(layout.Find("main.panes > section.pane.active .chat"));   // the pane is built and tracked, not hidden by the CSS or left out
+        await layout.InvokeAsync(() => layout.Instance.ClosePane());   // Ctrl+W on the tracked chat pane: it closes
+        Assert.Empty(layout.FindAll(".chat"));
     }
 }

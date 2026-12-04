@@ -1,0 +1,424 @@
+using AngleSharp.Dom;
+using Bunit;
+using Microsoft.AspNetCore.Components;
+using Microsoft.Extensions.DependencyInjection;
+using OpenSpecStore;
+using Radzen;
+using TaskManager.Agents;
+using TaskManager.AppState;
+using TaskManager.Components.Layout;
+using TaskManager.Tests.Fakes;
+
+namespace TaskManager.Tests;
+
+/// <summary>
+/// #wi255 1.2: the window's panes. The command palette (Alt+\) opens a browser view or a chat as a NEW pane beside the one the side menu tracks (the yellow dot); Ctrl+Alt+Left/Right
+/// swaps the tracked pane with its neighbour, Ctrl+Shift+Left/Right moves the tracking; every chat pane has its own chat; the layout is kept in the user settings; with a chat pane
+/// tracked, the left menu holds the prompts filter. The browser panes show an address no page has ("Page not found"), so no board is drawn.
+/// </summary>
+public sealed class OpeningPanesTests : IDisposable
+{
+    private static readonly TimeSpan Wait = TimeSpan.FromSeconds(20);
+    private readonly DemoRepo repo = new();
+    private readonly string temp = Directory.CreateTempSubdirectory("rtm-panes-").FullName;
+    private readonly ChatStore store;
+    private string SettingsFile => Path.Combine(temp, "settings.json");
+
+    public OpeningPanesTests() => store = new ChatStore(new BoardStorageSettings(Path.Combine(temp, "data"), StorageProviders.Builtin)) { Secrets = () => [] };
+
+    private readonly List<FakeAcpAgent> others = [];
+
+    private FakeAcpAgent Another()
+    {
+        FakeAcpAgent agent = new("reply");
+        lock (others) others.Add(agent);
+        return agent;
+    }
+
+    public void Dispose()
+    {
+        foreach (FakeAcpAgent agent in others) agent.DisposeAsync().AsTask().Wait(Wait);
+        repo.Dispose();
+        try { Directory.Delete(temp, true); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+    }
+
+    /// <summary>A window: the layout's services, the window's chat and one more chat for each further chat pane.</summary>
+    private BunitContext NewContext(IAgentLauncher agent, ChatSession chat)
+    {
+        BunitContext ctx = new();
+        ctx.JSInterop.Mode = JSRuntimeMode.Loose;
+        ctx.Services.AddSingleton(new UiService { ToastLifetime = Timeout.InfiniteTimeSpan });
+        ctx.Services.AddRadzenComponents();
+        ctx.Services.AddSingleton(new SettingsStore(SettingsFile));
+        ctx.Services.AddSingleton<Workspace>();
+        ctx.Services.AddSingleton(chat);
+        ctx.Services.AddSingleton(store);
+        ctx.Services.AddSingleton(new ChatSessions(chat, () => new ChatSession(Another(), store: store)));   // a fake agent serves one chat: each further chat pane has its own
+        Workspace workspace = ctx.Services.GetRequiredService<Workspace>();
+        Assert.True(workspace.Open(repo.Path).Success);
+        Assert.True(workspace.Opened.Wait(Wait), "opening did not finish on the pool");
+        ctx.Services.GetRequiredService<NavigationManager>().NavigateTo("nowhere");   // the browser panes show "Page not found": no board to draw
+        return ctx;
+    }
+
+    private static IRenderedComponent<MainLayout> Layout(BunitContext ctx) => ctx.Render<MainLayout>(p => p.Add(c => c.Body, b => b.AddContent(0, "page")));
+
+    private static Panes PanesOf(BunitContext ctx) => ctx.Services.GetRequiredService<UiService>().Panes;
+
+    /// <summary>The panes as drawn, left to right: "chat" or "browser", with a star on the one the dot marks.</summary>
+    private static string[] Drawn(IRenderedComponent<MainLayout> layout) =>
+        [.. layout.FindAll("main.panes > section.pane").Select(p => (p.QuerySelector(".chat") is null ? "browser" : "chat") + (p.QuerySelector(".pane-dot") is null ? "" : "*"))];
+
+    private static async Task Pick(IRenderedComponent<MainLayout> layout, string label)
+    {
+        await layout.InvokeAsync(() => layout.Instance.OpenPalette());   // Alt+\
+        await layout.InvokeAsync(() => layout.FindAll(".palette [role=option]").Single(o => o.TextContent.Contains(label)).Click());
+    }
+
+    [Fact(DisplayName = "Alt+\\ opens the command palette: Browser view, Search (not yet), Chat; a pick opens a new pane beside the tracked one")]
+    public async Task PaletteOpensANewPaneBesideTheTrackedOne()
+    {
+        await using FakeAcpAgent agent = new("reply");
+        await using ChatSession chat = new(agent, store: store);
+        await using BunitContext ctx = NewContext(agent, chat);
+        IRenderedComponent<MainLayout> layout = Layout(ctx);
+
+        await layout.InvokeAsync(() => layout.Instance.OpenPalette());
+        IReadOnlyList<IElement> options = layout.FindAll(".palette [role=option]");
+        Assert.Equal(["Browser view", "Search", "Chat"], options.Select(o => o.QuerySelector(".pal-name")!.TextContent.Trim()));
+        Assert.True(options[1].HasAttribute("disabled"));   // a placeholder
+        Assert.Contains("not yet", options[1].TextContent);
+        await layout.InvokeAsync(() => layout.Find(".palette").KeyDown("Escape"));
+        Assert.Empty(layout.FindAll(".palette"));
+        Assert.Single(PanesOf(ctx).All);   // Esc opens nothing
+
+        await Pick(layout, "Chat");
+        Assert.Equal(["browser", "chat*"], Drawn(layout));   // beside the tracked pane, and tracked
+        await layout.InvokeAsync(() => layout.Instance.TrackPane(-1));   // Ctrl+Shift+Left
+        Assert.Equal(["browser*", "chat"], Drawn(layout));
+        await Pick(layout, "Browser view");
+        Assert.Equal(["browser", "browser*", "chat"], Drawn(layout));   // a NEW pane right of the tracked one, not at the end
+        await Pick(layout, "Chat");
+        Assert.Equal(["browser", "browser", "chat*", "chat"], Drawn(layout));   // any number side by side
+        Assert.Empty(layout.FindAll(".palette"));
+    }
+
+    /// <summary>The palette's option that holds the keyboard focus: the roving one (tabindex 0), which rtm.focusFirst focuses in the window.</summary>
+    private static string Focused(IRenderedComponent<MainLayout> layout) =>
+        layout.FindAll(".palette [role=option][tabindex='0']").Single().QuerySelector(".pal-name")!.TextContent.Trim();
+
+    [Fact(DisplayName = "The command palette opens with its first option focused; Up/Down and Tab move over the disabled Search, Enter picks, Esc closes and gives the focus back")]
+    public async Task PaletteByKeyboard()
+    {
+        await using FakeAcpAgent agent = new("reply");
+        await using ChatSession chat = new(agent, store: store);
+        await using BunitContext ctx = NewContext(agent, chat);
+        IRenderedComponent<MainLayout> layout = Layout(ctx);
+
+        await layout.InvokeAsync(() => layout.Instance.OpenPalette());   // Alt+        Assert.Equal("Browser view", Focused(layout));
+        Assert.Contains(ctx.JSInterop.Invocations, i => i.Identifier == "rtm.focusFirst");   // the window's focus goes there too
+        Assert.Equal("-1", layout.Find(".palette [role=option][disabled]").GetAttribute("tabindex"));
+
+        async Task Key(string key, bool shift = false) =>
+            await layout.InvokeAsync(() => layout.Find(".palette [role=option][tabindex='0']").KeyDown(new Microsoft.AspNetCore.Components.Web.KeyboardEventArgs { Key = key, ShiftKey = shift }));
+        await Key("ArrowDown");
+        Assert.Equal("Chat", Focused(layout));   // Search (not yet) is skipped
+        await Key("ArrowDown");
+        Assert.Equal("Browser view", Focused(layout));   // wraps
+        await Key("ArrowUp");
+        Assert.Equal("Chat", Focused(layout));
+        await Key("Tab");
+        Assert.Equal("Browser view", Focused(layout));
+        await Key("Tab", shift: true);
+        Assert.Equal("Chat", Focused(layout));
+        await Key("Enter");
+        Assert.Empty(layout.FindAll(".palette"));
+        Assert.Equal(["browser", "chat*"], Drawn(layout));   // Enter picked Chat
+
+        await layout.InvokeAsync(() => layout.Instance.OpenPalette());
+        Assert.Equal("Browser view", Focused(layout));   // first again on every open
+        await Key("Escape");
+        Assert.Empty(layout.FindAll(".palette"));
+        Assert.Equal(2, PanesOf(ctx).All.Count);   // Esc opens nothing
+        Assert.Contains(ctx.JSInterop.Invocations, i => i.Identifier == "rtm.focusBack");   // the focus goes back where it was
+    }
+
+    [Fact(DisplayName = "Ctrl+Alt+Left/Right swaps the tracked pane with its neighbour; a click or Ctrl+Shift+Left/Right moves the yellow dot")]
+    public async Task SwapAndTrack()
+    {
+        await using FakeAcpAgent agent = new("reply");
+        await using ChatSession chat = new(agent, store: store);
+        await using BunitContext ctx = NewContext(agent, chat);
+        IRenderedComponent<MainLayout> layout = Layout(ctx);
+        await Pick(layout, "Chat");
+        await Pick(layout, "Browser view");
+        Assert.Equal(["browser", "chat", "browser*"], Drawn(layout));
+
+        await layout.InvokeAsync(() => layout.Instance.SwapPane(-1));   // Ctrl+Alt+Left: the tracked pane trades places with its left neighbour, the dot goes with it
+        Assert.Equal(["browser", "browser*", "chat"], Drawn(layout));
+        await layout.InvokeAsync(() => layout.Instance.SwapPane(-1));
+        Assert.Equal(["browser*", "browser", "chat"], Drawn(layout));
+        await layout.InvokeAsync(() => layout.Instance.SwapPane(-1));   // at the edge: nothing moves (no wrap, no stacking)
+        Assert.Equal(["browser*", "browser", "chat"], Drawn(layout));
+
+        await layout.InvokeAsync(() => layout.Instance.TrackPane(1));   // Ctrl+Shift+Right
+        await layout.InvokeAsync(() => layout.Instance.TrackPane(1));
+        Assert.Equal(["browser", "browser", "chat*"], Drawn(layout));
+        await layout.InvokeAsync(() => layout.Instance.TrackPane(1));   // at the edge
+        Assert.Equal(["browser", "browser", "chat*"], Drawn(layout));
+        await layout.InvokeAsync(() => layout.FindAll("main.panes > section.pane")[0].PointerDown());   // a click on a pane
+        Assert.Equal(["browser*", "browser", "chat"], Drawn(layout));
+        Assert.Single(layout.FindAll(".pane-dot"));
+    }
+
+    [Fact(DisplayName = "Each chat pane has its own chat: a prompt in one is not in the other")]
+    public async Task ChatPanesAreIndependent()
+    {
+        await using FakeAcpAgent agent = new("reply");
+        await using ChatSession chat = new(agent, store: store);
+        await using BunitContext ctx = NewContext(agent, chat);
+        IRenderedComponent<MainLayout> layout = Layout(ctx);
+        await Pick(layout, "Chat");
+        await Pick(layout, "Chat");
+        ChatSessions sessions = ctx.Services.GetRequiredService<ChatSessions>();
+        Pane[] chats = [.. PanesOf(ctx).All.Where(p => p.IsChat)];
+        Assert.Equal(2, chats.Length);
+        ChatSession first = sessions.For(chats[0]), second = sessions.For(chats[1]);
+        Assert.NotSame(first, second);
+        Assert.Same(first, sessions.For(chats[0]));   // the pane keeps its chat
+
+        await first.SendAsync("only in the first pane", repo.Path).WaitAsync(Wait);
+        layout.WaitForAssertion(() => Assert.Contains("only in the first pane", layout.FindAll("main.panes > section.pane")[1].TextContent), Wait);
+        Assert.DoesNotContain("only in the first pane", layout.FindAll("main.panes > section.pane")[2].TextContent);
+        Assert.Empty(second.Turns);
+
+        // a closed chat pane gives its chat up; a new one starts empty
+        await layout.InvokeAsync(() => layout.Instance.ClosePane());   // the tracked one: the second chat
+        Assert.Single(PanesOf(ctx).All, p => p.IsChat);
+        Assert.Same(first, sessions.For(chats[0]));
+    }
+
+    [Fact(DisplayName = "The pane layout (kinds, order, widths) is saved in the user settings and restored at start")]
+    public async Task LayoutIsSavedAndRestored()
+    {
+        await using FakeAcpAgent agent = new("reply");
+        await using (ChatSession chat = new(agent, store: store))
+        await using (BunitContext ctx = NewContext(agent, chat))
+        {
+            IRenderedComponent<MainLayout> layout = Layout(ctx);
+            await Pick(layout, "Chat");
+            await Pick(layout, "Browser view");
+            await layout.InvokeAsync(() => layout.Instance.SwapPane(-1));   // browser, browser, chat
+            await layout.InvokeAsync(() => layout.Instance.PaneWidthsChanged([300, 500, 400]));   // a drag of a splitter ended (app.js)
+            Assert.Contains("--cols:", layout.Find("main.panes").GetAttribute("style"));
+            SettingsStore settings = ctx.Services.GetRequiredService<SettingsStore>();
+            Assert.Equal(["browser", "browser", "chat"], settings.Current.PaneLayout!.Select(p => p.Kind));
+            Assert.Equal([300d, 500d, 400d], settings.Current.PaneLayout!.Select(p => p.Width ?? 0));
+            settings.Flush();
+        }
+
+        await using ChatSession again = new(agent, store: store);
+        await using BunitContext next = NewContext(agent, again);
+        IRenderedComponent<MainLayout> restored = Layout(next);
+        Assert.Equal(["browser*", "browser", "chat"], Drawn(restored));   // the first pane follows the window's address and is the tracked one
+        string style = restored.Find("main.panes").GetAttribute("style") ?? "";
+        Assert.Contains("300.0fr", style);
+        Assert.Contains("500.0fr", style);
+        Assert.Contains("400.0fr", style);
+    }
+
+    /// <summary>The widths the panes hold now, left to right (0: an equal share), as the layout is saved.</summary>
+    private static double[] Widths(BunitContext ctx) => [.. PanesOf(ctx).All.Select(p => p.Width ?? 0)];
+
+    /// <summary>Three panes (browser, browser, chat) with the widths 300, 500, 400 as if dragged; the chat, the last, is tracked.</summary>
+    private static async Task<IRenderedComponent<MainLayout>> ThreeSized(BunitContext ctx)
+    {
+        IRenderedComponent<MainLayout> layout = Layout(ctx);
+        await Pick(layout, "Browser view");
+        await Pick(layout, "Chat");
+        await layout.InvokeAsync(() => layout.Instance.PaneWidthsChanged([300, 500, 400]));
+        return layout;
+    }
+
+    [Fact(DisplayName = "Opening a pane keeps the widths the other panes have")]
+    public async Task OpeningKeepsTheOtherWidths()
+    {
+        await using FakeAcpAgent agent = new("reply");
+        await using ChatSession chat = new(agent, store: store);
+        await using BunitContext ctx = NewContext(agent, chat);
+        IRenderedComponent<MainLayout> layout = Layout(ctx);
+        await Pick(layout, "Browser view");
+        await layout.InvokeAsync(() => layout.Instance.PaneWidthsChanged([300, 500]));
+        await layout.InvokeAsync(() => layout.Instance.TrackPane(-1));   // the first is tracked
+        await Pick(layout, "Chat");   // a new pane between the two
+
+        Assert.Equal(3, PanesOf(ctx).All.Count);
+        Assert.Equal(500, Widths(ctx)[2]);   // the pane that was not the tracked one is as wide as it was
+        Assert.Contains("500.0fr", layout.Find("main.panes").GetAttribute("style") ?? "");
+    }
+
+    [Fact(DisplayName = "A new pane takes half of the width of the tracked pane it opens beside")]
+    public async Task NewPaneTakesHalfOfTheTracked()
+    {
+        await using FakeAcpAgent agent = new("reply");
+        await using ChatSession chat = new(agent, store: store);
+        await using BunitContext ctx = NewContext(agent, chat);
+        IRenderedComponent<MainLayout> layout = await ThreeSized(ctx);   // 300, 500, 400; the chat tracked
+        await layout.InvokeAsync(() => layout.Instance.TrackPane(-1));   // the second, 500, tracked
+        await Pick(layout, "Browser view");
+
+        Assert.Equal([300d, 250d, 250d, 400d], Widths(ctx));   // its 500 is shared by it and the new pane right of it
+        Assert.Equal([300d, 250d, 250d, 400d], SettingsWidths(ctx));
+    }
+
+    private static double[] SettingsWidths(BunitContext ctx) => [.. ctx.Services.GetRequiredService<SettingsStore>().Current.PaneLayout!.Select(p => p.Width ?? 0)];
+
+    [Fact(DisplayName = "A pane that leaves the screen keeps its last width in the layout and gets it back when shown again")]
+    public async Task HiddenPaneKeepsItsWidth()
+    {
+        await using FakeAcpAgent agent = new("reply");
+        await using ChatSession chat = new(agent, store: store);
+        await using BunitContext ctx = NewContext(agent, chat);
+        IRenderedComponent<MainLayout> layout = await ThreeSized(ctx);   // 300, 500, 400; the chat tracked
+
+        await layout.InvokeAsync(() => layout.Instance.FitChanged(2));   // only two fit: the first goes to the tab strip
+        Assert.Equal(2, layout.FindAll("main.panes > section.pane").Count);
+        await layout.InvokeAsync(() => layout.Instance.PaneWidthsChanged([450, 450]));   // a drag of the two shown
+        Assert.Equal([300d, 450d, 450d], Widths(ctx));   // the hidden one is not forgotten
+        Assert.Equal([300d, 450d, 450d], SettingsWidths(ctx));
+
+        await Pick(layout, "Browser view");   // a pane opened while the first is in the tab strip does not reset it
+        Assert.Equal([300d, 450d, 225d, 225d], Widths(ctx));
+
+        await layout.InvokeAsync(() => layout.Instance.FitChanged(4));
+        Assert.Equal(4, layout.FindAll("main.panes > section.pane").Count);
+        string style = layout.Find("main.panes").GetAttribute("style") ?? "";
+        Assert.Contains("300.0fr", style);   // back with the width it had
+    }
+
+    [Fact(DisplayName = "Closing a pane gives its width to its left neighbour")]
+    public async Task ClosingGivesTheWidthToTheLeftNeighbour()
+    {
+        await using FakeAcpAgent agent = new("reply");
+        await using ChatSession chat = new(agent, store: store);
+        await using BunitContext ctx = NewContext(agent, chat);
+        IRenderedComponent<MainLayout> layout = await ThreeSized(ctx);   // 300, 500, 400; the chat tracked
+        await layout.InvokeAsync(() => layout.Instance.TrackPane(-1));   // the middle one
+        await layout.InvokeAsync(() => layout.Instance.ClosePane());
+
+        Assert.Equal(2, PanesOf(ctx).All.Count);
+        Assert.Equal([800d, 400d], Widths(ctx));   // 300 + 500 to the left neighbour
+    }
+
+    [Fact(DisplayName = "With a chat pane tracked the left menu holds the prompts filter as a section; the pane's strip opens it there")]
+    public async Task PromptsFilterInTheLeftMenu()
+    {
+        await using FakeAcpAgent agent = new("reply");
+        await using ChatSession chat = new(agent, store: store);
+        await using BunitContext ctx = NewContext(agent, chat);
+        UiService ui = ctx.Services.GetRequiredService<UiService>();
+        IRenderedComponent<MainLayout> layout = Layout(ctx);
+        await layout.InvokeAsync(() => ui.ToggleMenuExpanded());
+        layout.WaitForAssertion(() => Assert.NotEmpty(layout.FindAll("nav.side.expanded")), Wait);
+        Assert.Empty(layout.FindAll(".nav-sec-h[data-sec=prompts]"));   // a browser view tracked: no prompts filter
+
+        await Pick(layout, "Chat");
+        layout.WaitForAssertion(() => Assert.NotNull(layout.Find("nav.side .nav-sec-h[data-sec=prompts]")), Wait);
+        Assert.Empty(layout.FindAll("section.pane .chat-overlay"));   // the pane has no overlay of its own any more
+        Assert.Empty(layout.FindAll("nav.side .chat-overlay"));       // folded until opened
+
+        // the strip's button in the pane opens the section in the menu
+        await layout.InvokeAsync(() => layout.Find("section.pane .strip-open").Click());
+        layout.WaitForAssertion(() => Assert.NotNull(layout.Find("nav.side .chat-overlay .ov-kinds")), Wait);
+        Assert.Empty(layout.FindAll("nav.side .ov-close"));   // a section, not an overlay to close
+
+        // the filter acts on the tracked pane's chat
+        ChatSession tracked = ctx.Services.GetRequiredService<ChatSessions>().For(ui.Panes.Active);
+        await layout.InvokeAsync(() => layout.FindAll("nav.side .ov-kinds button").Single(b => b.TextContent.Trim() == "replies").Click());
+        Assert.Contains("reply", tracked.Finder.Shown);
+
+        await layout.InvokeAsync(() => layout.Instance.TrackPane(-1));
+        layout.WaitForAssertion(() => Assert.Empty(layout.FindAll(".nav-sec-h[data-sec=prompts]")), Wait);
+    }
+
+    [Fact(DisplayName = "The prompts section in the menu is not drawn again when the tracked chat's agent session opens: what it shows (the chat's prompts and stored chats) did not change, and a filter button found before still works")]
+    public async Task PromptsSectionIgnoresTheAgentOpening()
+    {
+        await using FakeAcpAgent agent = new("reply") { StartHold = new(TaskCreationOptions.RunContinuationsAsynchronously) };   // the chat pane opens its agent session ahead: held until the section is drawn
+        await using ChatSession chat = new(agent, store: store);
+        await using BunitContext ctx = NewContext(agent, chat);
+        UiService ui = ctx.Services.GetRequiredService<UiService>();
+        IRenderedComponent<MainLayout> layout = Layout(ctx);
+        await layout.InvokeAsync(() => ui.ToggleMenuExpanded());
+        await Pick(layout, "Chat");
+        await layout.InvokeAsync(() => layout.Find("section.pane .strip-open").Click());
+        layout.WaitForAssertion(() => Assert.NotNull(layout.Find("nav.side .chat-overlay .ov-kinds")), Wait);
+        Assert.Same(chat, ctx.Services.GetRequiredService<ChatSessions>().For(ui.Panes.Active));
+        IRenderedComponent<TaskManager.Components.Chat.ChatOverlay> section = layout.FindComponents<TaskManager.Components.Chat.ChatOverlay>().Single(c => c.Instance.InMenu);
+        (int drawn, AngleSharp.Dom.IElement replies) = await layout.InvokeAsync(() => (section.RenderCount, layout.FindAll("nav.side .ov-kinds button").Single(b => b.TextContent.Trim() == "replies")));
+
+        TaskCompletionSource opened = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        chat.Changed += () => { if (chat.AgentLine is null && agent.Received.Any(m => (string?)m["method"] == "session/new")) opened.TrySetResult(); };
+        agent.StartHold!.SetResult();   // the session opens: the chat says so (the bar's line), its prompts stay as they were
+        await opened.Task.WaitAsync(Wait);
+        await layout.InvokeAsync(() => { });   // what the chat's news posted to the window has run
+
+        Assert.Equal(drawn, section.RenderCount);
+        await layout.InvokeAsync(() => replies.Click());   // the button found before the news: its handler is still the drawn one
+        Assert.Contains("reply", chat.Finder.Shown);
+    }
+
+    [Fact(DisplayName = "Ctrl+Shift+> shows the empty right menu as a drop target and hides it again; it opens no pane")]
+    public async Task CtrlShiftGreaterTogglesTheRightMenu()
+    {
+        await using FakeAcpAgent agent = new("reply");
+        await using ChatSession chat = new(agent, store: store);
+        await using BunitContext ctx = NewContext(agent, chat);
+        UiService ui = ctx.Services.GetRequiredService<UiService>();
+        IRenderedComponent<MainLayout> layout = Layout(ctx);
+        Assert.Empty(layout.FindAll("nav.side-right"));   // no section on the right: hidden
+
+        await layout.InvokeAsync(() => layout.Instance.ToggleRightMenu());   // Ctrl+Shift+>
+        layout.WaitForAssertion(() => Assert.Equal("Drop a section here", layout.Find("nav.side-right .nav-drop-hint").TextContent.Trim()), Wait);
+        Assert.Single(PanesOf(ctx).All);   // no chat pane any more
+        Assert.Empty(layout.FindAll(".chat"));
+
+        // a section dropped on it goes there, and the menu stays
+        await layout.InvokeAsync(() => ui.DragSection("days"));
+        await layout.InvokeAsync(() => layout.Find("nav.side-right").Drop());
+        Assert.True(ctx.Services.GetRequiredService<SettingsStore>().MenuSectionOnRight("days"));
+        layout.WaitForAssertion(() => Assert.NotNull(layout.Find("nav.side-right")), Wait);
+
+        await layout.InvokeAsync(() => layout.Instance.ToggleRightMenu());   // again: hidden
+        layout.WaitForAssertion(() => Assert.Empty(layout.FindAll("nav.side-right")), Wait);
+        await layout.InvokeAsync(() => layout.Instance.ToggleRightMenu());
+        layout.WaitForAssertion(() => Assert.NotNull(layout.Find("nav.side-right")), Wait);
+        Assert.Single(PanesOf(ctx).All);
+    }
+
+    [Fact(DisplayName = "The chat's Settings label opens the chat settings as a page in a pane beside the tracked one, or goes to it when it is open")]
+    public async Task SettingsLabelOpensAPane()
+    {
+        await using FakeAcpAgent agent = new("reply");
+        await using ChatSession chat = new(agent, store: store);
+        await using BunitContext ctx = NewContext(agent, chat);
+        IRenderedComponent<MainLayout> layout = Layout(ctx);
+        await Pick(layout, "Chat");
+        Panes panes = PanesOf(ctx);
+
+        await layout.InvokeAsync(() => layout.Find("section.pane .chat-settings-btn").Click());
+        Assert.Equal(["nowhere", Panes.ChatPath, Panes.ChatSettingsPath], panes.All.Select(p => p.Path));   // beside the tracked chat pane, and tracked
+        Assert.Equal(Panes.ChatSettingsPath, panes.Active.Path);
+        IElement page = layout.Find("main.panes > section.pane.active .chat-settings-page");
+        Assert.NotNull(page.QuerySelector(".chat-settings"));   // the chat's settings: connection, sandbox, board tools, retention
+        Assert.Empty(layout.FindAll(".chat-settings-pop"));     // no popover any more
+        Assert.Empty(layout.FindAll(".menu-backdrop"));
+
+        // already open: the label goes to it, no second one
+        await layout.InvokeAsync(() => layout.Instance.TrackPane(-1));
+        Assert.True(panes.Active.IsChat);
+        await layout.InvokeAsync(() => layout.Find("section.pane.active .chat-settings-btn").Click());
+        Assert.Equal(3, panes.All.Count);
+        Assert.Equal(Panes.ChatSettingsPath, panes.Active.Path);
+    }
+}

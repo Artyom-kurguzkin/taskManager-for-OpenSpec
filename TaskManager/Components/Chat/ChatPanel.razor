@@ -4,23 +4,30 @@
    (C4: bubbles by kind, permissions answered there), with the prompt strip and its overlay beside and over it (C6: PromptFinder says what the column shows, the live chat or a stored
    one). The input pane under its drag line and the bottom bar are ChatInput and ChatBottomBar (C7: Enter sends, Shift+Enter is a newline, Esc cancels a running turn; a permission
    waiting keeps the input taking text, and Enter does not send while the turn runs). *@
+<CascadingValue Value="Chat" IsFixed="true">
 <div class="chat">
     @if (ChatRoot is { } project)
     {
         @* the project the chat is about: it keeps it while the owner browses others, so it is named *@
-        <div class="chat-project muted" title="@project">@System.IO.Path.GetFileName(System.IO.Path.TrimEndingDirectorySeparator(project))</div>
+        <div class="chat-project muted" data-hint="@project">@System.IO.Path.GetFileName(System.IO.Path.TrimEndingDirectorySeparator(project))</div>
     }
     <div class="chat-main">
         @{ IReadOnlyList<ChatSession.Turn> shown = finder.Filter(finder.Source(Chat.Turns)); }
         <ChatStream Turns="shown" Running="Chat.Running" Live="finder.Stored is null" Root="@ChatRoot" EmptyText="@(ChatRoot is not null && finder.Stored is null && Chat.Turns.Count == 0 ? "Type a message and press Enter." : null)" OnAnswer="Answer" OnRetry="Retry" OnLogIn="LogIn" />
-        <PromptStrip Turns="shown" Finder="finder" />
-        <ChatOverlay Finder="finder" Root="@ChatRoot" />
+        <PromptStrip Turns="shown" Finder="finder" InMenu="FinderInMenu" />
+        <ChatOverlay Finder="finder" Root="@ChatRoot" BannersOnly="FinderInMenu" />
     </div>
     <ChatInput Root="@ChatRoot" />
 </div>
+</CascadingValue>
 
 @code {
-    [Inject] private ChatSession Chat { get; set; } = default!;
+    [Inject] private ChatSession WindowChat { get; set; } = default!;
+    /// <summary>#wi255 1.2: the chat pane's own chat (ChatPage); without one, the window's chat. It is cascaded to the input, the bar and the bubbles.</summary>
+    [Parameter] public ChatSession? Session { get; set; }
+    /// <summary>#wi255 1.2: the prompts filter (the overlay) is a section of the left menu: the panel draws only its banners, and the strip's button opens the section.</summary>
+    [Parameter] public bool FinderInMenu { get; set; }
+    private ChatSession Chat => Session ?? WindowChat;
     [Inject] private Workspace Workspace { get; set; } = default!;
     [Inject] private UiService Popups { get; set; } = default!;
     [Inject] private IServiceProvider Services { get; set; } = default!;
@@ -34,7 +41,7 @@
         finder.Open = false;   // the panel opens with its overlay closed, on the chat it showed
         Chat.Changed += OnChanged;
         finder.Changed += OnChanged;
-        Workspace.Changed += OnChanged;   // another project became the active one: an empty chat follows it
+        Workspace.Changed += OnBoardChanged;   // another project became the active one: an empty chat follows it; the caches landed: a stored chat's decisions are looked up again
         if (Launcher is { } launcher)
         {
             launcher.StatusChanged += OnReady;   // the sandbox became ready
@@ -44,6 +51,7 @@
     }
 
     private void OnChanged() => InvokeAsync(() => { OpenAhead(); StateHasChanged(); });
+    private void OnBoardChanged() => InvokeAsync(() => { finder.Reread(); OpenAhead(); StateHasChanged(); });
     private void OnReady() => InvokeAsync(OpenAhead);
 
     /// <summary>
@@ -51,7 +59,10 @@
     /// New chat): browsing, choosing another project's tab, opening its cards or changing items never touch it. An empty chat (nothing sent yet) is the project the owner chose
     /// by its tab (<see cref="Workspace.ViewRoot"/>), so a new chat starts there.
     /// </summary>
-    private string? ChatRoot => Chat.Turns.Count > 0 ? Chat.Project ?? Workspace.ViewRoot : Workspace.ViewRoot;
+    private string? ChatRoot => RootOf(Chat, Workspace);
+
+    /// <summary>The project of <paramref name="chat"/> (see ChatRoot): the left menu's prompts filter lists that project's stored chats.</summary>
+    public static string? RootOf(ChatSession chat, Workspace workspace) => chat.Turns.Count > 0 ? chat.Project ?? workspace.ViewRoot : workspace.ViewRoot;
 
     /// <summary>
     /// The agent's session is opened ahead of the first prompt, as soon as an empty chat's project has its launcher ready (its sandbox ready, or unsandboxed), so model and mode can
@@ -90,7 +101,7 @@
     {
         Chat.Changed -= OnChanged;
         finder.Changed -= OnChanged;
-        Workspace.Changed -= OnChanged;
+        Workspace.Changed -= OnBoardChanged;
         if (Launcher is { } launcher) launcher.StatusChanged -= OnReady;
     }
 }

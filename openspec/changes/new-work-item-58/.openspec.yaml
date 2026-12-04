@@ -4,8 +4,12 @@ created: 2026-12-03
 x-rtm:
   id: 250
   title: rename of a subtask
-  status: Planning
+  status: In Review
   contributors: [Artyom-kurguzkin]
   features: [work-feed]
   label: bug
-  moved: 2026-12-03
+  started: 2026-12-04
+  moved: 2026-12-04
+  tests: [{suite: RenamingAPromotedNoteTests, test: Renaming a note in the note page renames the subtask made from it}, {suite: RenamingAPromotedNoteTests, test: Saving a note's editor with a new title renames the subtask made from it and keeps its tick}, {suite: RenamingAPromotedNoteTests, test: 'Renaming a note nobody promoted, or promoted to nothing, leaves the subtasks alone'}, {suite: RenamingAPromotedNoteTests, test: Editing a subtask's text keeps the agent stamp on its line and its tick}, {suite: RenamingAPromotedNoteTests, test: Renaming a promoted note keeps the agent stamp of its subtask}, {suite: RenamingAPromotedNoteTests, test: Saving a note's editor with the default title and a new text names the subtask after the new first line}, {suite: RenamingAPromotedNoteTests, test: Saving a note's editor with the default title and no text leaves the subtask alone}]
+  agentBy: Claude wi250b
+  agentAt: 2026-12-04T10:57:35

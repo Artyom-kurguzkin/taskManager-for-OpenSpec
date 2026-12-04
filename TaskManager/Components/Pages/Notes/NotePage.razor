@@ -62,7 +62,7 @@
                 {
                     bool picked = note.Commits.Contains(c.Hash);
                     <div class="link hov" data-sk><span class="k">commit</span><span><span class="mono">@c.Hash</span> @c.Subject</span>
-                        @if (picked) { <button class="ic" aria-label="Unlink commit" title="Unlink" @onclick="() => UnlinkCommit(c.Hash)">×</button> }</div>
+                        @if (picked) { <button class="ic" aria-label="Unlink commit" data-hint="Unlink" @onclick="() => UnlinkCommit(c.Hash)">×</button> }</div>
                 }
                 @foreach (string m in note.ManualLinks) { <div class="link"><span class="k">link</span><span>@m</span></div> }
             </div>
@@ -88,7 +88,7 @@
                         else if (IsImage(a) && ImageSrc(a) is string src) { <img class="att-img" src="@src" alt="@System.IO.Path.GetFileName(a)" /> }
                         else if (IsImage(a)) { <span class="muted">@System.IO.Path.GetFileName(a)</span> }
                         else { <button class="att-file" data-sk @onclick="() => OpenFile(a)">@System.IO.Path.GetFileName(a)</button> }
-                        <button class="ic att-x" aria-label="Remove attachment" title="Remove" @onclick="() => RunAttachment(() => NotesApi.RemoveAttachment(Id, a))">×</button>
+                        <button class="ic att-x" aria-label="Remove attachment" data-hint="Remove" @onclick="() => RunAttachment(() => NotesApi.RemoveAttachment(Id, a))">×</button>
                     </div>
                 }
             </div>

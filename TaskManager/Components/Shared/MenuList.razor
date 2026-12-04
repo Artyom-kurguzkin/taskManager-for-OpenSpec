@@ -1,0 +1,109 @@
+@implements IAsyncDisposable
+@inject IJSRuntime Js
+@* #wi255 1.17: the one keyboard mechanism of every popup list (Menu's list, the command palette, the chat's Settings tray). Its MenuItems are a roving focus: the current one has
+   tabindex 0 and the window's focus (rtm.focusFirst), the others -1. It opens on the first enabled item (a "cur" one first); Up/Down (Left/Right when horizontal) and Tab/Shift+Tab
+   move, wrapping over disabled items; Enter on an item picks it (MenuItem); Esc is OnEscape; the focus goes back where it was when the list goes (rtm.focusBack). *@
+<div @ref="el" class="menu-list @Class" role="@(string.IsNullOrEmpty(Role) ? null : Role)" aria-label="@(string.IsNullOrEmpty(Label) ? null : Label)"
+     aria-orientation="@(Horizontal ? "horizontal" : null)" @onkeydown="Key" @onkeydown:stopPropagation="true" @attributes="Attributes">
+    <CascadingValue Value="this" IsFixed="true">@ChildContent</CascadingValue>
+</div>
+
+@code {
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+    [Parameter] public string Class { get; set; } = "";
+    [Parameter] public string Role { get; set; } = "menu";
+    [Parameter] public string Label { get; set; } = "";
+    /// <summary>A row (the chat's Settings tray): Left/Right move instead of Up/Down.</summary>
+    [Parameter] public bool Horizontal { get; set; }
+    /// <summary>The first item takes the focus when the list is drawn (a popup); a list that is always there (the tray) calls <see cref="FocusFirst"/> when it shows.</summary>
+    [Parameter] public bool FocusOnOpen { get; set; } = true;
+    /// <summary>An item was picked (Menu closes).</summary>
+    [Parameter] public EventCallback OnPicked { get; set; }
+    [Parameter] public EventCallback OnEscape { get; set; }
+    [Parameter(CaptureUnmatchedValues = true)] public Dictionary<string, object>? Attributes { get; set; }
+
+    private ElementReference el;
+    public ElementReference Element => el;
+    private readonly List<MenuItem> items = [];
+    private MenuItem? active;
+    private bool focus, opening, gentle, focusedOnce;
+
+    internal void Register(MenuItem item) => items.Add(item);
+
+    internal void Unregister(MenuItem item)
+    {
+        items.Remove(item);
+        if (active == item) active = null;
+    }
+
+    private IEnumerable<MenuItem> Enabled => items.Where(i => !i.Disabled);
+
+    private MenuItem? Current => active is { Disabled: false } a && items.Contains(a) ? a : Enabled.FirstOrDefault(i => i.IsCur) ?? Enabled.FirstOrDefault();
+
+    internal bool IsActive(MenuItem item) => item == Current;
+
+    /// <summary>An item got the focus by the mouse or the browser's own Tab: it is the current one.</summary>
+    internal void Focused(MenuItem item)
+    {
+        if (item.Disabled || item == Current) return;
+        active = item;
+        Refresh();
+    }
+
+    internal Task Picked() => OnPicked.InvokeAsync();
+
+    /// <summary>Puts the focus on the first item; gently: not while the focus is in a text field outside the list (the tray shown by the pointer).</summary>
+    public void FocusFirst(bool gently = false)
+    {
+        active = null;
+        focus = opening = true;
+        gentle = gently;
+        Refresh();
+    }
+
+    /// <summary>Gives the focus back where it was before the list took it, if it is still in the list.</summary>
+    public async Task GiveFocusBack()
+    {
+        try { await Js.InvokeVoidAsync("rtm.focusBack", el); } catch (Exception e) when (e is JSException or InvalidOperationException or JSDisconnectedException or TaskCanceledException) { }
+    }
+
+    private void Refresh()
+    {
+        foreach (MenuItem item in items) item.Refresh();
+        StateHasChanged();
+    }
+
+    private async Task Key(KeyboardEventArgs e)
+    {
+        if (e.Key == "Escape")
+        {
+            await OnEscape.InvokeAsync();
+            return;
+        }
+        string prev = Horizontal ? "ArrowLeft" : "ArrowUp", next = Horizontal ? "ArrowRight" : "ArrowDown";
+        int step = e.Key == next || (e.Key == "Tab" && !e.ShiftKey) ? 1 : e.Key == prev || e.Key == "Tab" ? -1 : 0;
+        List<MenuItem> on = [.. Enabled];
+        if (step == 0 || on.Count == 0) return;
+        int at = Current is { } c ? on.IndexOf(c) : -1;
+        active = on[((at + step) % on.Count + on.Count) % on.Count];
+        focus = true;
+        opening = gentle = false;
+        Refresh();
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender && FocusOnOpen) focus = opening = true;
+        foreach (MenuItem item in items.ToList()) item.Refresh();   // items drawn before a sibling registered
+        if (!focus) return;
+        focus = false;
+        focusedOnce = true;
+        try { await Js.InvokeVoidAsync("rtm.focusFirst", el, opening, gentle); } catch (Exception e) when (e is JSException or InvalidOperationException or JSDisconnectedException or TaskCanceledException) { }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (!focusedOnce) return;
+        try { await Js.InvokeVoidAsync("rtm.focusBack"); } catch (Exception e) when (e is JSException or InvalidOperationException or JSDisconnectedException or TaskCanceledException) { }
+    }
+}

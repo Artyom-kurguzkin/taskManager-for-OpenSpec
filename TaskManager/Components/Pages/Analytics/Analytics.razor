@@ -14,7 +14,7 @@
             <section class="an-chart" data-id="@c.Id">
                 <header class="an-h">
                     <h3>@c.Title</h3>
-                    <button type="button" class="ic" aria-label="Edit chart" title="Edit chart" aria-expanded="@(editing == c.Id ? "true" : "false")"
+                    <button type="button" class="ic" aria-label="Edit chart" data-hint="Edit chart" aria-expanded="@(editing == c.Id ? "true" : "false")"
                             @onclick="() => editing = editing == c.Id ? null : c.Id">@Ui.Icon("sliders")</button>
                 </header>
                 @if (editing == c.Id)

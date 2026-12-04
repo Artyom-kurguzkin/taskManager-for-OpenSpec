@@ -3,3 +3,4 @@
 2026-12-03T09:33:07+10:30 | Artyom-kurguzkin | title | {"id":"7849bd-01cfe216a3","c":"2026-12-02T23:03:07.340Z/0000/7849bd","t":"wi:253","f":{"title":"quickly select multiple items patch"},"say":"New work item -> quickly select multiple items patch","v":1}
 2026-12-03T09:33:15+10:30 | Artyom-kurguzkin | feature | {"id":"7849bd-7c838835c5","c":"2026-12-02T23:03:15.156Z/0000/7849bd","t":"wi:253","f":{"features":["general-ux"],"unlinked":[]},"say":"none -> general-ux","v":1}
 2026-12-03T09:33:23+10:30 | Artyom-kurguzkin | label | {"id":"7849bd-b2af50b25f","c":"2026-12-02T23:03:23.290Z/0000/7849bd","t":"wi:253","f":{"label":"enhancement"},"say":"none -> enhancement","v":1}
+2026-12-04T14:37:58+10:30 | Artyom-kurguzkin | status | {"id":"7849bd-8233c0bc6c","c":"2026-12-04T04:07:58.127Z/0000/7849bd","t":"wi:253","f":{"status":"In Progress","moved":"2026-12-04","started":"2026-12-04"},"say":"Backlog -> In Progress","v":1}

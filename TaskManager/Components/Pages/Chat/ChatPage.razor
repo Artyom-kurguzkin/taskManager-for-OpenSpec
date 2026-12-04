@@ -1,0 +1,18 @@
+@namespace TaskManager.Components.Pages
+@page "/chat"
+@using TaskManager.Agents
+@* #wi255 1.2: a chat pane. The chat is a pane like a browser view (the command palette, Alt+\, opens one beside the tracked pane), with its own chat (ChatSessions): panes are
+   independent of each other and of the item a browser view shows. Its prompts filter is a section of the left menu while the menu tracks this pane. *@
+<div class="chat-pane">
+    <TaskManager.Components.Chat.ChatPanel Session="@Session" FinderInMenu="true" />
+</div>
+
+@code {
+    /// <summary>The pane this page is drawn in (PaneHost); a window with one pane draws its page through the router, which is the active pane.</summary>
+    [CascadingParameter] public Pane? Pane { get; set; }
+    [Inject] private UiService Popups { get; set; } = default!;
+    [Inject] private IServiceProvider Services { get; set; } = default!;
+
+    /// <summary>The pane's own chat; without ChatSessions (a test that registers none) the window's chat.</summary>
+    private ChatSession? Session => Services.GetService(typeof(ChatSessions)) is ChatSessions chats ? chats.For(Pane ?? Popups.Panes.Active) : null;
+}

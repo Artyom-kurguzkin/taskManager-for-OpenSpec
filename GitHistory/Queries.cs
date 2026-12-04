@@ -7,7 +7,7 @@ namespace GitHistory;
 
 internal static class Queries
 {
-    private const string Format = "--format=%H%x1f%h%x1f%s%x1f%an%x1f%aI";
+    private const string Format = "--format=%H%x1f%h%x1f%s%x1f%an%x1f%aI%x1f%(trailers:key=Co-authored-by,valueonly,separator=%x1d)";   // #wi217: the co-authors, to show an agent that committed under its owner's name
 
     /// <summary>True only when the configured folder is itself the top of a work tree (not just inside a parent repo).</summary>
     internal static bool IsRepository()
@@ -357,7 +357,26 @@ internal static class Queries
     private static List<LogEntry> ParseLog(string output) =>
         output.Split('\n', StringSplitOptions.RemoveEmptyEntries)
             .Select(l => l.TrimEnd('\r').Split('\x1f'))
-            .Where(p => p.Length == 5)
-            .Select(p => new LogEntry(p[0], new CommitInfo(p[1], p[2], p[3], DateTime.Parse(p[4], CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind))))
+            .Where(p => p.Length is 5 or 6)
+            .Select(p => new LogEntry(p[0], new CommitInfo(p[1], p[2], p[3], DateTime.Parse(p[4], CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind),
+                p.Length == 6 && p[5].Length > 0 ? [.. p[5].Split('\x1d').Select(a => Regex.Replace(a, @"\s*<[^>]*>\s*$", "").Trim()).Where(a => a.Length > 0)] : null)))
             .ToList();
+
+    /// <summary>
+    /// #wi217: whether a name is a person's: the repository's git user.name or anyone who authored a commit (all branches; the people read, kept per repository until HEAD moves),
+    /// compared without case; a name of the form "agent [..]" never is. A name that is only in Co-Authored-By trailers is not.
+    /// </summary>
+    internal static bool IsPerson(string name)
+    {
+        string n = name.Trim();
+        if (n.Length == 0 || n.StartsWith("agent [", StringComparison.OrdinalIgnoreCase)) return false;
+        if (UserName()?.Trim() is { Length: > 0 } git && git.Equals(n, StringComparison.OrdinalIgnoreCase)) return true;
+        if (!IsRepository()) return false;
+        PeopleRead people = People();
+        return people.Canonical.Keys.Concat(people.Names).Contains(n, StringComparer.OrdinalIgnoreCase);
+    }
+
+    /// <summary>#wi217: the author a commit row shows: the first co-author who is not a person (an agent), "with" the commit's author; else the author.</summary>
+    internal static string ShownAuthor(CommitInfo c) =>
+        c.CoAuthors?.FirstOrDefault(a => !IsPerson(a)) is { } agent ? $"{agent} with {c.Author}" : c.Author;
 }

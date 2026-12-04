@@ -55,9 +55,10 @@ internal static partial class TasksFile
     internal static string SetDone(string text, string number, bool done) =>
         MapCheckboxes(text, (m, line) => Num(m) == number ? $"{m.Groups["indent"].Value}- [{(done ? "x" : " ")}] {line[(m.Groups["num"].Index)..]}" : line);
 
-    /// <summary>Replaces one subtask's text, keeping its indent, box and number.</summary>
+    /// <summary>Replaces one subtask's text, keeping its indent, box, number and agent stamp (unless the new text brings its own).</summary>
     internal static string SetText(string text, string number, string task) =>
-        MapCheckboxes(text, (m, line) => Num(m) == number ? line[..m.Groups["text"].Index] + task : line);
+        MapCheckboxes(text, (m, line) => Num(m) != number ? line
+            : line[..m.Groups["text"].Index] + task + (!AgentMark().IsMatch(task) && AgentMark().Match(line) is { Success: true } mark ? " " + mark.Value.TrimStart() : ""));
 
     /// <summary>Takes the agent stamp off one subtask line (the user has reviewed it).</summary>
     internal static string ClearAgent(string text, string number) =>

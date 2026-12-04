@@ -29,7 +29,7 @@
                 </Menu>
                 @if (reply.Note is int noted)
                 {
-                    <a class="wl bubble-note" href="note/@noted" title="@($"This reply is note #n{noted}")">→ #n@(noted)</a>
+                    <a class="wl bubble-note" href="note/@noted" data-hint="@($"This reply is note #n{noted}")">→ #n@(noted)</a>
                 }
                 @if (picking is { } pick)
                 {   @* no item to put it on: the item picker asks, as the worklog's pickers do *@
@@ -121,7 +121,9 @@
     private (ReplyPart Reply, bool Decision)? picking;
 
     /// <summary>The window's chat, when there is one (the column is also drawn without it).</summary>
-    private ChatSession? Chat => Services.GetService(typeof(ChatSession)) as ChatSession;
+    private ChatSession? Chat => PaneChat ?? Services.GetService(typeof(ChatSession)) as ChatSession;
+    /// <summary>#wi255 1.2: the chat of the pane the bubble is in (ChatPanel cascades it).</summary>
+    [CascadingParameter] public ChatSession? PaneChat { get; set; }
     private Workspace? Workspace => Services.GetService(typeof(Workspace)) as Workspace;
 
     /// <summary>The event's item is the chat's project's (<see cref="Root"/>), which may not be the one the owner is browsing: that project becomes the one pages read, as when its card is opened.</summary>

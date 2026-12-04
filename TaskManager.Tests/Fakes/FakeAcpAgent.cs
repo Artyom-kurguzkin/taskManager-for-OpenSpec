@@ -60,6 +60,9 @@ public sealed class FakeAcpAgent(string script = "reply") : IAgentLauncher, IAsy
 
     private string model = "default", mode = "default";
 
+    /// <summary>The model choice the session starts with (#wi217 1.9: an agent that already runs another model than the chat knew).</summary>
+    public string Model { set => model = value; }
+
     /// <summary>Sends one session/update now (a config_option_update or usage_update the test plays).</summary>
     public Task SendUpdateAsync(JsonObject update) => SendAsync(Update(update));
 

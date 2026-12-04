@@ -1,13 +1,12 @@
 @* A popup menu: click the activator to open; click an item, outside, or press Esc to close.
-   The list is positioned (fixed) next to the activator by wwwroot/js/app.js, so scroll containers can't clip it. *@
+   The list is positioned (fixed) next to the activator by wwwroot/js/app.js, so scroll containers can't clip it. Its keys are MenuList's (#wi255 1.17): the first entry
+   focused on open, Up/Down and Tab move, Enter picks, Esc closes and the focus goes back to the activator. *@
 <div class="menu-wrap @Class">
     <div @ref="anchor" class="menu-activator" @onclick="Toggle">@Activator</div>
     @if (open)
     {
         <div class="menu-backdrop" @onclick="Close"></div>
-        <div @ref="pop" class="menu-pop" role="menu" aria-label="@Label">
-            <CascadingValue Value="this" IsFixed="true">@Items</CascadingValue>
-        </div>
+        <MenuList @ref="list" Class="menu-pop" Label="@Label" OnPicked="Close" OnEscape="Close">@Items</MenuList>
     }
 </div>
 
@@ -27,7 +26,8 @@
     [Inject] private IJSRuntime Js { get; set; } = default!;
 
     private bool open, place;
-    private ElementReference anchor, pop;
+    private ElementReference anchor;
+    private MenuList? list;
 
     protected override void OnInitialized() => open = place = OpenAtOnce;
 
@@ -55,8 +55,8 @@
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        if (!place) return;
+        if (!place || list is null) return;
         place = false;
-        try { await Js.InvokeVoidAsync("rtm.place", anchor, pop); } catch (JSException) { } catch (InvalidOperationException) { }
+        try { await Js.InvokeVoidAsync("rtm.place", anchor, list.Element); } catch (JSException) { } catch (InvalidOperationException) { }
     }
 }

@@ -81,7 +81,7 @@ internal static partial class Conversions
     }
 
     /// <summary>The subtask's text: the note's title, or when that is still the default the first line of its text without its markdown lead.</summary>
-    private static string? SubtaskText(Note note)
+    internal static string? SubtaskText(Note note)
     {
         string title = note.Title.Trim();
         if (title.Length > 0 && !title.Equals("New note", StringComparison.OrdinalIgnoreCase) && !title.Equals("Decision", StringComparison.OrdinalIgnoreCase) && !title.Equals("Bug", StringComparison.OrdinalIgnoreCase)) return title;

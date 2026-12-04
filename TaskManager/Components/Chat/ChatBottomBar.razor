@@ -2,40 +2,48 @@
 @using System.Globalization
 @using TaskManager.Agents
 @using TaskManager.Agents.Sandbox
-@inject ChatSession Chat
+@inject ChatSession WindowChat
 @inject UiService Popups
 @inject IJSRuntime Js
 @inject IServiceProvider Services
-@* The chat's bottom bar (#wi247 C7, plan 2.6): attachments | model | mode | Settings, as drawn (the bars are drawn by the CSS, one on the left of each item but the first, clipped away where a line starts). Model and mode list the agent's own config options (categories model and mode,
-   never a list of ours): disabled until the agent has said them, redrawn on each config_option_update; a pick is session/set_config_option. The model button's tooltip says
+@* The chat's bottom bar (#wi247 C7, plan 2.6): attachments | model | mode, and the Settings label (the bars are drawn by the CSS, one on the left of each item but the first, clipped away where a line starts). Model and mode list the agent's own config options (categories model and mode,
+   never a list of ours): disabled until the agent has said them, redrawn on each config_option_update; a pick is session/set_config_option. The model button's hint says
    the context used of its size and the cost. A red word "unsandboxed" (a word, not only a colour) shows while the agent runs without a sandbox. *@
-<div class="chat-bar" role="toolbar" aria-label="Chat options">
-    <button type="button" class="chat-bar-btn chat-attach" disabled="@(Root is null)" title="Attach a file (or paste an image into the message box)" @onclick="() => OnAttach.InvokeAsync()">
-        attachments@(Attachments > 0 ? $" ({Attachments})" : "")
-    </button>
-    @Choice(Model, "Model", "chat-model", UsageText)
-    @Choice(Mode, "Mode", "chat-mode", null)
-    <div class="chat-settings-wrap">
-        <button type="button" @ref="settingsButton" class="chat-bar-btn chat-settings-btn" aria-haspopup="dialog" aria-expanded="@(settingsOpen ? "true" : "false")" @onclick="ToggleSettings">Settings</button>
-        @if (settingsOpen)
+@* #wi255 1.1: the bar takes one small line. At rest only the Settings label shows (with the sandbox's line beside it); hovering the label slides the options (attachments | model | mode)
+   up out of it, and moving away slides them down (chat.css, a transition, no script). Focus inside, or a menu of the options being open, keeps them up. #wi255 1.16: the label opens the chat settings as a page in a pane (ChatSettingsPage) beside the tracked
+   pane, or goes to it when it is open; no popover. *@
+@* #wi255 1.17: the pointer opens the tray on a generous area (the dock and a margin around it, chat.css) and it closes 300 ms after the pointer left, so a slightly missed
+   pointer keeps it; on opening its first option has the focus (not taken from a text field) so Enter picks it; it is a horizontal MenuList: Left/Right and Tab move, Esc closes. *@
+<div class="chat-bar-dock @(trayOpen ? "open" : null)" @onmouseenter="OpenTray" @onmouseleave="LeaveTray">
+    <div class="chat-bar-tray">
+        <MenuList @ref="tray" Class="chat-bar" Role="toolbar" Label="Chat options" Horizontal="true" FocusOnOpen="false" OnEscape="CloseTray">
+            <MenuItem Role="" Look="chat-bar-btn" Class="chat-attach" Disabled="@(Root is null)" data-hint="Attach a file (or paste an image into the message box)" OnClick="() => OnAttach.InvokeAsync()">
+                attachments@(Attachments > 0 ? $" ({Attachments})" : "")
+            </MenuItem>
+            @Choice(Model, "Model", "chat-model", UsageText)
+            @Choice(Mode, "Mode", "chat-mode", null)
+        </MenuList>
+    </div>
+    <div class="chat-bar-foot">
+        <div class="chat-settings-wrap">
+            <button type="button" class="chat-bar-btn chat-settings-btn" data-hint="Open the chat settings in a pane" @onclick="OpenSettings">Settings</button>
+        </div>
+        @if (unsandboxed)
         {
-            <div class="menu-backdrop" @onclick="CloseSettings"></div>
-            <div @ref="settingsPop" class="menu-pop chat-settings-pop" role="dialog" aria-label="Chat settings" tabindex="-1" @onkeydown="SettingsKey">
-                <ChatSettingsPopover Root="@Root" OnChanged="ReadSettings" />
-            </div>
+            <span class="chat-unsandboxed" data-hint="The agent runs on this computer without a sandbox (Settings)">unsandboxed</span>
+        }
+        @if (StatusLine is { } status)
+        {
+            <span class="chat-sandbox @(status.Problem ? "problem" : "")" role="status">@status.Text</span>
         }
     </div>
-    @if (unsandboxed)
-    {
-        <span class="chat-unsandboxed" title="The agent runs on this computer without a sandbox (Settings)">unsandboxed</span>
-    }
-    @if (StatusLine is { } status)
-    {
-        <span class="chat-sandbox @(status.Problem ? "problem" : "")" role="status">@status.Text</span>
-    }
 </div>
 
 @code {
+    /// <summary>#wi255 1.2: the chat of the pane this is drawn in (ChatPanel cascades it); outside a chat pane, the window's chat.</summary>
+    [CascadingParameter] public ChatSession? PaneChat { get; set; }
+    private ChatSession Chat => PaneChat ?? WindowChat;
+
     /// <summary>The open project (the Settings' per-project part is its).</summary>
     [Parameter] public string? Root { get; set; }
     /// <summary>How many attachments wait in the input.</summary>
@@ -43,14 +51,21 @@
     /// <summary>The attachments button: the input opens its file picker.</summary>
     [Parameter] public EventCallback OnAttach { get; set; }
 
-    private bool settingsOpen, place, unsandboxed;
-    private ElementReference settingsButton, settingsPop;
+    private bool unsandboxed;
 
     protected override void OnInitialized()
     {
         Chat.Changed += Invalidate;
         if (Launcher is { } launcher) launcher.StatusChanged += Invalidate;
+        ChatSettings.Saved += OnSaved;
         ReadSettings();
+    }
+
+    /// <summary>A settings file was saved (the Settings page, in another pane): this chat's one reads the unsandboxed switch again.</summary>
+    private void OnSaved(string path)
+    {
+        if (path != Chat.SettingsPath) return;
+        _ = InvokeAsync(() => { ReadSettings(); StateHasChanged(); });
     }
 
 
@@ -88,13 +103,13 @@
         {
             bool connecting = Chat.AgentLine is not null && !Chat.AgentFailed;
             string why = connecting ? "not available yet: connecting to the agent" : Chat.AgentFailed ? "not available: the agent did not start (see the line below)" : "the agent lists them once it has started";
-            <span class="chat-bar-item"><button type="button" class="chat-bar-btn @css" disabled title="@($"{label}: {why}")" aria-label="@($"{label}: {why}")">@(label.ToLowerInvariant() + (connecting ? "…" : ""))</button></span>
+            <span class="chat-bar-item"><MenuItem Role="" Look="chat-bar-btn" Class="@css" Disabled="true" data-hint="@($"{label}: {why}")" aria-label="@($"{label}: {why}")">@(label.ToLowerInvariant() + (connecting ? "…" : ""))</MenuItem></span>
             return;
         }
         string current = option.Choices.FirstOrDefault(c => c.Value == option.Current)?.Name ?? option.Current ?? label;
         <Menu Label="@label" Class="chat-choice">
             <Activator>
-                <button type="button" class="chat-bar-btn @css" aria-haspopup="menu" aria-label="@($"{label}: {current}")" title="@(tip is null ? $"{label}: {current}" : $"{label}: {current}. {tip}")">@current</button>
+                <MenuItem Role="" Look="chat-bar-btn" Class="@css" aria-haspopup="menu" aria-label="@($"{label}: {current}")" data-hint="@(tip is null ? $"{label}: {current}" : $"{label}: {current}. {tip}")">@current</MenuItem>
             </Activator>
             <Items>
                 @foreach (ConfigChoice c in option.Choices)
@@ -114,38 +129,44 @@
         catch (Exception e) { Popups.Toast($"The agent did not take {choice.Name}: {e.Message}", ToastKind.Warning); }
     }
 
-    private void ToggleSettings()
+    /// <summary>#wi255 1.16: the chat settings page, in a new pane beside the tracked one (a click in this pane tracks it first), or the pane that shows it already.</summary>
+    private void OpenSettings() => Popups.Panes.OpenOrGo(Panes.ChatSettingsPath);
+
+    private MenuList? tray;
+    private bool trayOpen;
+    private CancellationTokenSource? closing;
+    /// <summary>How long the tray stays after the pointer left it.</summary>
+    internal static TimeSpan CloseDelay { get; set; } = TimeSpan.FromMilliseconds(300);
+
+    private void OpenTray()
     {
-        settingsOpen = !settingsOpen;
-        place = settingsOpen;
+        closing?.Cancel();
+        if (trayOpen) return;
+        trayOpen = true;
+        tray?.FocusFirst(gently: true);
     }
 
-    private async Task CloseSettings()
+    private async Task LeaveTray()
     {
-        settingsOpen = false;
-        ReadSettings();
-        try { await settingsButton.FocusAsync(); } catch (Exception e) when (e is JSException or InvalidOperationException) { }
+        closing?.Cancel();
+        CancellationTokenSource cts = closing = new();
+        try { await Task.Delay(CloseDelay, cts.Token); } catch (TaskCanceledException) { return; }
+        await CloseTray();
     }
 
-    private async Task SettingsKey(KeyboardEventArgs e)
+    private async Task CloseTray()
     {
-        if (e.Key == "Escape") await CloseSettings();
-    }
-
-    protected override async Task OnAfterRenderAsync(bool firstRender)
-    {
-        if (!place) return;
-        place = false;
-        try
-        {
-            await Js.InvokeVoidAsync("rtm.place", settingsButton, settingsPop);
-            await settingsPop.FocusAsync();
-        }
-        catch (Exception e) when (e is JSException or InvalidOperationException) { }
+        closing?.Cancel();
+        if (!trayOpen) return;
+        trayOpen = false;
+        StateHasChanged();
+        if (tray is not null) await tray.GiveFocusBack();   // the focus in the tray would keep it up (:focus-within)
     }
 
     public void Dispose()
     {
+        closing?.Cancel();
+        ChatSettings.Saved -= OnSaved;
         Chat.Changed -= Invalidate;
         if (Launcher is { } launcher) launcher.StatusChanged -= Invalidate;
     }

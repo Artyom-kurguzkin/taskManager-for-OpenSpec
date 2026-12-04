@@ -35,11 +35,11 @@
                             @if (GroupMenu is not null && g.Root is not null && g.Column is not null)
                             {
                                 <Menu Label="Group options" IgnoreModifiedClick="true" Class="rm-gmenu">
-                                    <Activator><button type="button" class="rm-gname rm-gbtn" aria-haspopup="menu" title="@g.Name · group options">@g.Name</button></Activator>
+                                    <Activator><button type="button" class="rm-gname rm-gbtn" aria-haspopup="menu" data-hint="@g.Name · group options">@g.Name</button></Activator>
                                     <Items>@GroupMenu((g.Root, g.Column))</Items>
                                 </Menu>
                             }
-                            else { <span class="rm-gname" title="@g.Name">@g.Name</span> }
+                            else { <span class="rm-gname" data-hint="@g.Name">@g.Name</span> }
                             <span class="rm-count">@g.Rows.Count</span>
                         </div>
                         @if (!shut)
@@ -55,11 +55,11 @@
                                         @if (GroupMenu is not null && sg.Root is not null && sg.Column is not null)
                                         {
                                             <Menu Label="Group options" IgnoreModifiedClick="true" Class="rm-gmenu">
-                                                <Activator><button type="button" class="rm-sname rm-gbtn" aria-haspopup="menu" title="@sg.Name · group options">@sg.Name</button></Activator>
+                                                <Activator><button type="button" class="rm-sname rm-gbtn" aria-haspopup="menu" data-hint="@sg.Name · group options">@sg.Name</button></Activator>
                                                 <Items>@GroupMenu((sg.Root, sg.Column))</Items>
                                             </Menu>
                                         }
-                                        else { <span class="rm-sname" title="@sg.Name">@sg.Name</span> }
+                                        else { <span class="rm-sname" data-hint="@sg.Name">@sg.Name</span> }
                                         <span class="rm-count">@sg.Rows.Count</span>
                                     </div>
                                     @if (!sshut) { @LeftRows(sg.Rows, true) }
@@ -87,7 +87,7 @@
                 </div>
                 @if (Today >= Window.Start && Today <= Window.End)
                 {
-                    <div class="rm-today" style="--x:@(((Today.DayNumber - Window.Start.DayNumber + 0.5) / Window.Unit).ToString("0.###", CultureInfo.InvariantCulture))" title="Today"></div>
+                    <div class="rm-today" style="--x:@(((Today.DayNumber - Window.Start.DayNumber + 0.5) / Window.Unit).ToString("0.###", CultureInfo.InvariantCulture))" data-hint="Today"></div>
                 }
                 @foreach (RoadmapGroup g in Groups)
                 {
@@ -120,7 +120,7 @@
         foreach (RoadmapRow r in rows)
         {
             RoadmapRow row = r;
-            <button type="button" class="rm-lrow rm-row @(deep ? "deep" : "") @ExamineOf?.Invoke(r.Root, r.Item.Id) @(SelectedOf?.Invoke(r.Root, r.Item.Id) == true ? "selected" : "")" data-id="@r.Item.Id" title="@Describe(r.Item)" style="--band:var(@Colour(r))" @onclick="e => OnOpen.InvokeAsync((row.Root, row.Item.Id, e))">
+            <button type="button" class="rm-lrow rm-row @(deep ? "deep" : "") @ExamineOf?.Invoke(r.Root, r.Item.Id) @(SelectedOf?.Invoke(r.Root, r.Item.Id) == true ? "selected" : "")" data-id="@r.Item.Id" data-hint="@Describe(r.Item)" style="--band:var(@Colour(r))" @onclick="e => OnOpen.InvokeAsync((row.Root, row.Item.Id, e))">
                 <span class="rm-n">@(++rowNo)</span>
                 <span class="rm-dot"></span>
                 <span class="rm-t">@r.Item.Title</span>
@@ -149,7 +149,7 @@
                 @if (RoadmapModel.Bar(r.Item, Window) is { } b)
                 {
                     <button type="button" class="rm-bar @(b.StartsBefore ? "from" : "") @(b.EndsAfter ? "to" : "") @(b.Span * Cw < 150 ? "short" : "") @ExamineOf?.Invoke(r.Root, r.Item.Id) @(SelectedOf?.Invoke(r.Root, r.Item.Id) == true ? "selected" : "")"
-                            data-id="@r.Item.Id" style="--col:@b.Col; --span:@b.Span; --band:var(@Colour(r))" title="@Describe(r.Item)"
+                            data-id="@r.Item.Id" style="--col:@b.Col; --span:@b.Span; --band:var(@Colour(r))" data-hint="@Describe(r.Item)"
                             @onclick="e => OnOpen.InvokeAsync((row.Root, row.Item.Id, e))"><span class="rm-bt">@r.Item.Title</span></button>
                 }
             </div>

@@ -148,6 +148,12 @@ public static class GitHistoryApi
     /// <summary>The name AllAuthors lists for this commit-author name variant; other names come back unchanged.</summary>
     public static string PersonName(string name) => Queries.PersonName(name);
 
+    /// <summary>Who a commit row shows as its author (#wi217): the agent its Co-Authored-By trailer names (a name no commit authored and not git user.name), "with" its author; else the author.</summary>
+    public static string ShownAuthor(CommitInfo commit) => Queries.ShownAuthor(commit);
+
+    /// <summary>#wi217: whether a name is a person's, the repository's git user.name or a commit author (cached per repository until HEAD moves); "agent [..]" never is.</summary>
+    public static bool IsPerson(string name) => Queries.IsPerson(name);
+
     /// <summary>Changes whenever a commit is made (read from .git files, no process); "" when there is no commit.</summary>
     public static string HeadToken() => Queries.HeadToken();
 

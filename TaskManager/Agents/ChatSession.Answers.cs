@@ -6,12 +6,13 @@ using Notes;
 using Notes.PublicDTOs;
 using OpenSpecStore;
 using TaskManager.Agents.Acp;
+using TaskManager.Helpers;
 using TaskManager.Mcp;
 using WorkItems;
 
 namespace TaskManager.Agents;
 
-// #wi247 C7: what the input pane, the bottom bar and the Settings popover need from a chat: the agent's config options (model, mode), usage and slash commands; attachments by what
+// #wi247 C7: what the input pane, the bottom bar and the Settings page need from a chat: the agent's config options (model, mode), usage and slash commands; attachments by what
 // the agent accepts; the project's chat settings (board tool allowlist, auto-answer) applied to the session; and a reply turned into a note.
 public sealed partial class ChatSession
 {
@@ -71,6 +72,20 @@ public sealed partial class ChatSession
     }
 
     /// <summary>The session's model is the agent's default choice (so the model a turn ran with is what that default stands for).</summary>
+    /// <summary>The model the chat runs, as its choice is named (the board signs an agent that gives a person's name as <c>agent [model]</c>, #wi217); null when the agent lists no model.</summary>
+    private string? ModelChosen() => ConfigOptions.FirstOrDefault(o => o.Category == "model" || o.Id == "model") is { } m ? m.Choices.FirstOrDefault(c => c.Value == m.Current)?.Name ?? m.Current : null;
+
+    /// <summary><see cref="ModelChosen"/> when it names a model (not the agent's unnamed default), without " (default)": what an agent's commits are signed with.</summary>
+    private string? KnownModel() => ModelChosen() is { } m && !m.StartsWith("Default", StringComparison.OrdinalIgnoreCase) && m.Replace(" (default)", "").Trim() is { Length: > 0 } name ? name : null;
+
+    /// <summary>Keeps the model in the chat settings (#wi217 1.9): the next agent starts with it, so its first commit is already by <c>agent [model]</c>.</summary>
+    private void Remember(string model)
+    {
+        if (SettingsPath is not { } path || Settings().Model == model) return;
+        try { (ChatSettings.LoadFile(path) with { Model = model }).Save(path); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { AppLog.Logger("Chat").LogWarning(e, "The chat's model was not saved in {Path}", path); }
+    }
+
     private bool RunsDefault() => ConfigOptions.FirstOrDefault(o => o.Category == "model" || o.Id == "model") is { } model
         && model.Choices.FirstOrDefault(c => c.Value == model.Current) is { } current && (IsDefault(current) || current.Name.EndsWith(" (default)", StringComparison.Ordinal));
 
@@ -88,6 +103,7 @@ public sealed partial class ChatSession
         lastOptions = options;
         ConfigOptions = [.. options.OfType<JsonObject>().Where(o => (string?)o["id"] is { Length: > 0 })
             .Select(o => new ConfigOption((string)o["id"]!, (string?)o["name"] ?? (string)o["id"]!, (string?)o["category"], o["currentValue"] is JsonValue v ? v.ToString() : null, [.. NameDefault(Choices(o["options"] as JsonArray).ToList(), (string?)o["category"] == "model" || (string)o["id"]! == "model", modelInUse)]))];
+        if (KnownModel() is { } model) Remember(model);   // the model in use, once the agent says it: the next start has it
     }
 
     /// <summary>
@@ -141,6 +157,7 @@ public sealed partial class ChatSession
         JsonObject? answer = await agent.SetConfigOptionAsync(session, configId, value, CancellationToken.None);
         if (answer?["configOptions"] is JsonArray options) SetOptions(options);
         else ConfigOptions = [.. ConfigOptions.Select(o => o.Id == configId ? o with { Current = value } : o)];
+        if (KnownModel() is { } model && sessionCwd is { } cwd) await SetIdentityAsync(cwd, model);   // #wi217 1.10: the next prompt's commits are by the model now chosen
         Raise();
     }
 

@@ -5,6 +5,29 @@
 @using Themes = TaskManager.Helpers.Themes   @* Radzen has a Theme and a Themes too *@
 
 @* One error boundary over everything the layout draws: a failing component is logged and replaced by a message with a Reload link, never a blank window. *@
+@* #wi255 1.18: the window bar. No tooltips in the app: a control's data-hint shows in its hint slot while hovered or focused (app.js, one delegated listener); Blazor never draws into the slot.
+   #wi255 1.20: it is the window's own title bar (the native caption is gone, WindowFrame): icon and title, the hint, minimise / maximise-restore / close. app.js turns a press on the bar
+   into a native drag (snap included), two presses into maximise/restore, and a press on a .win-edge into a resize from the top; the side and bottom borders stay native. *@
+<header class="win-bar" style="--cap: @BarTheme.Frame.Caption; --cap-ink: @BarTheme.Frame.Text">
+    @if (Window is { } window)
+    {
+        @if (!maximized)
+        {
+            <div class="win-edge" data-edge="top-left"></div><div class="win-edge" data-edge="top"></div><div class="win-edge" data-edge="top-right"></div>
+        }
+        <img class="win-icon" src="@(BarTheme.DarkCaption ? "icon-dark.svg" : "icon.svg")" alt="" />
+        <span class="win-title">@window.Title</span>
+    }
+    <span class="win-hint"></span>
+    @if (Window is not null)
+    {
+        <div class="win-buttons">
+            <button type="button" class="win-btn win-min" data-hint="Minimise" aria-label="Minimise" tabindex="-1" @onclick="() => Window.Minimize()">&#xE921;</button>
+            <button type="button" class="win-btn win-max" data-hint="@(maximized ? "Restore" : "Maximise")" aria-label="@(maximized ? "Restore" : "Maximise")" tabindex="-1" @onclick="ToggleMaximize">@(maximized ? "\uE923" : "\uE922")</button>
+            <button type="button" class="win-btn win-close" data-hint="Close" aria-label="Close" tabindex="-1" @onclick="() => Window.Close()">&#xE8BB;</button>
+        </div>
+    }
+</header>
 <AppErrorBoundary>
 <DebugThrow Uri="@Nav.Uri" />
 @* nav items are buttons, not links: WebView2 shows a "localhost/…" bubble when hovering links *@
@@ -17,7 +40,7 @@ else
 {
 <SideNav />
 @* A splitter on every border between panels (app.js, rtm splitters): drag it, double-click to reset, Left / Right move it 32px; Alt+[ / Alt+] resize the panel holding the focus. The CSS hides this one while the menu is the icon rail or a bar. *@
-<div class="splitter" data-split="menu" role="separator" aria-orientation="vertical" aria-label="Menu width" tabindex="0" title="Drag to resize the menu; double-click to reset"></div>
+<div class="splitter" data-split="menu" role="separator" aria-orientation="vertical" aria-label="Menu width" tabindex="0" data-hint="Drag to resize the menu; double-click to reset"></div>
 @if (Panes.All.Count == 1)
 {
     <main>@Body</main>
@@ -27,8 +50,8 @@ else
     @* Split: each pane is its own page by its own address (the window's router only follows the active one, so Body is not used). The window keeps one side menu,
        which acts on the active pane; a pointer-down or focus in a pane makes it the active one before its click runs. Only as many panes as fit the window are built (a run that holds the
        active one); when some are out of sight a strip of tabs above lists them all. *@
-    IReadOnlyList<Pane> shown = ShownPanes();
-    <main class="panes @(shown.Count < Panes.All.Count ? "tabbed" : "")" style="--shown:@shown.Count">
+    IReadOnlyList<Pane> shown = shownNow = ShownPanes();
+    <main class="panes @(shown.Count < Panes.All.Count ? "tabbed" : "")" style="@ColumnsStyle(shown)">
         @if (shown.Count < Panes.All.Count)
         {
             <div class="pane-tabs" role="tablist">
@@ -40,22 +63,30 @@ else
         }
         @foreach (Pane pane in shown)
         {
-            <section @key="pane" class="pane @(pane == Panes.Active ? "active" : "")" data-pane="@Panes.Number(pane)" @onpointerdown="() => Panes.Activate(pane)" @onfocusin="() => Panes.Activate(pane)">
+            <section @key="pane" class="pane @(pane == Panes.Active ? "active" : "")" data-pane="@Panes.Number(pane)" data-kind="@pane.Kind" @onpointerdown="() => Panes.Activate(pane)" @onfocusin="() => Panes.Activate(pane)">
+                @if (pane == Panes.Active) { <span class="pane-dot" data-hint="The side menu tracks this pane" aria-hidden="true"></span> }   @* #wi255 1.2: the yellow dot *@
                 <PaneHost Pane="pane" />
             </section>
         }
         @for (int i = 1; i < shown.Count; i++)
         {
-            <div class="splitter" data-split="pane-@i" style="grid-column:@i / span 1" role="separator" aria-orientation="vertical" aria-label="Width of pane @(i) and pane @(i + 1)" tabindex="0" title="Drag to resize the panes; double-click to reset"></div>
+            <div class="splitter" data-split="pane-@i" style="grid-column:@i / span 1" role="separator" aria-orientation="vertical" aria-label="Width of pane @(i) and pane @(i + 1)" tabindex="0" data-hint="Drag to resize the panes; double-click to reset"></div>
         }
     </main>
 }
-@if (rightPanelOpen)
+@if (paletteOpen)
 {
-    @* Ctrl+Shift+>: a column at the window's right edge holding the agent chat (#wi247). It pushes the panes (the #app grid gets a third column), it does not cover them. *@
-    <aside class="right-panel" aria-label="Agent chat"><TaskManager.Components.Chat.ChatPanel /></aside>
-    <div class="splitter" data-split="right" role="separator" aria-orientation="vertical" aria-label="Panel width" tabindex="0" title="Drag to resize the panel; double-click to reset"></div>
+    @* #wi255 1.2: the command palette (Alt+\): what the NEW pane beside the tracked one shows. A plain list for now; its look is to be worked out later. *@
+    <div class="menu-backdrop" @onclick="ClosePalette"></div>
+    @* #wi255 1.17: its keys are the shared MenuList's: the first option focused on open, Up/Down and Tab move over the disabled Search, Enter picks, Esc closes *@
+    <MenuList Class="palette" Role="listbox" Label="Command palette: open a new pane" OnEscape="ClosePalette" tabindex="-1">
+        <MenuItem Role="option" Look="pal-opt" OnClick="() => OpenPane(Panes.BrowserKind)"><span class="pal-name">Browser view</span></MenuItem>
+        <MenuItem Role="option" Look="pal-opt" Disabled aria-disabled="true" data-hint="Search is not there yet"><span class="pal-name">Search</span><span class="pal-note">not yet</span></MenuItem>
+        <MenuItem Role="option" Look="pal-opt" OnClick="() => OpenPane(Panes.ChatKind)"><span class="pal-name">Chat</span></MenuItem>
+    </MenuList>
 }
+@* #wi255 1.3: the right menu, the sections dragged to it from the left one (it draws nothing while it holds none) *@
+<SideNav Right="true" />
 }
 <Overlays />
 </AppErrorBoundary>
@@ -73,6 +104,71 @@ else
     private DotNetObjectReference<MainLayout>? self;
 
     private bool Detached => Services.GetService(typeof(AppMode)) is AppMode { Detached: true };
+
+    /// <summary>The native window behind the title bar (#wi255 1.20); null outside the desktop host.</summary>
+    private IWindowChrome? Window => Services.GetService(typeof(IWindowChrome)) as IWindowChrome;
+
+    /// <summary>The theme the title bar is drawn in: the native caption's colours of the resolved theme.</summary>
+    private Theme BarTheme => Themes.Resolve(Themes.Normalize(Settings.Current.Theme), systemDark);
+
+    private bool maximized;
+
+    private void ToggleMaximize()
+    {
+        Window?.ToggleMaximize();
+        maximized = Window?.Maximized ?? false;
+    }
+
+    /// <summary>app.js: a press with the left button on the bar, not on a window button or an edge: the window moves with the pointer.</summary>
+    [JSInvokable]
+    public Task WindowDrag() => InvokeAsync(() => Window?.Drag());
+
+    /// <summary>app.js: a press on one of the bar's top edges (top-left, top, top-right): the window resizes from there.</summary>
+    [JSInvokable]
+    public Task WindowResize(string edge) => InvokeAsync(() =>
+    {
+        WindowEdge? pulled = edge switch { "top-left" => WindowEdge.TopLeft, "top" => WindowEdge.Top, "top-right" => WindowEdge.TopRight, _ => null };
+        if (pulled is { } e) Window?.Resize(e);
+    });
+
+    /// <summary>app.js: two presses on the bar within the double-click time: maximise or restore, as a native title bar does.</summary>
+    [JSInvokable]
+    public Task WindowDoubleClicked() => InvokeAsync(() => { ToggleMaximize(); StateHasChanged(); });
+
+    /// <summary>app.js: the page was resized (a snap, Win+Up/Down, a drag off the top): the maximise button and the edges follow the window's state.</summary>
+    [JSInvokable]
+    public Task WindowResized() => InvokeAsync(() =>
+    {
+        bool now = Window?.Maximized ?? false;
+        if (now == maximized) return;
+        maximized = now;
+        StateHasChanged();
+    });
+
+    private WindowButtons? placed;
+
+    /// <summary>
+    /// #wi255 1.21: app.js measured the bar's minimise, maximise and close buttons (CSS px, [left, top, width, height]) at the page's devicePixelRatio, on layout and resize. The window
+    /// answers the system's hit test over them (HTMAXBUTTON brings the Windows 11 snap layouts), so the system, not the page, gets the mouse there.
+    /// </summary>
+    [JSInvokable]
+    public Task WindowButtonsPlaced(double[][] boxes, double scale) => InvokeAsync(() =>
+    {
+        if (WindowButtons.FromPage(boxes, scale) is not { } buttons || buttons == placed) return;
+        placed = buttons;
+        Window?.PlaceButtons(buttons);
+    });
+
+    /// <summary>The window reports the pointer over a window button (or none), pressed or not: the page lights it and shows its hint, as hovering it in the page would.</summary>
+    private void OnButtonLit(WindowButton? button, bool pressed)
+    {
+        string name = button switch { WindowButton.Minimize => "min", WindowButton.Maximize => "max", WindowButton.Close => "close", _ => "" };
+        _ = InvokeAsync(async () =>
+        {
+            try { await Js.InvokeVoidAsync("rtm.windowButton", name, pressed); }
+            catch (Exception e) when (e is JSDisconnectedException or TaskCanceledException or ObjectDisposedException) { }   // the window is closing
+        });
+    }
 
     private Panes Panes => Popups.Panes;
 
@@ -96,6 +192,7 @@ else
 
     protected override void OnInitialized()
     {
+        List<SavedPane>? saved = Detached ? null : Settings.Current.PaneLayout;   // read first: the first pane taking the window's address below saves the layout of the moment
         Nav.LocationChanged += OnLocation;
         Panes.Changed += OnPanes;
         if (Services.GetService(typeof(AppMode)) is AppMode { StartPath: string path } mode)
@@ -104,6 +201,11 @@ else
             Nav.NavigateTo(path);    // a detached window opens on its work item
         }
         Panes.Navigate(Panes.Active, CurrentPath);
+        if (saved is { Count: > 0 })   // #wi255 1.2: the panes as they were left
+        {
+            Panes.Restore([.. saved.Select(p => (p.Kind, p.Width))]);
+            if (Panes.Active.Path != CurrentPath) Nav.NavigateTo(Panes.Active.Path, replace: true);
+        }
         Settings.Changed += OnSettings;
     }
 
@@ -118,18 +220,65 @@ else
     private void OnPanes() => InvokeAsync(() =>
     {
         if (Panes.Active.Path != CurrentPath) Nav.NavigateTo(Panes.Active.Path, replace: true);
+        if (!Detached)
+        {
+            SaveLayout();
+            (Services.GetService(typeof(TaskManager.Agents.ChatSessions)) as TaskManager.Agents.ChatSessions)?.Keep(Panes.All);   // a closed chat pane gives its chat up
+        }
         StateHasChanged();
     });
 
-    /// <summary>Alt+\: another pane to the right of the active one, showing the same page. Four at most, and none the window has no room to show.</summary>
+    private bool paletteOpen;
+    private IReadOnlyList<Pane> shownNow = [];
+
+    /// <summary>Alt+\ (#wi255 1.2): the command palette, which opens a NEW pane beside the tracked one: a browser view (on the same page), a search (not yet) or a chat.</summary>
     [JSInvokable]
-    public Task SplitPane() => InvokeAsync(() =>
+    public Task OpenPalette() => InvokeAsync(() =>
     {
         if (Detached) return;
-        if (Panes.All.Count >= Panes.Max) Popups.Toast("Four panes is the most.", ToastKind.Info);
-        else if (Panes.All.Count >= fit) Popups.Toast("Too narrow for another pane: widen the window.", ToastKind.Info);
-        else Panes.Split();
+        paletteOpen = true;
+        StateHasChanged();
     });
+
+    private void ClosePalette() => paletteOpen = false;
+
+    /// <summary>The palette's pick: a new pane right of the tracked one, which the menu then tracks. Any number side by side; those the window has no room for are in the tab strip.</summary>
+    private void OpenPane(string kind)
+    {
+        paletteOpen = false;
+        Panes.Open(kind == Panes.ChatKind ? Panes.ChatPath : Panes.Active.IsChat ? "" : Panes.Active.Path);
+    }
+
+    /// <summary>Ctrl+Alt+Left / Right: the tracked pane trades places with its neighbour (never stacked); at the edge nothing moves.</summary>
+    [JSInvokable]
+    public Task SwapPane(int direction) => InvokeAsync(() => { if (!Detached) Panes.Swap(direction); });
+
+    /// <summary>Ctrl+Shift+Left / Right: the side menu tracks the neighbouring pane (the yellow dot moves).</summary>
+    [JSInvokable]
+    public Task TrackPane(int direction) => InvokeAsync(() => { if (!Detached) Panes.Track(direction); });
+
+    /// <summary>A drag of a border between panes ended (app.js): the shown panes' widths in px, left to right; none: back to equal widths. Kept with the layout.</summary>
+    [JSInvokable]
+    public Task PaneWidthsChanged(double[]? widths) => InvokeAsync(() =>
+    {
+        if (Detached) return;
+        IReadOnlyList<Pane> shown = shownNow;
+        if (widths is not { Length: > 0 }) Panes.SetWidths([.. Panes.All.Select(p => (Panes.Number(p), 0d))]);
+        else Panes.SetWidths([.. shown.Zip(widths).Select(x => (Panes.Number(x.First), Math.Round(x.Second, 1)))]);
+    });
+
+    /// <summary>The panes' row: how many are shown, and their widths as dragged (a pane without one counts as an average one); with none dragged, equal columns.</summary>
+    private static string ColumnsStyle(IReadOnlyList<Pane> shown)
+    {
+        string style = $"--shown:{shown.Count}";
+        double[] known = [.. shown.Where(p => p.Width is > 0).Select(p => p.Width!.Value)];
+        if (known.Length > 0)
+            style += ";--cols:" + string.Join(" ", shown.Select(p => $"minmax(320px, {(p.Width is > 0 ? p.Width.Value : known.Average()).ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)}fr)"));
+        return style;
+    }
+
+    /// <summary>The window's panes as the user settings keep them (#wi255 1.2): kinds, order and widths.</summary>
+    private void SaveLayout() => Settings.SavePaneLayout([.. Panes.All.Select(p => new SavedPane(p.Kind, p.Width is > 0 ? p.Width : null))]);
 
     /// <summary>Ctrl+W: closes the active pane. The last one stays: this never closes the window.</summary>
     [JSInvokable]
@@ -138,20 +287,17 @@ else
         if (!Detached) Panes.Close(Panes.Active);
     });
 
-    private bool rightPanelOpen;   // per window, closed at start, not saved
 
     /// <summary>Ctrl+Shift+&lt;: the side menu's collapse button, from the keyboard (the same state the button sets).</summary>
     [JSInvokable]
     public Task ToggleMenu() => InvokeAsync(() => { if (!Detached) Popups.ToggleMenuExpanded(); });
 
-    /// <summary>Ctrl+Shift+&gt;: the right panel opens or closes.</summary>
+    /// <summary>
+    /// Ctrl+Shift+&gt; (#wi255 1.16): shows or hides the right menu (the side menu of 1.3). Hidden for want of sections, it shows empty, a target to drop sections on; pressed again it
+    /// hides. It opens no pane: chat panes come from the command palette.
+    /// </summary>
     [JSInvokable]
-    public Task ToggleRightPanel() => InvokeAsync(() =>
-    {
-        if (Detached) return;
-        rightPanelOpen = !rightPanelOpen;
-        StateHasChanged();
-    });
+    public Task ToggleRightMenu() => InvokeAsync(() => { if (!Detached) Popups.ToggleRightMenu(); });
 
     /// <summary>Alt+Win+\: one more full window, on the active pane's page.</summary>
     [JSInvokable]
@@ -170,6 +316,7 @@ else
         self = DotNetObjectReference.Create(this);
         await Js.InvokeVoidAsync("rtm.setPanelWidths", Settings.MenuWidth, Settings.RightPanelWidth);   // the widths the user dragged to, before the fit count measures the menu
         systemDark = await Js.InvokeAsync<bool>("rtm.watchDark", self);   // current OS setting + notify on change
+        if (Window is not null) { maximized = Window.Maximized; Window.ButtonLit += OnButtonLit; await Js.InvokeVoidAsync("rtm.watchWindowBar", self); }   // #wi255 1.20: drag, double-click and top edges of the title bar
         await Js.InvokeVoidAsync("rtm.watchPanes", self);   // Alt+\, Ctrl+W, Alt+Win+\
         bool narrow = await Js.InvokeAsync<bool>("rtm.watchNarrow", self);
         if (narrow != narrowWindow) { narrowWindow = narrow; Popups.SetNarrowWindow(narrow); }
@@ -223,6 +370,7 @@ else
         await Js.InvokeVoidAsync("rtm.setTheme", setting);
         await Js.InvokeVoidAsync("rtm.setHints", Settings.Current.Hints);
         (Services.GetService(typeof(WindowFrame)) as WindowFrame)?.Apply(theme);   // desktop host only
+        StateHasChanged();   // the title bar takes the theme's caption colours
     }
 
     public void Dispose()
@@ -230,6 +378,7 @@ else
         Settings.Changed -= OnSettings;
         Panes.Changed -= OnPanes;
         Nav.LocationChanged -= OnLocation;
+        if (Window is not null) Window.ButtonLit -= OnButtonLit;
         self?.Dispose();
     }
 }

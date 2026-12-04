@@ -25,7 +25,7 @@
                     <span>@error</span>
                     @if (turn.CanLogIn)
                     {
-                        <button type="button" class="chat-retry" @onclick="() => OnLogIn.InvokeAsync(turn)" title="Opens a terminal: sbx exec -it ... claude auth login">Log in</button>
+                        <button type="button" class="chat-retry" @onclick="() => OnLogIn.InvokeAsync(turn)" data-hint="Opens a terminal: sbx exec -it ... claude auth login">Log in</button>
                     }
                     <button type="button" class="chat-retry" disabled="@Running" @onclick="() => OnRetry.InvokeAsync(turn)">Try again</button>
                 </div>

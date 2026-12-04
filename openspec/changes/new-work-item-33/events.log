@@ -4,3 +4,11 @@
 2026-11-12T06:18:52 | Artyom-kurguzkin | priority | low -> high
 2026-11-12T06:18:55 | Artyom-kurguzkin | label | none -> feature
 2026-11-12T06:19:24 | Artyom-kurguzkin | feature | none -> multiplay
+2026-12-04T14:23:04+10:30 | Artyom-kurguzkin | status | {"id":"7849bd-22ba9399b3","c":"2026-12-04T03:53:04.481Z/0000/7849bd","t":"wi:162","f":{"status":"Research","moved":"2026-12-04"},"say":"Backlog -> Research","v":1}
+2026-12-04T14:23:05+10:30 | Artyom-kurguzkin | status | {"id":"7849bd-5b5e78f07f","c":"2026-12-04T03:53:05.343Z/0000/7849bd","t":"wi:162","f":{"status":"Backlog","moved":"2026-12-04"},"say":"Research -> Backlog","v":1}
+2026-12-04T14:23:05+10:30 | Artyom-kurguzkin | status | {"id":"7849bd-aaa5648a6e","c":"2026-12-04T03:53:05.843Z/0000/7849bd","t":"wi:162","f":{"status":"Research","moved":"2026-12-04"},"say":"Backlog -> Research","v":1}
+2026-12-04T14:23:06+10:30 | Artyom-kurguzkin | status | {"id":"7849bd-079c4a1f21","c":"2026-12-04T03:53:06.184Z/0000/7849bd","t":"wi:162","f":{"status":"Backlog","moved":"2026-12-04"},"say":"Research -> Backlog","v":1}
+2026-12-04T14:23:07+10:30 | Artyom-kurguzkin | status | {"id":"7849bd-a7c1c5dfe8","c":"2026-12-04T03:53:07.432Z/0000/7849bd","t":"wi:162","f":{"status":"Research","moved":"2026-12-04"},"say":"Backlog -> Research","v":1}
+2026-12-04T14:23:07+10:30 | Artyom-kurguzkin | status | {"id":"7849bd-bd80b4d804","c":"2026-12-04T03:53:07.748Z/0000/7849bd","t":"wi:162","f":{"status":"Backlog","moved":"2026-12-04"},"say":"Research -> Backlog","v":1}
+2026-12-04T14:23:17+10:30 | Artyom-kurguzkin | status | {"id":"7849bd-9a8515a60c","c":"2026-12-04T03:53:17.134Z/0000/7849bd","t":"wi:162","f":{"status":"Research","moved":"2026-12-04"},"say":"Backlog -> Research","v":1}
+2026-12-04T14:23:17+10:30 | Artyom-kurguzkin | status | {"id":"7849bd-fabb1a1c39","c":"2026-12-04T03:53:17.656Z/0000/7849bd","t":"wi:162","f":{"status":"Backlog","moved":"2026-12-04"},"say":"Research -> Backlog","v":1}

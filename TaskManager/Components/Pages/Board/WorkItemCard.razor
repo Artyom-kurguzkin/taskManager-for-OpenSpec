@@ -9,7 +9,7 @@
 <article class="card @(Options.Compact ? "collapsed" : "") @(Selected ? "selected" : "") @Examine" data-sk data-id="@Item.Id" data-examined="@(Examine == "ex-on" ? "" : null)"
          @ondragstart="() => OnDragStart.InvokeAsync(Item)" @onclick="OnClick"
          @ondrop="() => OnDrop.InvokeAsync(Item)" @ondrop:stopPropagation="true">
-    <span class="band" style="--band:var(@BoardModel.ColourOf(Item, Options.ColorBy, Day, Colours))">@if (Uncommitted) { <i class="dirty-dot" title="Uncommitted changes"></i> }@Item.Title</span>
+    <span class="band" style="--band:var(@BoardModel.ColourOf(Item, Options.ColorBy, Day, Colours))">@if (Uncommitted) { <i class="dirty-dot" data-hint="Uncommitted changes"></i> }@Item.Title</span>
     @if (!Options.Compact)
     {
         @* features as chips (when the view arranges by feature the status goes there; when it arranges by both, the line is empty). A field the view arranges by is left out: the column, row or colour already says it. *@
@@ -19,9 +19,9 @@
             else { @foreach (string name in FeatureNames) { <span class="feat">@name</span> } }
         </span>
         <span class="meta-row">
-            <span class="stamp-line" title="Last changed @Ui.Time(Item.Modified), @Ui.DayWithYear(DateOnly.FromDateTime(Item.Modified))"><span class="cap">updated</span> <span class="stamp">@Ui.Stamp(Item.Modified)</span></span>
+            <span class="stamp-line" data-hint="Last changed @Ui.Time(Item.Modified), @Ui.DayWithYear(DateOnly.FromDateTime(Item.Modified))"><span class="cap">updated</span> <span class="stamp">@Ui.Stamp(Item.Modified)</span></span>
             @if (!Arranged.Contains("contributor") && Item.Contributors.Count > 0) { <span class="who-list">@string.Join(", ", Item.Contributors)</span> }
-            @if (SubtaskTally.Of(Item, OpenBugs) is (var done, > 0 and var total)) { @if (!Arranged.Contains("contributor") && Item.Contributors.Count > 0) { <text> · </text> }<span class="subs" title="@done of @total subtasks done">@done/@total <span class="cap">subtasks</span></span> }
+            @if (SubtaskTally.Of(Item, OpenBugs) is (var done, > 0 and var total)) { @if (!Arranged.Contains("contributor") && Item.Contributors.Count > 0) { <text> · </text> }<span class="subs" data-hint="@done of @total subtasks done">@done/@total <span class="cap">subtasks</span></span> }
         </span>
         <span class="tags">
             @if (Item.Label is not null && !Arranged.Contains("label")) { <span class="tag lbl" style="--fill:var(@Ui.LabelColor(Item.Label))">@Item.Label</span> }
@@ -29,10 +29,10 @@
             {
                 @* started and due as one period (the one the view arranges by is left out); it wears the due colour once the due day is past *@
                 bool late = ShownDue is DateOnly due && due < Day && !Item.Archived;
-                <span class="tag dates @(ShownDue is null ? "" : "due") @(late ? "overdue hot" : "")" title="@DatesTip">@PeriodText</span>
+                <span class="tag dates @(ShownDue is null ? "" : "due") @(late ? "overdue hot" : "")" data-hint="@DatesTip">@PeriodText</span>
             }
-            @if (Failing) { <span class="tag hot tests-failing" title="A linked test failed in the latest run">tests failing</span> }
-            @if (Item.Warning is not null) { <span class="tag hot" title="@Item.Warning">!</span> }
+            @if (Failing) { <span class="tag hot tests-failing" data-hint="A linked test failed in the latest run">tests failing</span> }
+            @if (Item.Warning is not null) { <span class="tag hot" data-hint="@Item.Warning">!</span> }
         </span>
     }
 </article>

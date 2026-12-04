@@ -40,6 +40,39 @@ public class RunningTheAgentInASandboxTests : IDisposable
 
     private SandboxLauncher Launcher() => new(sbx, () => ChatSettings.Load(settingsFile), home, r => Path.Combine(r, "local", "task-tracking"));
 
+    // #wi217 1.9: the identity is git config in the sandbox (env vars would beat a later config), set from the model the chat settings saved, corrected when the session shows another.
+    [Fact(DisplayName = "The sandbox's git identity at start is the model saved in the chat settings, set by git config and not by the environment")]
+    public async Task IdentityFromTheSavedModel()
+    {
+        new ChatSettings { Model = "Opus 5.5" }.Save(settingsFile);
+        await using ChatSession chat = new(Launcher()) { SettingsPath = settingsFile };
+
+        await chat.OpenAsync(repo).WaitAsync(Wait);
+
+        string name = SandboxLauncher.SandboxName(repo);
+        Assert.Contains($"sbx exec {name} -- git config --global user.name agent [Opus 5.5]", sbx.Calls);
+        Assert.Contains($"sbx exec {name} -- git config --global user.email agent@noreply.invalid", sbx.Calls);
+        Assert.DoesNotContain(sbx.Calls, c => c.Contains("agent [Claude]"));
+        Assert.DoesNotContain("-e", Assert.Single(sbx.Started).Args);   // an env var would beat the config
+    }
+
+    [Fact(DisplayName = "A session that starts with another model than the chat knew sets the sandbox's git identity before the first prompt, and keeps the model")]
+    public async Task IdentityFollowsTheSessionsModel()
+    {
+        sbx.ModelAtStart = "opus";   // the agent's choice is named "Opus"; the chat settings have no model yet
+        await using ChatSession chat = new(Launcher()) { SettingsPath = settingsFile };
+
+        await chat.OpenAsync(repo).WaitAsync(Wait);   // no prompt yet
+
+        string user = $"sbx exec {SandboxLauncher.SandboxName(repo)} -- git config --global user.name ";
+        IReadOnlyList<string> calls = sbx.Calls;
+        int first = calls.ToList().IndexOf(user + "agent [Claude]"), then = calls.ToList().IndexOf(user + "agent [Opus]");
+        Assert.True(first >= 0 && then > first, string.Join(" | ", calls));
+        Assert.Contains(calls, c => c == user.Replace("user.name", "user.email") + "agent@noreply.invalid");
+        Assert.Equal("Opus", ChatSettings.LoadFile(settingsFile).Model);   // the next start has it from the first commit
+        Assert.Single(sbx.Started);   // in the sandbox the config is enough: no restart
+    }
+
     [Fact(DisplayName = "The agent starts with sbx exec -i in the project's sandbox")]
     public async Task StartsWithSbxExec()
     {
@@ -55,7 +88,7 @@ public class RunningTheAgentInASandboxTests : IDisposable
         Assert.NotEqual(name, SandboxLauncher.SandboxName(Path.Combine(root, "other", "My Repo")));   // two repositories with one folder name never share a sandbox
         (string file, string[] args) = Assert.Single(sbx.Started);
         Assert.Equal("sbx", file);
-        Assert.Equal(["exec", "-i", name, ChatSettings.DefaultCommand], args);
+        Assert.Equal(["exec", "-i", name, ChatSettings.DefaultCommand], WithoutEnv(args));
         Assert.Single(sbx.Calls, c => c.StartsWith($"sbx create --name {name} "));   // created on the first chat
 
         sbx.Exists = true;   // kept: the next chat only execs in it
@@ -334,7 +367,7 @@ public class RunningTheAgentInASandboxTests : IDisposable
         sbx.Exists = false;
         sbx.TemplateBuilt = false;
         await using BunitContext ctx = SettingsContext(Launcher(), terminal);
-        IRenderedComponent<ChatSettingsPopover> popover = ctx.Render<ChatSettingsPopover>(p => p.Add(c => c.Root, repo));
+        IRenderedComponent<ChatSettingsForm> popover = ctx.Render<ChatSettingsForm>(p => p.Add(c => c.Root, repo));
         await popover.InvokeAsync(() => popover.FindAll("button.chat-set-btn").First(b => b.TextContent.Trim() == "Check").Click());
         Assert.Contains("There is no sandbox", popover.Find("[role=status]").TextContent);
 
@@ -362,7 +395,7 @@ public class RunningTheAgentInASandboxTests : IDisposable
         sbx.TemplateBuilt = false;
         sbx.DockerRunning = false;
         await using BunitContext ctx = SettingsContext(Launcher(), _ => opened++);
-        IRenderedComponent<ChatSettingsPopover> popover = ctx.Render<ChatSettingsPopover>(p => p.Add(c => c.Root, repo));
+        IRenderedComponent<ChatSettingsForm> popover = ctx.Render<ChatSettingsForm>(p => p.Add(c => c.Root, repo));
 
         await popover.InvokeAsync(() => popover.FindAll("button.chat-set-btn").First(b => b.TextContent.Trim() == "Log in").Click());
 
@@ -402,7 +435,7 @@ public class RunningTheAgentInASandboxTests : IDisposable
         Assert.Single(sbx.Calls, c => c.StartsWith("sbx create "));   // one create in all
         Assert.Equal(new SandboxStatus(SandboxPhase.Ready, "Sandbox ready"), launcher.StatusOf(repo));
         Assert.Null(chat.Turns.Single().Error);
-        Assert.Equal(["exec", "-i", name, ChatSettings.DefaultCommand], sbx.Started.Single().Args);
+        Assert.Equal(["exec", "-i", name, ChatSettings.DefaultCommand], WithoutEnv(sbx.Started.Single().Args));
     }
 
     [Fact(DisplayName = "A sandbox that exists is started when the project opens, and not created again")]
@@ -607,8 +640,8 @@ public class RunningTheAgentInASandboxTests : IDisposable
         bar.WaitForAssertion(() => Assert.Equal("Sandbox ready", bar.Find(".chat-sandbox").TextContent.Trim()), Wait);
 
         // Settings' status line is the same state
-        await bar.InvokeAsync(() => bar.Find("button.chat-settings-btn").Click());
-        Assert.Equal("Sandbox ready", bar.Find(".chat-settings-pop [role=status]").TextContent.Trim());
+        IRenderedComponent<ChatSettingsForm> settings = ctx.Render<ChatSettingsForm>(p => p.Add(c => c.Root, repo));   // #wi255 1.16: the Settings page's form
+        Assert.Equal("Sandbox ready", settings.Find(".chat-settings [role=status]").TextContent.Trim());
 
         // a sandbox that cannot be made says why, in the alert style
         sbx.DockerRunning = false;
@@ -635,7 +668,7 @@ public class RunningTheAgentInASandboxTests : IDisposable
         await chat.OpenAsync(other).WaitAsync(Wait);   // another project became the active one
         await WaitFor(() => first.Closed);   // the unused session's agent ended
         Assert.Equal(2, sbx.Started.Count);
-        Assert.Equal(["exec", "-i", SandboxLauncher.SandboxName(other), ChatSettings.DefaultCommand], sbx.Started[1].Args);
+        Assert.Equal(["exec", "-i", SandboxLauncher.SandboxName(other), ChatSettings.DefaultCommand], WithoutEnv(sbx.Started[1].Args));
         FakeAcpAgent second = sbx.Agent;
 
         await chat.SendAsync("hello", other).WaitAsync(Wait);   // the first prompt uses it: no third agent
@@ -767,6 +800,9 @@ public class RunningTheAgentInASandboxTests : IDisposable
         Assert.False((await Session(Launcher(), repo, sbx)).ContainsKey("systemPrompt"));
     }
 
+    /// <summary>An sbx exec command line without its -e flags (#wi217: the agent's commit identity, checked in AgentsWorkInsideItemsTests).</summary>
+    private static string[] WithoutEnv(string[] args) => [.. args.Where((a, i) => a != "-e" && (i == 0 || args[i - 1] != "-e"))];
+
     /// <summary>Records every command line; answers sbx and docker like an installed, signed-in sbx; the agent it starts is the in-memory fake.</summary>
     private sealed class FakeSbx : ISandboxRunner
     {
@@ -777,6 +813,8 @@ public class RunningTheAgentInASandboxTests : IDisposable
         public string Script = "reply", PermissionKind = "edit";
         /// <summary>Whether the agents it starts advertise sessionCapabilities.systemPrompt, as the pinned claude-agent-acp does.</summary>
         public bool SystemPrompt = true;
+        /// <summary>The model choice the agents it starts begin with (the fake's own default: "default").</summary>
+        public string ModelAtStart = "default";
         /// <summary>The agent the last <see cref="Start"/> connected to.</summary>
         public FakeAcpAgent Agent { get; private set; } = new();
         public List<string[]> Commands { get; } = [];
@@ -813,12 +851,12 @@ public class RunningTheAgentInASandboxTests : IDisposable
 
         private (int, string) Remove() { Exists = false; return (0, ""); }
 
-        public IAgentConnection Start(string file, IReadOnlyList<string> args, string cwd)
+        public IAgentConnection Start(string file, IReadOnlyList<string> args, string cwd, IReadOnlyDictionary<string, string>? env = null)
         {
             if (Missing.Contains(file)) throw new Win32Exception(2, "An error occurred trying to start process '" + file + "'. The system cannot find the file specified.");   // as Process.Start says it
             lock (Started) Started.Add((file, [.. args]));
-            Agent = new FakeAcpAgent(Script) { PermissionKind = PermissionKind, SystemPrompt = SystemPrompt };   // one process per chat
-            if (file == "sbx" && args.Count > 3 && Missing.Contains(args[3])) Agent.DiesWith = $"executable file `{args[3]}` not found in $PATH: No such file or directory";   // as sbx exec says it
+            Agent = new FakeAcpAgent(Script) { PermissionKind = PermissionKind, SystemPrompt = SystemPrompt, Model = ModelAtStart };   // one process per chat
+            if (file == "sbx" && WithoutEnv([.. args]) is { Length: > 3 } exec && Missing.Contains(exec[3])) Agent.DiesWith = $"executable file `{exec[3]}` not found in $PATH: No such file or directory";   // as sbx exec says it
             return Agent.Connect();
         }
     }

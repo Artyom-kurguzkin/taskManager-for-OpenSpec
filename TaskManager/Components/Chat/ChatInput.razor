@@ -1,6 +1,6 @@
 @implements IAsyncDisposable
 @using TaskManager.Agents
-@inject ChatSession Chat
+@inject ChatSession WindowChat
 @inject IJSRuntime Js
 @inject IServiceProvider Services
 @* The chat's input pane (#wi247 C7, plan 2.6): under a horizontal drag line (data-split="chat-input": app.js moves it, a double-click resets it, the height is kept per computer),
@@ -8,14 +8,14 @@
    to the active pane. "/" at the start lists the agent's slash commands (Up / Down, Tab or Enter completes). While a turn runs (a permission waiting included) the box takes text and
    does not send. An attachment goes by what the agent accepts (ChatSession.Refusal): when it cannot, the box says why. *@
 <div class="chat-split" data-split="chat-input" role="separator" aria-orientation="horizontal" aria-label="Height of the message box" tabindex="0"
-     title="Drag to resize the message box; double-click to reset"></div>
+     data-hint="Drag to resize the message box; double-click to reset"></div>
 <div class="chat-compose">
     @if (attachments.Count > 0)
     {
         <ul class="chat-chips" aria-label="Attachments to send">
             @foreach (PromptAttachment a in attachments)
             {
-                <li class="chat-chip" title="@($"{a.Name}, {a.MimeType}, {Size(a.Size)}")">
+                <li class="chat-chip" data-hint="@($"{a.Name}, {a.MimeType}, {Size(a.Size)}")">
                     <span class="chat-chip-name">@a.Name</span>
                     <button type="button" class="chat-chip-x" aria-label="@($"Remove {a.Name}")" @onclick="() => attachments.Remove(a)">×</button>
                 </li>
@@ -49,6 +49,10 @@
 </div>
 
 @code {
+    /// <summary>#wi255 1.2: the chat of the pane this is drawn in (ChatPanel cascades it); outside a chat pane, the window's chat.</summary>
+    [CascadingParameter] public ChatSession? PaneChat { get; set; }
+    private ChatSession Chat => PaneChat ?? WindowChat;
+
     /// <summary>The open project: the prompt's working folder, and what "inside the repository" means for an attachment. Null: nothing to chat about.</summary>
     [Parameter] public string? Root { get; set; }
 

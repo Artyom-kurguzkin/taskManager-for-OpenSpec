@@ -1,10 +1,10 @@
 @using TaskManager.Agents
 @using TaskManager.Agents.Sandbox
-@inject ChatSession Chat
+@inject ChatSession WindowChat
 @inject UiService Popups
 @inject IServiceProvider Services
 @implements IDisposable
-@* The chat's Settings (#wi247 C7, plan 2.6 and 2.8), opened from the bottom bar. Everything here stays on this computer (chat-settings.json; per project for the security ones):
+@* The chat's Settings (#wi247 C7, plan 2.6 and 2.8): the form of the chat settings page (#wi255 1.16: ChatSettingsPage, opened from the bottom bar's label in a pane). Everything here stays on this computer (chat-settings.json; per project for the security ones):
    - Connection: the agent command; the project's sandbox, its state and image read on request (sbx inspect, sbx template ls); Log in (a visible terminal running
      `sbx exec -it <sandbox> claude auth login`); Remove and Rebuild of this project's sandbox, each after a confirmation, since a remove loses the login.
    - "Run agents without a sandbox": only this click turns it on, after a confirmation.
@@ -26,14 +26,14 @@
         {
             <div class="chat-set-row">
                 <span>Sandbox</span>
-                <span class="mono chat-set-name" title="@SandboxLauncher.SandboxName(Root)">@SandboxLauncher.SandboxName(Root)</span>
+                <span class="mono chat-set-name" data-hint="@SandboxLauncher.SandboxName(Root)">@SandboxLauncher.SandboxName(Root)</span>
             </div>
             <p class="chat-set-note" role="status">@(say ?? (state is not null ? StateText(state) : Live?.Line ?? "Not checked yet."))</p>
             @if (Launcher is not null)
             {
                 <div class="chat-set-actions">
                     <button type="button" class="chat-set-btn" disabled="@busy" @onclick="Check">Check</button>
-                    <button type="button" class="chat-set-btn" disabled="@(busy || settings.Unsandboxed)" @onclick="LogIn" title="Opens a terminal: sbx exec -it @SandboxLauncher.SandboxName(Root) claude auth login">Log in</button>
+                    <button type="button" class="chat-set-btn" disabled="@(busy || settings.Unsandboxed)" @onclick="LogIn" data-hint="Opens a terminal: sbx exec -it @SandboxLauncher.SandboxName(Root) claude auth login">Log in</button>
                     <button type="button" class="chat-set-btn" disabled="@(busy || Chat.Running)" @onclick="Remove">Remove</button>
                     <button type="button" class="chat-set-btn" disabled="@(busy || Chat.Running)" @onclick="Rebuild">Rebuild</button>
                 </div>
@@ -78,6 +78,10 @@
 </div>
 
 @code {
+    /// <summary>#wi255 1.2: the chat of the pane this is drawn in (ChatPanel cascades it); outside a chat pane, the window's chat.</summary>
+    [CascadingParameter] public ChatSession? PaneChat { get; set; }
+    private ChatSession Chat => PaneChat ?? WindowChat;
+
     /// <summary>The project the per-project settings are for (the open one).</summary>
     [Parameter] public string? Root { get; set; }
     /// <summary>Something was saved (the bar shows the unsandboxed word again).</summary>

@@ -302,16 +302,19 @@ public sealed partial class ChatSession(IAgentLauncher launcher, BoardBridge? bo
     }
 
     /// <summary>Starts the agent, initialize, session/new: the options it answers with are the bar's. A start that fails leaves no process behind.</summary>
-    private async Task<(IAgentConnection, string)> StartSessionAsync(string cwd, Action<string> progress)
+    private async Task<(IAgentConnection, string)> StartSessionAsync(string cwd, Action<string> progress, bool again = false)
     {
         unsandboxedStart = Settings().Unsandboxed;   // as the launcher reads it now: auto-answer never applies to an agent started on the host
-        IAgentConnection agent = await launcher.StartAsync(cwd, CancellationToken.None, progress);
+        string? started = KnownModel() ?? Settings().Model;   // #wi217 1.9: its commits are by agent [the chosen model, else the one the chat settings kept]
+        IAgentConnection agent = await launcher.StartAsync(cwd, started, CancellationToken.None, progress);
+        identityModel = started;
         if (disposed) { await agent.DisposeAsync(); throw new ObjectDisposedException(nameof(ChatSession)); }   // the app closed while the sandbox was made ready
         agent.Updated += OnUpdate;
         agent.Ended += OnEnded;
         agent.RequestPermission = OnPermission;
         connection = agent;
-        try { return await NewSessionAsync(agent, cwd); }
+        (IAgentConnection, string) opened;
+        try { opened = await NewSessionAsync(agent, cwd); }
         catch (Exception)
         {
             agent.Ended -= OnEnded;
@@ -319,6 +322,25 @@ public sealed partial class ChatSession(IAgentLauncher launcher, BoardBridge? bo
             await agent.DisposeAsync();
             throw;
         }
+        if (KnownModel() is not { } model) return opened;
+        Remember(model);
+        if (await SetIdentityAsync(cwd, model) || again) return opened;
+        await CloseAsync(agent);   // before the first prompt: started again with the model it runs (it is the saved one now)
+        return await StartSessionAsync(cwd, progress, again: true);
+    }
+
+    private string? identityModel;   // the model the agent's commit identity names (#wi217 1.9/1.10)
+
+    /// <summary>
+    /// #wi217 1.9/1.10, the one place a model's commit identity is set on the running agent, at the session's start and when the owner picks another model: true when the identity names
+    /// <paramref name="model"/> now; false when the launcher cannot change it in the running agent (on this computer it is the process environment), the start then starts it again.
+    /// </summary>
+    private async Task<bool> SetIdentityAsync(string cwd, string model)
+    {
+        if (model == identityModel) return true;
+        if (!await launcher.SetCommitIdentityAsync(cwd, model, CancellationToken.None)) return false;
+        identityModel = model;
+        return true;
     }
 
     /// <summary>The agent as the chat file names it: the name it sent on initialize, else its configured command's file name (claude-agent-acp), never a bare "agent".</summary>
@@ -338,7 +360,7 @@ public sealed partial class ChatSession(IAgentLauncher launcher, BoardBridge? bo
             {
                 Turn? asking = current;
                 if (r.Method == "tools/call" && r.ToolCallId is { } call && asking is not null) HideTool(asking, call);   // a board call shows as its events
-                BoardSession s = new(cwd, AgentName, Id, currentNo, BoardTools ?? AllowedTools(b, cwd));   // read now: the chat file exists by the time the agent calls a tool, and Settings may have changed
+                BoardSession s = new(cwd, AgentName, Id, currentNo, BoardTools ?? AllowedTools(b, cwd), ModelChosen());   // read now: the chat file exists by the time the agent calls a tool, and Settings may have changed
                 McpResponse answer = await b.AnswerAsync(r, s);
                 if (r.Method == "tools/call" && asking is not null && BoardMcp.ViaOf((s.ChatId, s.PromptNo)) is { } via) ShowEvents(asking, cwd, via, r, answer);
                 return answer;

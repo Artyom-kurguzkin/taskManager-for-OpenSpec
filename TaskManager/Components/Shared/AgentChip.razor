@@ -1,5 +1,5 @@
 @* Marks work an agent added or changed that the user has not reviewed; a click marks it reviewed. *@
-<button type="button" class="cell filled agent-chip" style="--fill:var(--lilac)" title="@Tip" aria-label="Agent work: mark as reviewed"
+<button type="button" class="cell filled agent-chip" style="--fill:var(--lilac)" data-hint="@Tip" aria-label="Agent work: mark as reviewed"
         @onclick="OnReview" @onclick:stopPropagation="true">agent</button>
 
 @code {
@@ -9,7 +9,7 @@
 
     private string Tip => TipFor(By, At);
 
-    /// <summary>The tooltip of anything that marks agent work as reviewed on a click.</summary>
+    /// <summary>The hint of anything that marks agent work as reviewed on a click.</summary>
     public static string TipFor(string? by, DateTime? at) =>
         $"Added or changed by {by ?? "an agent"}{(at is DateTime t ? $" · {Ui.DayTime(t)}" : "")} — click to mark as reviewed";
 }

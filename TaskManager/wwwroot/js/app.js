@@ -63,6 +63,60 @@ window.rtm = {
   // The layout hands itself over once: the pane keys below call it (MainLayout.SplitPane / ClosePane / OpenWindow).
   watchPanes(dotnet) { _panes = dotnet; },
 
+  // #wi255 1.20: the window bar is the window's title bar (MainLayout header.win-bar; WindowFrame removed the native caption). A left press on it, off the window buttons,
+  // drags the window (MainLayout.WindowDrag: the native caption drag, so snap works); a second press within the double-click time and a few px maximises or restores
+  // (WindowDoubleClicked); a press on a .win-edge resizes from the top (WindowResize). A resize of the page asks whether the window is maximised now (WindowResized),
+  // and the bar dims while the window has no focus, as a native caption does.
+  watchWindowBar(dotnet) {
+    let last = null;
+    document.addEventListener("mousedown", (e) => {
+      if (e.button !== 0) return;
+      const bar = e.target.closest?.(".win-bar");
+      if (!bar || e.target.closest(".win-btn")) return;
+      e.preventDefault();
+      const edge = e.target.closest(".win-edge");
+      if (edge) { last = null; dotnet.invokeMethodAsync("WindowResize", edge.dataset.edge); return; }
+      const now = performance.now();
+      if (last && now - last.at < 500 && Math.abs(e.screenX - last.x) < 4 && Math.abs(e.screenY - last.y) < 4) { last = null; dotnet.invokeMethodAsync("WindowDoubleClicked"); return; }
+      last = { at: now, x: e.screenX, y: e.screenY };
+      dotnet.invokeMethodAsync("WindowDrag");
+    });
+    let pending = 0;
+    addEventListener("resize", () => { clearTimeout(pending); pending = setTimeout(() => dotnet.invokeMethodAsync("WindowResized"), 80); });
+    const focus = () => document.documentElement.classList.toggle("win-inactive", !document.hasFocus());
+    addEventListener("focus", focus);
+    addEventListener("blur", focus);
+    focus();
+    // #wi255 1.21: the window answers the system's hit test over the three window buttons (WindowFrame's input sink: HTMAXBUTTON brings the snap layouts), so it needs
+    // their rectangles: reported on layout and resize (MainLayout.WindowButtonsPlaced, which skips an unchanged report).
+    let placed = "";
+    const place = () => {
+      const buttons = [...document.querySelectorAll(".win-bar .win-btn")];
+      if (buttons.length !== 3) return;
+      const boxes = buttons.map((b) => { const r = b.getBoundingClientRect(); return [r.left, r.top, r.width, r.height]; });
+      const key = JSON.stringify([boxes, devicePixelRatio]);
+      if (key === placed) return;
+      placed = key;
+      dotnet.invokeMethodAsync("WindowButtonsPlaced", boxes, devicePixelRatio);
+    };
+    addEventListener("resize", place);
+    const strip = document.querySelector(".win-bar .win-buttons");
+    if (strip) new ResizeObserver(place).observe(strip);
+    place();
+  },
+
+  // #wi255 1.21: the window reports the pointer over one of its buttons ("min", "max", "close"; "" none), pressed or not: the page never sees the mouse there, so it lights
+  // the button (.hot, .down) and shows its hint in the bar's slot, as hovering it would.
+  windowButton(which, pressed) {
+    for (const b of document.querySelectorAll(".win-bar .win-btn")) {
+      const on = which !== "" && b.classList.contains("win-" + which);
+      b.classList.toggle("hot", on);
+      b.classList.toggle("down", on && pressed);
+    }
+    const slot = document.querySelector(".win-hint");
+    if (slot) slot.textContent = which === "" ? "" : document.querySelector(".win-bar .win-" + which)?.getAttribute("data-hint") ?? "";
+  },
+
   // The saved widths of the side menu and the right panel (px, or null = the default), put on at start (MainLayout) before the fit count measures the menu.
   setPanelWidths(menu, right) { _setWidth("menu", menu); _setWidth("right", right); },
 
@@ -83,33 +137,31 @@ window.rtm = {
     pop._placeObserver?.disconnect();   // one per element, however often it is placed
     pop._placeObserver = new ResizeObserver(() => { if (pop.isConnected) put(); else pop._placeObserver.disconnect(); });
     pop._placeObserver.observe(pop);   // content that grows or shrinks after opening (a status line) is placed again, so the menu never leaves the window
-    pop.classList.add("placed");
-    (pop.querySelector(".menu-filter") ?? pop.querySelector(".menu-item.cur, .menu-item"))?.focus();   // pickers: type to filter
+    pop.classList.add("placed");   // the focus is MenuList's (rtm.focusFirst)
   },
 };
 
-// ── Panes: Alt+\ splits the active pane, Ctrl+W closes it (the window itself never closes), Alt+Win+\ opens a full window;
-//    Ctrl+Shift+< folds / opens the side menu, Ctrl+Shift+> the right panel.
+// ── Panes: Alt+\ opens the command palette (a new browser view or chat beside the tracked pane, #wi255 1.2), Ctrl+W closes the tracked pane (the window itself never closes),
+//    Alt+Win+\ opens a full window; Ctrl+Alt+Left / Right swaps the tracked pane with its neighbour, Ctrl+Shift+Left / Right tracks the neighbour (not in a text field, where it
+//    selects words); Ctrl+Shift+< folds / opens the side menu, Ctrl+Shift+> shows / hides the right menu (#wi255 1.16).
 //    They work in text fields too, so they are taken before anything else sees the key. ──
 let _panes = null;
-let _beforePanel = null;   // what had the focus when the right panel opened
 addEventListener("keydown", (e) => {
   if (!_panes) return;
   const backslash = e.key === "\\" || e.code === "Backslash";
   if (backslash && e.altKey && !e.ctrlKey && !e.shiftKey) {
     e.preventDefault();
-    _panes.invokeMethodAsync(e.metaKey ? "OpenWindow" : "SplitPane");
+    _panes.invokeMethodAsync(e.metaKey ? "OpenWindow" : "OpenPalette");
+  } else if ((e.key === "ArrowLeft" || e.key === "ArrowRight") && e.ctrlKey && !e.metaKey && (e.altKey !== e.shiftKey)
+             && (e.altKey || !e.target?.closest?.("input, textarea, select, [contenteditable=''], [contenteditable='true']"))) {
+    e.preventDefault();
+    _panes.invokeMethodAsync(e.altKey ? "SwapPane" : "TrackPane", e.key === "ArrowLeft" ? -1 : 1);
   } else if ((e.key === "w" || e.key === "W" || e.code === "KeyW") && e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey) {
     e.preventDefault();   // the web view would close the window
     _panes.invokeMethodAsync("ClosePane");
   } else if (e.ctrlKey && e.shiftKey && !e.altKey && !e.metaKey && (e.code === "Comma" || e.code === "Period")) {
-    e.preventDefault();   // Ctrl+Shift+< folds / opens the side menu, Ctrl+Shift+> the right panel; matched on the physical key so other layouts work
-    if (e.code === "Period") {   // the panel focuses its chat input when it opens (ChatPanel); closing gives the focus back to where it was
-      const open = _rightOpen();
-      if (!open) _beforePanel = document.activeElement;
-      _panes.invokeMethodAsync("ToggleRightPanel").then(() => { if (open && _beforePanel?.isConnected) _beforePanel.focus(); });
-      return;
-    }
+    e.preventDefault();   // Ctrl+Shift+< folds / opens the side menu, Ctrl+Shift+> shows / hides the right menu; matched on the physical key so other layouts work
+    if (e.code === "Period") { _panes.invokeMethodAsync("ToggleRightMenu"); return; }   // #wi255 1.16: the right menu, not a chat pane (those come from Alt+\)
     _panes.invokeMethodAsync("ToggleMenu");
   } else if (e.key === "Enter" && !e.shiftKey && e.target?.matches?.("textarea.chat-input")) {
     e.preventDefault();   // Enter sends (ChatInput's handler still sees the key); Shift+Enter makes a newline
@@ -126,13 +178,13 @@ addEventListener("keydown", (e) => {
 //    (drag, Up / Down) and sets --chat-input-h; its height is saved per computer through ChatInput.InputHeightChanged.
 //    role="separator" strips; a drag moves the border with pointer capture, a double click (or Enter) puts both neighbours back to their default, Left / Right move it 32px,
 //    and Alt+[ / Alt+] resize the panel that holds the focus. The menu's and the right panel's widths are CSS variables on <html> (--menu-w, --right-w) and are saved
-//    (MainLayout.PanelWidthsChanged) once a drag ends or the keys paused; the panes' columns are --cols on main.panes and are not saved (the layout drops them when the number of panes changes). ──
+//    (MainLayout.PanelWidthsChanged) once a drag ends or the keys paused; the panes' columns are --cols on main.panes and are kept with the pane layout (MainLayout.PaneWidthsChanged). ──
 const _LIMITS = { menu: [180, 480, 240], right: [200, 600, 280], "chat-input": [56, 480, 96] }, _PANE_MIN = 320, _STEP = 32;   // [min, max, default] in px
 const _width = { menu: null, right: null, "chat-input": null };   // as set; null = the default
 const _VARS = { menu: "--menu-w", right: "--right-w", "chat-input": "--chat-input-h" };
 const _saved = (kind) => kind === "menu" || kind === "right" || kind === "chat-input";   // the borders whose place is kept
 const _rows = (kind) => kind === "chat-input";   // a horizontal border: it moves up and down
-let _saveTimer = 0, _chatInput = null;
+let _saveTimer = 0, _chatInput = null, _paneTimer = 0;
 
 function _setWidth(kind, w) {
   const [min, limit] = _LIMITS[kind], max = _rows(kind) ? Math.max(min, Math.min(limit, innerHeight * 0.6)) : limit;   // the message box never takes most of the window
@@ -180,6 +232,7 @@ function _resetSplit(kind) {
   else _setPanes(null);
   _syncSplitters();
   if (_saved(kind)) _saveSoon(true, kind);
+  else if (kind.startsWith("pane-")) _sendPanes(true);
 }
 /** The values a separator announces: where it is, and how far it can go (px of the panel on its left, or the panel's own width for the right one). */
 function _splitValues(kind) {
@@ -220,7 +273,10 @@ function _endSplit(e) {
   d.el.classList.remove("dragging");
   document.body.classList.remove("is-splitting", "is-splitting-rows");
   if (_saved(d.kind)) _saveSoon(true, d.kind);
+  else if (d.kind.startsWith("pane-")) _sendPanes();
 }
+/** The panes' widths after a drag (px, left to right; none: back to equal), kept with the layout in the user settings (MainLayout.PaneWidthsChanged, #wi255 1.2). */
+function _sendPanes(reset) { _panes?.invokeMethodAsync("PaneWidthsChanged", reset ? null : _paneWidths()); }
 document.addEventListener("pointerup", _endSplit);
 document.addEventListener("pointercancel", _endSplit);
 document.addEventListener("dblclick", (e) => { const el = e.target.closest?.("[data-split]"); if (el) _resetSplit(el.dataset.split); });
@@ -255,22 +311,18 @@ function _resizeFocused(sign) {
     else return;
   } else if (kind + 1 < panes.length) _movePane(kind, sign * _STEP);
   else _movePane(kind - 1, -sign * _STEP);
+  if (typeof kind === "number") { clearTimeout(_paneTimer); _paneTimer = setTimeout(() => _sendPanes(), 400); }
   _syncSplitters();
   _saveSoon();
 }
 
 document.addEventListener("keydown", (e) => {
-  // Arrow keys move between items of an open menu.
+  // A menu's arrow keys are MenuList's (#wi255 1.17, rtm.focusFirst below).
   const pop = document.querySelector(".menu-pop");
-  if (pop && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
-    const items = [...pop.querySelectorAll(".menu-item")], i = items.indexOf(document.activeElement);
-    items[(i + (e.key === "ArrowDown" ? 1 : -1) + items.length) % items.length]?.focus();
-    e.preventDefault();
-    return;
-  }
   if (e.key !== "Escape") return;
   if (_hints.active) { _hints.hide(); return; }
   if (pop) { document.querySelector(".menu-backdrop")?.click(); return; }                     // close the open menu
+  if (e.target.closest?.(".menu-list")) return;                                               // the palette, the chat's tray: their MenuList takes Esc
   const cancel = document.querySelector(".dialog .dialog-cancel");
   if (cancel) { cancel.click(); return; }                                                      // cancel the open dialog
   if (e.target.closest?.("[data-own-esc]")) return;                                            // the field cancels itself (subtask editor)
@@ -981,6 +1033,44 @@ rtm.fillEditor = function (el) {
 // Worklog: a Shift-click on a date or an entry opens its menu; the browser would also extend the text selection to it, so that mousedown is not let through.
 document.addEventListener("mousedown", (e) => { if (e.shiftKey && e.target.closest?.(".wk-e, .wk-date") && !e.target.closest(".wk-edit")) e.preventDefault(); });
 // Worklog: whether the focus is (still) inside the element, asked after a focusout (Tab from the note's title to its text keeps the editor, a click elsewhere leaves it).
+// #wi255 1.17: the one keyboard mechanism of popup lists (MenuList / MenuItem). The list keeps which item is current (tabindex 0) and handles the keys; these put the window's
+// focus on it and stop the browser's own action of the keys the list takes (Tab leaving, the arrows scrolling, Enter clicking an item the list picks itself).
+const _focusBacks = [];   // { el, back }: where the focus was before a list took it
+function _listKeys(e) {
+  const list = e.currentTarget, h = list.getAttribute("aria-orientation") === "horizontal";
+  if (e.key === "ArrowDown" && e.target.matches?.(".menu-filter")) {   // a picker's filter box: Down goes into its list
+    list.querySelector("[data-roving][tabindex='0']")?.focus();
+    e.preventDefault();
+    return;
+  }
+  const item = e.target.closest?.("[data-roving]");
+  if (!item || item.closest(".menu-list") !== list) return;
+  if (e.key === "Tab" || e.key === (h ? "ArrowLeft" : "ArrowUp") || e.key === (h ? "ArrowRight" : "ArrowDown") || (e.key === "Enter" && item.hasAttribute("data-enter"))) e.preventDefault();
+}
+rtm.focusFirst = function (el, opening, gently) {
+  if (!el) return;
+  const now = document.activeElement;
+  if (gently && now?.closest?.("input, textarea, [contenteditable='true'], [contenteditable='']") && !el.contains(now)) return;   // not taken from a text field
+  if (!el.contains(now) && !_focusBacks.some(b => b.el === el)) _focusBacks.push({ el, back: now });
+  if (!el._listKeys) { el._listKeys = true; el.addEventListener("keydown", _listKeys); }
+  const go = (tries) => {
+    const to = (opening && el.querySelector(".menu-filter")) || el.querySelector("[data-roving][tabindex='0']")
+      || el.querySelector("input:not([disabled]), select:not([disabled]), textarea:not([disabled]), button:not([disabled]), [href], [tabindex]:not([tabindex='-1'])");
+    to?.focus();
+    if (to && document.activeElement !== to && tries > 0) requestAnimationFrame(() => go(tries - 1));   // not shown yet (a menu is placed first)
+  };
+  go(10);
+};
+// The focus goes back where it was: for el (still drawn) when the focus is in it, or for every list that is gone when the focus was lost with it.
+rtm.focusBack = function (el) {
+  for (let i = _focusBacks.length - 1; i >= 0; i--) {
+    const b = _focusBacks[i];
+    if (el ? b.el !== el : b.el.isConnected) continue;
+    _focusBacks.splice(i, 1);
+    const now = document.activeElement;
+    if (b.back?.isConnected && (!now || now === document.body || b.el.contains(now))) b.back.focus();
+  }
+};
 rtm.focusStays = function (el) { return !!el && el.contains(document.activeElement); };
 
 // Note editor in the feed: the text box is as tall as its text, from about three lines up to one screen of the feed's scroll area (the page scrolls, not the box).
@@ -1061,6 +1151,22 @@ rtm.watchOutline = function (pane) {
   rtm.outlineWatch = { stop() { stopped = true; cancelAnimationFrame(raf); io?.disconnect(); mo?.disconnect(); } };
 };
 
+// Work item page (#wi252): the side menu's Details section folds while the top of the feed is out of view. One call to the page when that changes.
+rtm.watchFeedTop = function (el, dotnet) {
+  if (!el) return;
+  el._feedTop?.disconnect();
+  let away = false;
+  const io = new IntersectionObserver((entries) => {
+    if (!el.isConnected) { io.disconnect(); return; }   // the page went (or drew another item): its observer stops
+    const now = !entries[entries.length - 1].isIntersecting;
+    if (now === away) return;
+    away = now;
+    dotnet.invokeMethodAsync("FeedTopChanged", now).catch(() => io.disconnect());
+  });
+  io.observe(el);
+  el._feedTop = io;
+};
+
 // Page errors (#wi178): a script error or an unhandled promise rejection is handed to the app (PageErrors.Report), which logs it at Warning, at most 20 a minute.
 // Until Blazor can take a call the errors wait in a short queue; a failed hand-over is dropped, never reported again (it would only be a new error to report).
 (function () {
@@ -1090,4 +1196,25 @@ rtm.watchOutline = function (pane) {
   });
   // The framework's error bar (index.html): Dismiss hides it, Reload reloads the page.
   document.addEventListener("click", (ev) => { if (ev.target.closest && ev.target.closest("#blazor-error-ui .dismiss")) document.getElementById("blazor-error-ui").style.display = "none"; });
+})();
+
+// #wi255 1.18: hints, not tooltips. A control's data-hint shows in the window bar's slot (MainLayout .win-hint) while the pointer is over it or it holds the keyboard focus,
+// the hovered one first; leaving clears it. One delegated listener on the document, no call to .NET per hover.
+(() => {
+  let hovered = null, focused = null;
+  const at = (t) => t?.closest?.("[data-hint]") ?? null;
+  const show = () => {
+    const slot = document.querySelector(".win-hint");
+    if (!slot) return;
+    const el = hovered?.isConnected ? hovered : focused?.isConnected ? focused : null;
+    slot.textContent = el?.getAttribute("data-hint") ?? "";
+  };
+  const adopt = (t) => {   // a title in markup that is not ours (Radzen's filter buttons) becomes a hint before the browser shows it as a tooltip
+    const el = t?.closest?.("[title]");
+    if (el) { el.setAttribute("data-hint", el.getAttribute("title")); el.removeAttribute("title"); }
+  };
+  document.addEventListener("mouseover", (e) => { adopt(e.target); hovered = at(e.target); show(); });
+  document.addEventListener("mouseout", (e) => { hovered = at(e.relatedTarget); show(); });
+  document.addEventListener("focusin", (e) => { adopt(e.target); focused = at(e.target); show(); });
+  document.addEventListener("focusout", (e) => { focused = at(e.relatedTarget); show(); });
 })();

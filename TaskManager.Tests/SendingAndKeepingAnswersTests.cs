@@ -15,7 +15,7 @@ using WorkItems.PublicDTOs;
 namespace TaskManager.Tests;
 
 /// <summary>
-/// #wi247 C7: the chat's input pane, bottom bar and Settings popover, and turning a reply into a note. Rendered with bUnit against the scripted fake agent;
+/// #wi247 C7: the chat's input pane, bottom bar and Settings page, and turning a reply into a note. Rendered with bUnit against the scripted fake agent;
 /// every board is a temporary demo repository and every settings file a temporary one (never the app's own folder).
 /// </summary>
 public sealed class SendingAndKeepingAnswersTests : IDisposable
@@ -87,8 +87,8 @@ public sealed class SendingAndKeepingAnswersTests : IDisposable
 
         // the model button's tooltip says the context used of its size, and the cost
         await agent.SendUpdateAsync(new JsonObject { ["sessionUpdate"] = "usage_update", ["used"] = 5000, ["size"] = 200000, ["cost"] = new JsonObject { ["amount"] = 0.25, ["currency"] = "USD" } });
-        bar.WaitForAssertion(() => Assert.Contains("5,000 of 200,000", bar.Find("button.chat-model").GetAttribute("title")), Wait);
-        Assert.Contains("0.25 USD", bar.Find("button.chat-model").GetAttribute("title"));
+        bar.WaitForAssertion(() => Assert.Contains("5,000 of 200,000", bar.Find("button.chat-model").GetAttribute("data-hint")), Wait);
+        Assert.Contains("0.25 USD", bar.Find("button.chat-model").GetAttribute("data-hint"));
     }
 
     [Fact(DisplayName = "Model and mode can be picked before the first prompt, on the session opened ahead, and the first prompt runs with the pick")]
@@ -103,7 +103,7 @@ public sealed class SendingAndKeepingAnswersTests : IDisposable
         Task opened = chat.OpenAsync(repo.Path);
         bar.WaitForAssertion(() => Assert.Equal(ChatSession.Connecting + "…", bar.Find(".chat-sandbox").TextContent.Trim()), Wait);
         Assert.Equal("model…", bar.Find("button.chat-model").TextContent.Trim());
-        Assert.Contains("not available yet", bar.Find("button.chat-model").GetAttribute("title"));
+        Assert.Contains("not available yet", bar.Find("button.chat-model").GetAttribute("data-hint"));
         agent.StartHold.SetResult();
         await opened.WaitAsync(Wait);
 
@@ -141,7 +141,7 @@ public sealed class SendingAndKeepingAnswersTests : IDisposable
 
         bar.WaitForAssertion(() => Assert.Equal("The sandbox is not available: sbx is not installed.", bar.Find(".chat-sandbox.problem").TextContent.Trim()), Wait);
         Assert.True(bar.Find("button.chat-model").HasAttribute("disabled"));
-        Assert.Contains("not available", bar.Find("button.chat-model").GetAttribute("title"));
+        Assert.Contains("not available", bar.Find("button.chat-model").GetAttribute("data-hint"));
         Assert.False(chat.CanOpen(repo.Path));   // not tried again on its own
         Assert.Empty(agent.ConnectionsClosed);
 
@@ -279,8 +279,8 @@ public sealed class SendingAndKeepingAnswersTests : IDisposable
         // every item after the first is a wrapper, disabled or not: a bare button clips the bar drawn on its left with its own overflow (model and mode lost theirs while disabled)
         void Wrapped()
         {
-            IElement[] items = [.. bar.Find(".chat-bar").Children.Where(e => !e.ClassList.Contains("chat-sandbox") && !e.ClassList.Contains("chat-unsandboxed"))];
-            Assert.Equal(4, items.Length);
+            IElement[] items = [.. bar.Find(".chat-bar").Children];
+            Assert.Equal(3, items.Length);   // #wi255: attachments | model | mode; Settings is the label under them
             Assert.All(items.Skip(1), e => Assert.False(e.ClassList.Contains("chat-bar-btn"), e.OuterHtml));
         }
         Wrapped();
@@ -303,10 +303,105 @@ public sealed class SendingAndKeepingAnswersTests : IDisposable
         await bar.InvokeAsync(() => bar.Find("button.chat-mode").Click());
         await bar.InvokeAsync(() => MenuItems(bar, "Mode")[0].Click());   // a pick closes it too
         Check(0);
-        await bar.InvokeAsync(() => bar.Find("button.chat-settings-btn").Click());
-        Check(1);
-        await bar.InvokeAsync(() => bar.Find(".menu-backdrop").Click());
+        await bar.InvokeAsync(() => bar.Find("button.chat-settings-btn").Click());   // #wi255 1.16: Settings is a page in a pane, no popover over the bar
         Check(0);
+    }
+
+    [Fact(DisplayName = "The bottom bar is a small Settings label whose options slide up on hover")]
+    public async Task SettingsLabelSlidesTheOptionsUp()
+    {
+        await using FakeAcpAgent agent = new("reply");
+        await using ChatSession chat = new(agent) { SettingsPath = ChatSettingsFile };
+        await using BunitContext ctx = NewContext(chat);
+        IRenderedComponent<ChatBottomBar> bar = ctx.Render<ChatBottomBar>(p => p.Add(c => c.Root, repo.Path));
+
+        // the dock: a tray of options (attachments, model, mode) above a foot that holds the Settings label (and the sandbox line); the label is not one of the tray's options
+        IElement dock = bar.Find(".chat-bar-dock");
+        IElement tray = dock.QuerySelector(".chat-bar-tray")!;
+        IElement foot = dock.QuerySelector(".chat-bar-foot")!;
+        Assert.NotNull(tray);
+        Assert.NotNull(foot);
+        Assert.Same(tray, dock.Children[0]);   // the tray sits above the label, so it slides up out of it
+        Assert.NotNull(tray.QuerySelector("button.chat-attach"));
+        Assert.NotNull(tray.QuerySelector("button.chat-model"));
+        Assert.NotNull(tray.QuerySelector("button.chat-mode"));
+        Assert.Null(tray.QuerySelector("button.chat-settings-btn"));
+        Assert.Equal("Settings", foot.QuerySelector("button.chat-settings-btn")!.TextContent.Trim());
+
+        // #wi255 1.16: the label opens the chat settings as a page in a pane (a pane is a page), beside the tracked one; no popover
+        Panes panes = ctx.Services.GetRequiredService<UiService>().Panes;
+        await bar.InvokeAsync(() => bar.Find("button.chat-settings-btn").Click());
+        Assert.Empty(bar.FindAll(".chat-settings-pop"));
+        Assert.Equal(2, panes.All.Count);
+        Assert.Equal(Panes.ChatSettingsPath, panes.Active.Path);
+        await bar.InvokeAsync(() => bar.Find("button.chat-settings-btn").Click());   // open already: the label goes to it
+        Assert.Equal(2, panes.All.Count);
+
+        // what the page saves shows in the bar at once: the unsandboxed word
+        Assert.Empty(bar.FindAll(".chat-unsandboxed"));
+        IRenderedComponent<TaskManager.Components.Pages.ChatSettingsPage> page = ctx.Render<TaskManager.Components.Pages.ChatSettingsPage>();
+        Assert.NotNull(page.Find(".chat-settings-page .chat-settings .chat-set-unsandboxed"));
+        new ChatSettings { Unsandboxed = true }.Save(ChatSettingsFile);
+        bar.WaitForAssertion(() => Assert.Equal("unsandboxed", bar.Find(".chat-unsandboxed").TextContent.Trim()), Wait);
+
+        // the slide is CSS alone: the tray is collapsed at rest, opened by hovering the dock (or focus inside it, or a menu of it being open), with a transition
+        string css = ChatCss();
+        Assert.Matches(@"\.chat-bar-tray\s*\{[^}]*max-height:\s*0[^}]*transition:", css);
+        Assert.Matches(@"\.chat-bar-dock\.open\s+\.chat-bar-tray", css);   // #wi255 1.17: the pointer opens it (ChatBottomBar), with a margin and a close delay
+        Assert.Matches(@"\.chat-bar-dock:focus-within\s+\.chat-bar-tray", css);
+    }
+
+    [Fact(DisplayName = "The Settings tray opens on the pointer with its first option focused, Left/Right and Tab move, Enter picks, and it closes a moment after the pointer left")]
+    public async Task TrayByKeyboard()
+    {
+        await using FakeAcpAgent agent = new("reply");
+        await using ChatSession chat = new(agent) { SettingsPath = ChatSettingsFile };
+        await using BunitContext ctx = NewContext(chat);
+        int attached = 0;
+        IRenderedComponent<ChatBottomBar> bar = ctx.Render<ChatBottomBar>(p => p.Add(c => c.Root, repo.Path).Add(c => c.OnAttach, () => attached++));
+        await chat.SendAsync("hello", repo.Path).WaitAsync(Wait);
+        bar.WaitForAssertion(() => Assert.False(bar.Find("button.chat-model").HasAttribute("disabled")), Wait);
+
+        string Focused() => bar.FindAll(".chat-bar [tabindex='0']").Single().ClassList.First(c => c is "chat-attach" or "chat-model" or "chat-mode");
+        async Task Key(string key, bool shift = false) =>
+            await bar.InvokeAsync(() => bar.Find(".chat-bar [tabindex='0']").KeyDown(new Microsoft.AspNetCore.Components.Web.KeyboardEventArgs { Key = key, ShiftKey = shift }));
+
+        Assert.Equal("horizontal", bar.Find(".chat-bar[role=toolbar]").GetAttribute("aria-orientation"));
+        await bar.InvokeAsync(() => bar.Find(".chat-bar-dock").TriggerEventAsync("onmouseenter", new Microsoft.AspNetCore.Components.Web.MouseEventArgs()));
+        Assert.Contains("open", bar.Find(".chat-bar-dock").ClassList);
+        Assert.Equal("chat-attach", Focused());
+        Assert.Contains(ctx.JSInterop.Invocations, i => i.Identifier == "rtm.focusFirst");   // the window's focus goes there (not taken from a text field)
+        await Key("ArrowRight");
+        Assert.Equal("chat-model", Focused());
+        await Key("ArrowRight");
+        Assert.Equal("chat-mode", Focused());
+        await Key("ArrowRight");
+        Assert.Equal("chat-attach", Focused());   // wraps
+        await Key("ArrowDown");
+        Assert.Equal("chat-attach", Focused());   // a row: Up/Down do not move
+        await Key("Tab", shift: true);
+        Assert.Equal("chat-mode", Focused());
+        await Key("Tab");
+        Assert.Equal("chat-attach", Focused());
+        await Key("Enter");
+        Assert.Equal(1, attached);
+
+        // leaving by a pixel and coming back keeps it; leaving for good closes it after the delay
+        _ = bar.InvokeAsync(() => bar.Find(".chat-bar-dock").TriggerEventAsync("onmouseleave", new Microsoft.AspNetCore.Components.Web.MouseEventArgs()));
+        Assert.Contains("open", bar.Find(".chat-bar-dock").ClassList);
+        await bar.InvokeAsync(() => bar.Find(".chat-bar-dock").TriggerEventAsync("onmouseenter", new Microsoft.AspNetCore.Components.Web.MouseEventArgs()));
+        await Task.Delay(500);
+        Assert.Contains("open", bar.Find(".chat-bar-dock").ClassList);
+        _ = bar.InvokeAsync(() => bar.Find(".chat-bar-dock").TriggerEventAsync("onmouseleave", new Microsoft.AspNetCore.Components.Web.MouseEventArgs()));
+        bar.WaitForAssertion(() => Assert.DoesNotContain("open", bar.Find(".chat-bar-dock").ClassList), Wait);
+        Assert.Matches(@"\.chat-bar-dock\.open::before\s*\{[^}]*inset:", ChatCss());   // the generous pointer area
+    }
+
+    private static string ChatCss()
+    {
+        string? dir = AppContext.BaseDirectory;
+        while (dir is not null && !File.Exists(Path.Combine(dir, "TaskManager", "wwwroot", "css", "chat.css"))) dir = Path.GetDirectoryName(dir);
+        return File.ReadAllText(Path.Combine(dir!, "TaskManager", "wwwroot", "css", "chat.css"));
     }
 
     private static async Task<JsonObject> Received(FakeAcpAgent agent, string method)
@@ -474,13 +569,13 @@ public sealed class SendingAndKeepingAnswersTests : IDisposable
         await using ChatSession chat = new(agent) { SettingsPath = ChatSettingsFile };
         await using BunitContext ctx = NewContext(chat);
 
-        IRenderedComponent<ChatSettingsPopover> settings = ctx.Render<ChatSettingsPopover>(p => p.Add(c => c.Root, repo.Path));
+        IRenderedComponent<ChatSettingsForm> settings = ctx.Render<ChatSettingsForm>(p => p.Add(c => c.Root, repo.Path));
 
         IElement row = settings.FindAll(".chat-set-row").Single(r => r.QuerySelector("span")!.TextContent.Trim() == "Sandbox");
         IElement name = row.Children[1];   // the second cell, as the agent command's input is
         Assert.Contains("chat-set-name", name.ClassList);
-        Assert.Equal(TaskManager.Agents.Sandbox.SandboxLauncher.SandboxName(repo.Path), name.GetAttribute("title"));   // cut with an ellipsis on screen, whole in the tooltip
-        Assert.Equal(name.GetAttribute("title"), name.TextContent);
+        Assert.Equal(TaskManager.Agents.Sandbox.SandboxLauncher.SandboxName(repo.Path), name.GetAttribute("data-hint"));   // cut with an ellipsis on screen, whole in the tooltip
+        Assert.Equal(name.GetAttribute("data-hint"), name.TextContent);
         Assert.Equal("Run agents without a sandbox", settings.Find(".chat-set-unsandboxed").ParentElement!.TextContent.Trim());   // short enough to stay one line
     }
 
@@ -492,7 +587,7 @@ public sealed class SendingAndKeepingAnswersTests : IDisposable
         await using FakeAcpAgent agent = new("board") { BoardItem = item };
         await using ChatSession chat = new(agent, bridge) { SettingsPath = ChatSettingsFile };
         await using BunitContext ctx = NewContext(chat, bridge);
-        IRenderedComponent<ChatSettingsPopover> settings = ctx.Render<ChatSettingsPopover>(p => p.Add(c => c.Root, repo.Path));
+        IRenderedComponent<ChatSettingsForm> settings = ctx.Render<ChatSettingsForm>(p => p.Add(c => c.Root, repo.Path));
 
         // a checkbox per board tool, all on by default
         IElement[] boxes = [.. settings.FindAll("input[type=checkbox][data-tool]")];

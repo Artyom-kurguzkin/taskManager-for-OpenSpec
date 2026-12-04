@@ -3,16 +3,16 @@ created: 2026-11-21
 x-rtm:
   id: 215
   title: work item details collapsed manu add new entry icon is missing
-  status: Planning
+  status: In Progress
   priority: high
   contributors: [Artyom-kurguzkin]
   features: [general-ux]
   label: bug
   started: 2026-11-21
   due: 2026-11-21
-  moved: 2026-12-03
+  moved: 2026-12-04
   plan: DevResources/plans/in-progress-wi215-wi219-2026-11-23.md
   commits: [9d9c208]
-  tests: [{suite: AddingEntriesFromTheCollapsedMenuTests, test: "With the menu collapsed, a work item's rail shows an Add entry icon"}, {suite: AddingEntriesFromTheCollapsedMenuTests, test: The collapsed Add entry icon opens the same entries as the expanded menu}, {suite: TidyingTheSideMenuTests, test: The collapsed Add entry icon has the same size as the other rail icons}, {suite: UsingTheBoardTests, test: 'Collapsed, the side menu stays in the layout beside the page and has no edge zone'}, {suite: UsingTheBoardTests, test: The hint letters no longer need a hidden side menu brought on screen}]
-  agentBy: Claude
-  agentAt: 2026-11-24T12:30:04
+  tests: [{suite: FoldingMenuSectionsTests, test: "On a fresh settings file the board menu's Organise, Filters and Hidden sections start folded"}, {suite: FoldingMenuSectionsTests, test: On a work item the side menu's Days and Outline sections start folded}, {suite: FoldingMenuSectionsTests, test: A side menu section the user opens is saved in the user settings and is open again next time}, {suite: ShowingTheExaminedItemTests, test: 'With nothing arranged or filtered the examined item shows its id, updated, start, due, contributors, priority, feature, status and label'}, {suite: ShowingTheExaminedItemTests, test: "Fields the board's columns, colour and a contributor filter already show are left out of the examined item"}, {suite: ShowingTheExaminedItemTests, test: A person filter or a one-value category filter identifies its field; a filter of several values does not}, {suite: ShowingTheExaminedItemTests, test: The examined item shows a 14-day sparkline of its feed entries per day in place of the subtask count}, {suite: ShowingTheExaminedItemTests, test: 'Feed entries are counted per day over the last 14 days, oldest day first'}, {suite: FoldingMenuSectionsTests, test: With Days folded the Description jump button is still shown}]
+  agentBy: Claude wi215b
+  agentAt: 2026-12-04T10:58:15

@@ -1,6 +1,6 @@
 @inherits RtmComponent
 @* One pane's page, chosen by the pane's own address by the same routes as the window's router (BoardPage "/", WorkItemPage "item/{Id}", NotePage "note/{Id}",
-   SettingsPage "settings", DocPage "doc/{*Path}"). The pane is cascaded to the page, so a board knows where an item it opens should go. *@
+   SettingsPage "settings", ChatSettingsPage "chat-settings", DocPage "doc/{*Path}", ChatPage "chat"). The pane is cascaded to the page, so a board knows where an item it opens should go. *@
 <CascadingValue Value="Pane" IsFixed="true">
     @if (target is { } t)
     {
@@ -29,6 +29,8 @@
             ["item", var n] when int.TryParse(n, out int id) => new(typeof(WorkItemPage), new() { ["Id"] = id }),
             ["note", var n] when int.TryParse(n, out int id) => new(typeof(NotePage), new() { ["Id"] = id }),
             ["settings"] => new(typeof(SettingsPage), null),
+            [Panes.ChatPath] => new(typeof(ChatPage), null),   // #wi255 1.2: a chat pane
+            [Panes.ChatSettingsPath] => new(typeof(ChatSettingsPage), null),   // #wi255 1.16: the chat's settings, opened from its Settings label
             ["doc", ..] => new(typeof(DocPage), new() { ["Path"] = string.Join('/', parts[1..]) }),
             _ => null,
         };

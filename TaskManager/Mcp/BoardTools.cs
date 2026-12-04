@@ -127,6 +127,11 @@ public sealed partial class BoardTools(BoardHost? host = null)
     private static void ActAs(string who) => WorkItemsApi.ActingAs(who);
 
     /// <summary>Writes the draft as a note of the item by <paramref name="who"/> through the Notes module (which composes, checks and signs it).</summary>
+    private static NoteResult WriteNote(int id, string who, NoteDraft draft, string? told = null) =>
+        Told(WriteNote(id, who, draft), told);
+
+    private static NoteResult Told(NoteResult r, string? told) => told is null ? r : r with { Warnings = [.. r.Warnings, told] };
+
     private static NoteResult WriteNote(int id, string who, NoteDraft draft) =>
         Written(NotesApi.Write(id, who, draft, hashes => [.. GitHistoryApi.Commits([.. hashes]).Select(c => c.Hash)]));
 
@@ -181,11 +186,30 @@ public sealed partial class BoardTools(BoardHost? host = null)
 
     private static string Stamp(DateTime at) => at.ToString("s", CultureInfo.InvariantCulture);
 
-    private static string AgentName(string? agent)
+    /// <summary>The name a write is signed with: the `agent` argument, else the caller's, else RTM_AGENT, else Claude; checked, and never a person's (<see cref="NotAPerson"/>), with what to tell the agent when it was replaced.</summary>
+    private static (string Name, string? Told) AgentName(string? agent)
     {
-        string name = (!string.IsNullOrWhiteSpace(agent) ? agent : BoardMcp.Caller.Value.Agent is { Length: > 0 } caller ? caller : Environment.GetEnvironmentVariable("RTM_AGENT") is { Length: > 0 } env ? env : "Claude").Trim();
+        string name = RequestedAgent(agent).Trim();
         Refuse(WorkItemsApi.CheckAgentName(name));
-        return name;
+        return NotAPerson(name);
+    }
+
+    private static string RequestedAgent(string? agent) =>
+        !string.IsNullOrWhiteSpace(agent) ? agent : BoardMcp.Caller.Value.Agent is { Length: > 0 } caller ? caller : Environment.GetEnvironmentVariable("RTM_AGENT") is { Length: > 0 } env ? env : "Claude";
+
+    /// <summary>
+    /// #wi217: the one check every name the tools sign with passes. An agent never signs as a real person (<see cref="GitHistoryApi.IsPerson"/>: the repository's git user.name or a
+    /// commit author, never an agent's name). Such a name becomes <c>agent [model]</c>: the model the caller gives (the chat's), else RTM_AGENT, else Claude; Told says so.
+    /// </summary>
+    private static (string Name, string? Told) NotAPerson(string name)
+    {
+        if (!GitHistoryApi.IsPerson(name)) return (name, null);
+        string model = new[] { BoardMcp.Model.Value, Environment.GetEnvironmentVariable("RTM_AGENT") }
+            .Select(m => System.Text.RegularExpressions.Regex.Replace(System.Text.RegularExpressions.Regex.Replace(m ?? "", @"[^\p{L}\p{N} ._()-]", ""), @" {2,}", " ").Trim())
+            .Select(m => m.Length > 32 ? m[..32].TrimEnd() : m)
+            .FirstOrDefault(m => m.Length > 0 && !GitHistoryApi.IsPerson(m)) ?? "Claude";
+        string signer = $"agent [{model}]";
+        return (signer, $"\"{name}\" is a person in this repository (git user.name or a commit author), and an agent never signs as one: this call is signed \"{signer}\".");
     }
 
     private static void Refuse(string? problem)

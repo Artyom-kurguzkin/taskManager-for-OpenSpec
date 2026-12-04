@@ -577,9 +577,13 @@ public sealed class NumberingWithoutReadingEveryWorktreeTests : IDisposable
         bool slow = false;
         using ManualResetEventSlim release = SlowGit(args => Volatile.Read(ref slow) && args.Contains("--all"));
         await using BunitContext ctx = NewContext();
+        // #wi252: the contributors are in the side menu's Details section, drawn there from the page
+        ctx.Services.GetRequiredService<Microsoft.AspNetCore.Components.NavigationManager>().NavigateTo($"item/{item}");
+        ctx.Services.GetRequiredService<UiService>().SetMenuExpanded(true);
+        IRenderedComponent<SideNav> nav = ctx.Render<SideNav>();
         IRenderedComponent<WorkItemPage> page = ctx.Render<WorkItemPage>(p => p.Add(c => c.Id, item));
         Volatile.Write(ref slow, true);   // git log --all (every author) is slow from here
-        IElement picker = page.Find("button[aria-label='Add a contributor']");
+        IElement picker = nav.WaitForElement("button[aria-label='Add a contributor']", Wait);
 
         bool returned = await ReturnedWithin(TimeSpan.FromSeconds(3), () => picker.ClickAsync(new()));
         release.Set();
@@ -1214,6 +1218,7 @@ public sealed class NumberingWithoutReadingEveryWorktreeTests : IDisposable
     public void TheFirstConfigReadIsOnThePool()
     {
         main.CreateItem("Here");
+        CacheState? before = Caches.Isolated.Value;   // the test's own caches, given back after (null would leave the rest of the test, its Dispose too, on the process-wide ones)
         Caches.Isolated.Value = new CacheState();
         try
         {
@@ -1236,12 +1241,15 @@ public sealed class NumberingWithoutReadingEveryWorktreeTests : IDisposable
             Assert.Equal(1, Volatile.Read(ref landed));   // the pages are told
             Assert.NotEmpty(BoardConfigCache.Snapshot().Statuses);
         }
-        finally { Caches.Isolated.Value = null; }
+        finally { Caches.Isolated.Value = before; }
     }
 
     [Fact(DisplayName = "A project configured while another project's plans folder moved does not hide the move from the guides check, which reads config.yaml once")]
     public async Task ConfiguringAProjectKeepsTheGuidesCheckConsistent()
     {
+        // No real file system watcher: it reports this test's own config.yaml write whenever the machine gets to it, and the board writer's reconcile and the next guides check
+        // then read the file once more (2 reads, not 1, in a full run). The outside change is driven by hand below (MovePlans), as the other watcher-free tests do.
+        OpenSpecStore.OpenSpecStoreModule.State.RealWatcher = false;
         using DemoRepo second = new();
         SettingsStore settings = new(settingsFile);
         using Workspace workspace = new(settings, new UiService());
@@ -3385,32 +3393,38 @@ public sealed class NumberingWithoutReadingEveryWorktreeTests : IDisposable
         try
         {
             Caches.S.IndexBatchFolders = 1;   // one folder per read batch
+            const string Logged = "tool BoardLog";
             int batches = 0;
-            bool? partialWhenLogged = null;
             Task<string>? logged = null;
+            TaskCompletionSource asked = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            // #wi254 2.20: no time is assumed. The call may wait for a reconcile of its own before its command is queued (on the pool, which a loaded machine runs late), so each batch after the
+            // second holds the writer until something besides the next batch is queued (that reconcile, or the call's command) or the call's command ran: the read cannot end before it.
             Caches.S.IndexBatched = () =>   // on the writer's thread, between two batches
             {
                 if (!ItemsCache.Partial(main.Path)) return;   // the database's batches: not this test's
                 int now = Interlocked.Increment(ref batches);
-                if (now != 2 || logged is not null) return;
                 BoardWriter writer = BoardWriter.For(main.Path);
-                int queued = writer.Waiting;
-                logged = Task.Run(async () =>
+                if (now > 2 && logged is not null)
                 {
-                    string answer = await new TaskManager.Mcp.BoardTools().BoardLog(ids[0], "probe during the read", agent: "probe", repo: main.Path);
-                    partialWhenLogged = ItemsCache.Partial(main.Path);
-                    return answer;
-                });
+                    Assert.True(SpinWait.SpinUntil(() => writer.Ran(Logged) > 0 || writer.Waiting >= 2, Wait), "the agent's call was never queued");
+                    return;
+                }
+                if (now != 2) return;
+                int queued = writer.Waiting;
+                logged = Task.Run(() => new TaskManager.Mcp.BoardTools().BoardLog(ids[0], "probe during the read", agent: "probe", repo: main.Path));
                 Assert.True(SpinWait.SpinUntil(() => writer.Waiting > queued, Wait), "the agent's call was never queued");
+                asked.TrySetResult();
             };
             using Workspace workspace = await StartedWithIndex(data);
-            await BoardWriter.Idle().WaitAsync(Wait);
-            Assert.NotNull(logged);
+            await asked.Task.WaitAsync(Wait);   // the second batch asked (the writer's signal, not the time the start took)
             Assert.StartsWith($"#wi{ids[0]} e", await logged!.WaitAsync(Wait));
-            Assert.True(partialWhenLogged, "the board_log answered after the whole read");
-            Assert.True(batches >= 3, $"{batches} read batches");
             await Eventually(() => !ItemsCache.Partial(main.Path));   // each batch queues the next: the read ends on its own
             Assert.False(ItemsCache.Partial(main.Path));
+            Assert.True(batches >= 3, $"{batches} read batches");
+            IReadOnlyList<(string Name, long Seq, bool Wrote)> ran = BoardWriter.For(main.Path).History;
+            int log = ran.ToList().FindIndex(h => h.Name == Logged);
+            Assert.True(log >= 0, "the agent's call is not in the writer's history: " + string.Join(", ", ran.Select(h => h.Name)));
+            Assert.True(ran.Skip(log + 1).Any(h => h.Name == BoardWriter.IndexBuild), "the board_log ran after the whole read: " + string.Join(", ", ran.Select(h => h.Name)));   // the writer's order, not a read of Partial on a late continuation
             await Eventually(() => BoardWriter.For(main.Path).Waiting == 0 && Scalar(IndexFileOf(data, main.Path), "SELECT count(*) FROM items") is long n && n == ids.Count);
             using (OpenSpecStoreApi.InRepo(main.Path)) Assert.Equal(ids.Order(), ItemsCache.Snapshot().Items.Select(i => i.Id).Order());   // all of it in the end
             Assert.Equal((long)ids.Count, Scalar(IndexFileOf(data, main.Path), "SELECT count(*) FROM items"));

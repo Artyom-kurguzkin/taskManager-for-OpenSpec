@@ -1,14 +1,16 @@
 schema: spec-driven
-skip_specs: true
 created: 2026-11-21
 x-rtm:
   id: 217
   title: MCP should not allow to mark real users as authors
-  status: Planning
+  status: In Progress
   priority: high
   contributors: [Artyom-kurguzkin]
   features: [integration-with-agents]
   label: bug
   started: 2026-11-21
   due: 2026-11-21
-  moved: 2026-11-21
+  moved: 2026-12-04
+  tests: [{suite: AgentsWorkInsideItemsTests, test: 'An agent that signs as a contributor writes as agent [model], and is told so'}, {suite: AgentsWorkInsideItemsTests, test: "An agent that signs as the repository's git user.name writes as agent [model]"}, {suite: AgentsWorkInsideItemsTests, test: "An agent's own name, and the owner's own writes, are signed as before"}, {suite: AgentsWorkInsideItemsTests, test: "A person is a commit author or the git user.name: a former agent's name and a name only in a Co-Authored-By trailer are not persons"}, {suite: AgentsWorkInsideItemsTests, test: "The app's own agent runs commit as agent [model], in the sandbox and on this computer"}, {suite: AgentsWorkInsideItemsTests, test: 'A commit whose Co-Authored-By trailer names an agent shows the agent as its author, with the owner'}, {suite: AgentsWorkInsideItemsTests, test: A commit subject with non-ASCII characters is read as written}, {suite: RunningTheAgentInASandboxTests, test: "The sandbox's git identity at start is the model saved in the chat settings, set by git config and not by the environment"}, {suite: RunningTheAgentInASandboxTests, test: "A session that starts with another model than the chat knew sets the sandbox's git identity before the first prompt, and keeps the model"}, {suite: AgentsWorkInsideItemsTests, test: An agent on this computer that starts with another model than the chat knew is started again with that model's identity before the first prompt}, {suite: AgentsWorkInsideItemsTests, test: A model picked during a session sets the sandbox's git identity to that model before the next prompt}]
+  agentBy: Claude wi217d
+  agentAt: 2026-12-04T11:24:01

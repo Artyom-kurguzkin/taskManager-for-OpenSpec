@@ -34,8 +34,16 @@ public sealed class PromptFinder
     public void Raise() => Changed?.Invoke();
 
     /// <summary>Shows a stored chat. The selection and the words belong to the chat that was shown, so they are cleared; the event types stay (they are kept per computer).</summary>
-    public void Load(StoredChat chat, IReadOnlyList<ChatSession.Turn> turns) { Stored = chat; StoredTurns = turns; Selected.Clear(); Words = ""; }
-    public void Live() { Stored = null; StoredTurns = []; Selected.Clear(); Words = ""; }
+    public void Load(StoredChat chat, IReadOnlyList<ChatSession.Turn> turns, Func<IReadOnlyList<ChatSession.Turn>>? reread = null) { Stored = chat; StoredTurns = turns; this.reread = reread; Selected.Clear(); Words = ""; }
+    public void Live() { Stored = null; StoredTurns = []; reread = null; Selected.Clear(); Words = ""; }
+
+    private Func<IReadOnlyList<ChatSession.Turn>>? reread;
+
+    /// <summary>
+    /// The stored chat's turns read again from what this computer knows now (its event lines do not say whether a note is a decision: that is looked up in the notes index, whose snapshot
+    /// may still lack a note written just before the chat was picked). The panel calls it when the board's caches land; the selection and the words stay.
+    /// </summary>
+    public void Reread() { if (Stored is not null && reread is not null) StoredTurns = reread(); }
 
     /// <summary>The turns of the chat shown: the stored one, else the live ones.</summary>
     public IReadOnlyList<ChatSession.Turn> Source(IReadOnlyList<ChatSession.Turn> live) => Stored is null ? live : StoredTurns;

@@ -31,7 +31,7 @@ public sealed partial class Workspace
 
     public void NotifyWritten(string root)
     {
-        string key = root.Length == 0 ? "" : Path.GetFullPath(root);
+        string key = BurstKey(root);
         System.Diagnostics.ActivityContext trace = System.Diagnostics.Activity.Current?.Context ?? default;
         lock (burstGate)
         {
@@ -49,6 +49,20 @@ public sealed partial class Workspace
             }
         }
         Tell(trace);   // the stream has held the news the longest it may: told now, and the next write starts a new burst
+    }
+
+    private static string BurstKey(string root) => root.Length == 0 ? "" : Path.GetFullPath(root).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+
+    /// <summary>The writes of <paramref name="root"/> not told yet are told now, without waiting out the quiet time (an opening's last step: <see cref="Opened"/> ends with its pages told).</summary>
+    private void TellNow(string root)
+    {
+        Burst? burst;
+        lock (burstGate)
+        {
+            if (burstsClosed || !bursts.Remove(BurstKey(root), out burst)) return;
+            burst.Timer?.Dispose();
+        }
+        Tell(burst.Trace);
     }
 
     private void BurstEnded(string key, Burst burst)

@@ -7,7 +7,7 @@ namespace TaskManager.Agents;
 
 /// <summary>
 /// The chat panel's per-computer settings (#wi247), in their own chat-settings.json in the app folder (<see cref="Paths.Home"/>; RTM_HOME moves it for tests and checks).
-/// Read on every agent start, so a change applies to the next chat. The chat's Settings popover (#wi247 C7) writes it; per project (by its full path) it keeps the board tools switched off
+/// Read on every agent start, so a change applies to the next chat. The chat's Settings page (#wi247 C7; #wi255 1.16 a page, no longer a popover) writes it; per project (by its full path) it keeps the board tools switched off
 /// and auto-answer, the security settings that stay on this computer.
 /// </summary>
 public sealed record ChatSettings
@@ -25,6 +25,9 @@ public sealed record ChatSettings
 
     /// <summary>"Run agents without a sandbox": off by default; the only way an agent runs on the host. Never turned on by a missing sandbox.</summary>
     public bool Unsandboxed { get; init; }
+
+    /// <summary>The model the chat last ran (its name as the model list shows it; #wi217 1.9): the agent's commits are by <c>agent [model]</c> from its first one, before the new session says which model it runs.</summary>
+    public string? Model { get; init; }
 
     /// <summary>The chat input's height in px as last dragged (null: the default).</summary>
     public int? InputHeight { get; init; }
@@ -56,7 +59,7 @@ public sealed record ChatSettings
         return Environment.GetEnvironmentVariable(CommandVariable) is { Length: > 0 } command ? s with { AgentCommand = command } : s;
     }
 
-    /// <summary>The file's settings as written (no <see cref="CommandVariable"/>): what the Settings popover edits and saves back.</summary>
+    /// <summary>The file's settings as written (no <see cref="CommandVariable"/>): what the Settings page edits and saves back.</summary>
     public static ChatSettings LoadFile(string path)
     {
         try { if (File.Exists(path)) return JsonSerializer.Deserialize<ChatSettings>(File.ReadAllText(path), Json) ?? new(); }
@@ -68,7 +71,11 @@ public sealed record ChatSettings
     {
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         File.WriteAllText(path, JsonSerializer.Serialize(this, Json));
+        Saved?.Invoke(path);
     }
+
+    /// <summary>#wi255 1.16: a settings file was saved (its path): the chats' bottom bars, in other panes than the Settings page, read the unsandboxed switch again.</summary>
+    public static event Action<string>? Saved;
 
     /// <summary>A command line split into words; double quotes keep spaces in a word ("C:\x y\fake.ps1").</summary>
     public static string[] Words(string command)

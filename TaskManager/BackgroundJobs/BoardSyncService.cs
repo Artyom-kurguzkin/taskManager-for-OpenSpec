@@ -723,7 +723,7 @@ public sealed class BoardSyncService : IDisposable
             if (report.Outcome is SyncOutcome.Synced or SyncOutcome.NothingToDo) await ReplayBoard(l, report);  // then every item's log and the project's: the files say what the events say
             Handle(l, report, sent, attachments, attachmentsRan: report.Outcome is SyncOutcome.Synced or SyncOutcome.NothingToDo);
             NoteOwnWrites(l, report, attachments);
-            RecordNotes(l, report, attachments);
+            RecordNotes(report, attachments);
             if (setup.SettleWindow > TimeSpan.Zero && report.Settling.Count + (attachments?.Settling.Count ?? 0) > 0) Schedule(l, setup.SettleWindow);   // files were written too recently to take: one more pass once they have settled
         }
         finally { (storage as IDisposable)?.Dispose(); }
@@ -998,31 +998,16 @@ public sealed class BoardSyncService : IDisposable
 
     private Task<SyncReport> Engine(SyncOptions options) => setup.Run is { } run ? run(options) : BoardSyncApi.Sync(options);
 
-    // ── what the sync did on its own is said on the item it concerns ──
+    // ── what the sync did on its own is a technical log, not an event of the item (#wi251) ──
 
     /// <summary>
-    /// Every note of the reports (a folder or file put back, a folder followed to where another computer moved it, edits carried into a merged item) is written as a
-    /// <c>sync</c> event on its item's events.log, the way any other event is: the log is the app's write and goes up with the next sync. The attachments' notes name their item only.
+    /// Every note of the reports (a folder or file put back, a folder followed to where another computer moved it, edits carried into a merged item) goes to the app log.
+    /// It is not written on the item's events.log: the item's feed is its domain events, and the sync's own steps are not (older versions wrote them as <c>sync</c> events; the readers skip those).
     /// </summary>
-    private void RecordNotes(Link l, SyncReport board, SyncReport? attachments)
+    private static void RecordNotes(SyncReport board, SyncReport? attachments)
     {
-        List<SyncNote> notes = [.. board.Notes, .. attachments?.Notes ?? []];
-        if (notes.Count == 0) return;
-        string local = Path.Combine(l.Root, "openspec", "changes");
-        bool wrote = false;
-        CommandNow(l, "RecordSyncNotes", () =>   // after the apply in the same writer: the index already has what it wrote (a folder put back is found)
-        {
-            foreach (SyncNote note in notes)
-            {
-                int? id = note.ItemId ?? (note.Folder.Length > 0 && ItemOf(local, note.Folder + "/events.log") is { } found ? found.Item.Id : null);
-                if (id is not int item) continue;      // no such item (any more): nothing to say it on
-                try { wrote |= WorkItemsApi.LogEvent(item, "sync", note.Text).Success; }
-                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
-            }
-        });
-        if (!wrote) return;
-        Touched?.Invoke();
-        lock (l) { if (!l.Dropped) Schedule(l); }
+        foreach (SyncNote note in (IEnumerable<SyncNote>)[.. board.Notes, .. attachments?.Notes ?? []])
+            Microsoft.Extensions.Logging.LoggerExtensions.LogInformation(AppLog.For<BoardSyncService>(), "Sync {Kind} (item {Item}, folder {Folder}): {Text}", note.Kind, note.ItemId, note.Folder, note.Text);
     }
 
     /// <summary>

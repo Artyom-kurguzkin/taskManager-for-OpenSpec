@@ -13,22 +13,24 @@
     @* three independent options over one field list, the same in the board, the list and the calendar *@
     @if (!analytics)
     {
+    @if (Here("organise"))
+    {
     <div class="organise" role="group" aria-label="Organise">
         @* the saved arrangements are an icon at the end of the header: open one (it replaces the live options), delete one, or save the live ones under a name (an existing name is updated) *@
         <div class="nav-sec-row">
             @SectionHead("organise", "Organise", organiseSummary)
             <Menu @ref="arrMenu" Label="Saved arrangements" Class="nav-arr-menu">
-                <Activator><button type="button" class="ic nav-arr-btn" aria-label="Saved arrangements" title="@(arrangements.Count == 0 ? "Saved arrangements" : $"Saved arrangements · {arrangements.Count} saved")" aria-haspopup="menu">@Ui.Icon("bookmark")</button></Activator>
+                <Activator><button type="button" class="ic nav-arr-btn" aria-label="Saved arrangements" data-hint="@(arrangements.Count == 0 ? "Saved arrangements" : $"Saved arrangements · {arrangements.Count} saved")" aria-haspopup="menu">@Ui.Icon("bookmark")</button></Activator>
                 <Items>
                     <div class="nav-arr">
                     @foreach (string name in arrangements)
                     {
-                        <div class="arr-row"><button type="button" class="arr-open nm" aria-label="Open arrangement @name" title="Open @name" @onclick="() => OpenArrangement(name)">@name</button>
-                            <button class="ic" aria-label="Delete arrangement @name" title="Delete" @onclick="() => DeleteArrangement(name)">@Ui.Icon("trash")</button></div>
+                        <div class="arr-row"><button type="button" class="arr-open nm" aria-label="Open arrangement @name" data-hint="Open @name" @onclick="() => OpenArrangement(name)">@name</button>
+                            <button class="ic" aria-label="Delete arrangement @name" data-hint="Delete" @onclick="() => DeleteArrangement(name)">@Ui.Icon("trash")</button></div>
                     }
                     <div class="arr-new">
                         <input @key="saves" class="box text-in arr-name" data-sk placeholder="Name…" maxlength="40" aria-label="Arrangement name" @oninput="e => arrName = e.Value?.ToString() ?? string.Empty" @onkeydown="SaveOnEnter" />
-                        <button type="button" class="nav-pill arr-save" title="Save the arrangement on screen under this name; a name already there is updated" @onclick="SaveArrangement">save as</button>
+                        <button type="button" class="nav-pill arr-save" data-hint="Save the arrangement under this name (an existing one is updated)" @onclick="SaveArrangement">save as</button>
                     </div>
                     </div>
                 </Items>
@@ -52,7 +54,7 @@
         <div class="field colour"><label>colour</label>
             <div class="field-ctl"><Dropdown Label="colour" Class="@Look(o.ColorBy, "none")" Options="BoardPage.ColorBys" Value="@o.ColorBy" ValueChanged="v => Set(Saved with { ColorBy = v })" />
                 @* the legend is hidden until asked for: this icon shows and hides it *@
-                @if (HasLegend) { <button type="button" class="ic nav-legend-btn @(showLegend ? "is-sel" : "")" aria-label="Colour legend" title="@(showLegend ? "Hide the colour legend" : "Show the colour legend")" aria-pressed="@(showLegend ? "true" : "false")" @onclick="ToggleLegend">@Ui.Icon("swatch")</button> }
+                @if (HasLegend) { <button type="button" class="ic nav-legend-btn @(showLegend ? "is-sel" : "")" aria-label="Colour legend" data-hint="@(showLegend ? "Hide the colour legend" : "Show the colour legend")" aria-pressed="@(showLegend ? "true" : "false")" @onclick="ToggleLegend">@Ui.Icon("swatch")</button> }
             </div>
         </div>
         @if (o.ChangedOn || (HasLegend && showLegend))
@@ -75,6 +77,9 @@
     </div>
     <div class="nav-sep" role="separator"></div>
     }
+    }
+    @if (Here("filters"))
+    {
     <div class="nav-filters" role="group" aria-label="Filters">
         @SectionHead("filters", "Filters", filtersSummary)
         <div class="nav-sec-body" id="sec-filters-body" hidden="@(!openFilters)">
@@ -110,10 +115,10 @@
         IReadOnlyList<string> picked = BoardModel.Picked(o, c);
         bool allOn = picked.Count == 0 || values.All(picked.Contains);
         <div class="nav-cat" data-cat="@c">
-            <div class="grp-row"><span class="nm">@c</span><button type="button" class="ic" aria-label="Remove the @c filter" title="Remove" @onclick="() => ToggleCategory(c)">×</button></div>
+            <div class="grp-row"><span class="nm">@c</span><button type="button" class="ic" aria-label="Remove the @c filter" data-hint="Remove" @onclick="() => ToggleCategory(c)">×</button></div>
             <div class="nav-pills">
                 @foreach (string value in values) { string v = value; @Pill(BoardModel.PickLabel(c, v), allOn || picked.Contains(v), _ => ClickPick(c, v)) }
-                @if (!allOn) { <button type="button" class="nav-feed-all" title="Show every @c" @onclick="() => ShowEvery(c)">all</button> }
+                @if (!allOn) { <button type="button" class="nav-feed-all" data-hint="Show every @c" @onclick="() => ShowEvery(c)">all</button> }
             </div>
         </div>
     }
@@ -125,13 +130,19 @@
         }
         </div>
     </div>
+    }
+    @if (!Right)
+    {
     @if (!analytics) { <div class="nav-sep" role="separator"></div> }
     @if (ListView == "list") { @Pill("show subtasks", o.ShowSubtasks, v => Set(Saved with { ShowSubtasks = v }), opt: "subtasks") }
     else if (!analytics) { @Pill("compact cards", o.Compact, v => Set(Saved with { Compact = v }), opt: "compact") }
     @if (!analytics) { @Pill("show empty", o.ShowEmpty, v => Set(Saved with { ShowEmpty = v }), opt: "empty") }
+    }
 </div>
 @* hide from a column header (or a project header) on the board; hidden ones are listed here, to bring back, under the switch that shows them all.
    The block is always there, so the switch can be reached before anything is hidden. *@
+@if (Here("hidden"))
+{
 <div class="nav-hidden">
     @SectionHead("hidden", "Hidden", hiddenSummary)
     <div class="nav-sec-body" id="sec-hidden-body" hidden="@(!openHidden)">
@@ -145,32 +156,39 @@
         {
             string pname = System.IO.Path.GetFileName(root);
             <div class="grp-row"><span class="nm">@pname</span>
-                <button class="ic" aria-label="Show project @pname" title="Show project" @onclick="() => Settings.ToggleProjectHidden(root)">@Ui.Icon("eye")</button></div>
+                <button class="ic" aria-label="Show project @pname" data-hint="Show project" @onclick="() => Settings.ToggleProjectHidden(root)">@Ui.Icon("eye")</button></div>
         }
         foreach (string key in hiddenHere)
         {
             string name = BoardModel.KeyLabel(key, features);
-            <div class="grp-row"><span class="nm">@name</span>@if (!key.StartsWith(BoardModel.ListColumnKey(""))) { <span class="count" title="@(o.Unit == "subtasks" ? "subtasks" : "work items") in this column">@held.GetValueOrDefault(key)</span> }
-                <button class="ic" aria-label="Show @name" title="Show" @onclick="() => Set(BoardModel.ToggleHidden(Saved, key))">@Ui.Icon("eye")</button></div>
+            <div class="grp-row"><span class="nm">@name</span>@if (!key.StartsWith(BoardModel.ListColumnKey(""))) { <span class="count" data-hint="@(o.Unit == "subtasks" ? "subtasks" : "work items") in this column">@held.GetValueOrDefault(key)</span> }
+                <button class="ic" aria-label="Show @name" data-hint="Show" @onclick="() => Set(BoardModel.ToggleHidden(Saved, key))">@Ui.Icon("eye")</button></div>
         }
         foreach ((string key, string name, int count) in hiddenRows)
         {
-            <div class="grp-row"><span class="nm">@name</span><span class="count" title="@(o.Unit == "subtasks" ? "subtasks" : "work items") in this row">@count</span>
-                <button class="ic" aria-label="Show @name" title="Show" @onclick="() => Set(BoardModel.ToggleHidden(Saved, key))">@Ui.Icon("eye")</button></div>
+            <div class="grp-row"><span class="nm">@name</span><span class="count" data-hint="@(o.Unit == "subtasks" ? "subtasks" : "work items") in this row">@count</span>
+                <button class="ic" aria-label="Show @name" data-hint="Show" @onclick="() => Set(BoardModel.ToggleHidden(Saved, key))">@Ui.Icon("eye")</button></div>
         }
         @* work items: the ones hidden here have an eye; the ones an agent's resolution ended are labelled by it, and come back from their own page *@
         foreach (HiddenItem h in hiddenItems)
         {
-            <div class="grp-row item-row" title="@h.Project"><span class="nm">#wi@(h.Id) @h.Title</span>
-                @if (h.Resolution is null) { <button class="ic" aria-label="Show work item #wi@(h.Id)" title="Show" @onclick="() => Restore(h)">@Ui.Icon("eye")</button> }
+            <div class="grp-row item-row" data-hint="@h.Project"><span class="nm">#wi@(h.Id) @h.Title</span>
+                @if (h.Resolution is null) { <button class="ic" aria-label="Show work item #wi@(h.Id)" data-hint="Show" @onclick="() => Restore(h)">@Ui.Icon("eye")</button> }
                 else { <span class="count resolution">@h.Resolution</span> }</div>
         }
     }
     }
     </div>
 </div>
+}
 
 @code {
+    /// <summary>#wi255 1.3: these are the blocks of the right menu: only the sections dragged to it (the display switches stay in the left one).</summary>
+    [Parameter] public bool Right { get; set; }
+
+    /// <summary>The section is drawn in this menu: the side the user dragged it to (saved), the left one by default.</summary>
+    private bool Here(string sec) => Settings.MenuSectionOnRight(sec) == Right;
+
     /// <summary>The view the menu sits in as the menu shows it: board, list, calendar or analytics.</summary>
     [Parameter, EditorRequired] public string ListView { get; set; } = "board";
 
@@ -182,7 +200,7 @@
     /// Everything the blocks read. The settings part is read off the saved options (cheap, value-compared); the board's content (items, features, commits,
     /// who changed what) is one counter, moved by every Workspace.Changed. A theme or any other setting moves nothing here.
     /// </summary>
-    private sealed record Key(string ListView, BoardOptions O, long Changes, DateOnly Today, string? Root, string Open, string HiddenProjects, bool Folded, string Arrangements);
+    private sealed record Key(string ListView, BoardOptions O, long Changes, DateOnly Today, string? Root, string Open, string HiddenProjects, bool Folded, string Arrangements, string Sides);
 
     private Key built = default!;
     private long changes;
@@ -224,7 +242,8 @@
         // the Hidden counts add up no items while this project is folded to its heading among several (shown or not), as the column headers leave it out
         bool folded = root is not null && Settings.ProjectCollapsed(root) && Workspace.Projects.Count(p => !Settings.ProjectHidden(p)) > 1;
         string open = string.Concat(new[] { "organise", "filters", "hidden" }.Select(s => Settings.MenuSectionOpen(s) ? '1' : '0'));
-        return new Key(ListView, options, Interlocked.Read(ref changes), Today, root, open, string.Join('|', hidden), folded, root is null ? "" : string.Join('|', Settings.ArrangementNames(root)));
+        return new Key(ListView, options, Interlocked.Read(ref changes), Today, root, open, string.Join('|', hidden), folded, root is null ? "" : string.Join('|', Settings.ArrangementNames(root)),
+            string.Concat(new[] { "organise", "filters", "hidden" }.Select(s => Settings.MenuSectionOnRight(s) ? 'r' : 'l')) + Right);
     }
 
     private bool Refresh()
@@ -337,14 +356,11 @@
         return parts.Count == 0 ? null : string.Join(" · ", parts);
     }
 
-    /// <summary>A section's header: a click target with a chevron that folds the block under it. Folded, it carries a short summary of what is set inside, so an active filter shows without opening it.</summary>
+    /// <summary>A section's header (MenuSectionHead, the same for every fold of the side menu): folded, it carries a short summary of what is set inside.</summary>
     private RenderFragment SectionHead(string sec, string title, string? summary)
     {
         bool open = sec switch { "organise" => openOrganise, "filters" => openFilters, _ => openHidden };
-        return @<button type="button" class="nav-h nav-sec-h @(open ? "is-open" : "")" data-sec="@sec" aria-expanded="@(open ? "true" : "false")" aria-controls="@($"sec-{sec}-body")"
-                        title="@(summary is null ? null : $"{title} · {summary}")" @onclick="() => Settings.ToggleMenuSection(sec)">
-                   <span class="nav-sec-chev" aria-hidden="true">@Ui.Icon("caret")</span><span class="nav-sec-t">@title</span>@if (!open && summary is not null) { <span class="nav-sec-sum">@(" · " + summary)</span> }
-               </button>;
+        return @<MenuSectionHead Sec="@sec" Title="@title" Summary="@summary" Open="open" />;
     }
 
     /// <summary>A dropdown value in the menu is a pill: grey while it is the neutral choice (none, everyone, any time), yellow for any other value.</summary>

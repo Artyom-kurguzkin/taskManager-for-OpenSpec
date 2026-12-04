@@ -20,6 +20,8 @@ internal sealed class CacheState
     public readonly NotesCache.BodyLru NoteBodies = new();
     /// <summary>Raised on the pool when a cache's background update brought something new (see <see cref="Caches.Landed"/>).</summary>
     public Action? Landed;
+    /// <summary><see cref="Landed"/> with the repository it landed for (see <see cref="Caches.LandedIn"/>).</summary>
+    public Action<string>? LandedIn;
     /// <summary>How many times <see cref="Landed"/> was raised: part of what a page's read depends on (see RepoPage), so a landing that comes right after a read is not taken for its echo.</summary>
     public long Landings;
     /// <summary>The board writer of each repository (<see cref="BoardWriter.For"/>), by full path.</summary>
@@ -76,6 +78,16 @@ public static class Caches
     {
         add { lock (S) S.Landed += value; }
         remove { lock (S) S.Landed -= value; }
+    }
+
+    /// <summary>
+    /// <see cref="Landed"/> with the repository (full path, "" when none was in scope) whose cache brought something new: a workspace tells its pages only of the projects it has open (#wi254 2.20:
+    /// a write or a read in a repository an agent or a tool reached in passing drew every page again).
+    /// </summary>
+    public static event Action<string>? LandedIn
+    {
+        add { lock (S) S.LandedIn += value; }
+        remove { lock (S) S.LandedIn -= value; }
     }
 
     /// <summary>A board writer's command wrote in the repository it names (on the writer's thread): the workspace tells the pages after the writes' quiet time, and the sync follows.</summary>
@@ -156,7 +168,7 @@ public static class Caches
     internal static void RaiseLanded()
     {
         Interlocked.Increment(ref S.Landings);
-        try { S.Landed?.Invoke(); }
+        try { S.Landed?.Invoke(); S.LandedIn?.Invoke(OpenSpecStore.OpenSpecStoreApi.RepoRoot ?? ""); }
         catch (Exception e) { Microsoft.Extensions.Logging.LoggerExtensions.LogWarning(TaskManager.Helpers.AppLog.Logger(nameof(Caches)), e, "Telling the pages a cache update landed failed"); }
     }
 
