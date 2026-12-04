@@ -16,9 +16,11 @@
   <div id="app"><nav class="side" aria-hidden="true"><i class="sk sk-btn"></i><i class="sk sk-btn"></i><i class="sk sk-btn"></i><i class="sk sk-btn"></i><i class="sk sk-btn"></i></nav><main aria-hidden="true"><div class="skeleton"><div class="sk-col"><i class="sk sk-head"></i><i class="sk sk-card"></i><i class="sk sk-card tall"></i><i class="sk sk-card"></i></div><div class="sk-col"><i class="sk sk-head"></i><i class="sk sk-card"></i><i class="sk sk-card"></i></div><div class="sk-col"><i class="sk sk-head"></i><i class="sk sk-card tall"></i><i class="sk sk-card"></i><i class="sk sk-card"></i></div><div class="sk-col"><i class="sk sk-head"></i><i class="sk sk-card"></i></div><div class="sk-col"><i class="sk sk-head"></i><i class="sk sk-card"></i><i class="sk sk-card tall"></i></div></div></main></div>
   <!-- Blazor shows this bar when an unhandled error ends the app's circuit (it sets display:block); the error itself is logged by the app. No inline script: the CSP allows 'self' only. -->
   <div id="blazor-error-ui">An error has occurred. It is in the log. <a href="" class="reload">Reload</a><span class="dismiss" aria-label="Dismiss">&#x2715;</span></div>
-  <script src="_framework/blazor.webview.js"></script>
+  <!-- Blazor starts once the page's own scripts are loaded (js/boot.js, last): no call from the app reaches the page before window.rtm is there. -->
+  <script src="_framework/blazor.webview.js" autostart="false"></script>
   <script src="_content/Radzen.Blazor/Radzen.Blazor.js"></script>
   <script src="js/app.js"></script>
   <script src="js/chat.js"></script>
+  <script src="js/boot.js"></script>
 </body>
 </html>

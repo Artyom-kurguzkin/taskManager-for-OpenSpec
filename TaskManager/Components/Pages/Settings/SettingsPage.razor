@@ -239,7 +239,12 @@
 
     private static string TypedKey(string repo, string kind) => repo + "|" + kind;
     private static string DefaultOf(string kind) => kind == PlansKind ? SettingsStore.DefaultPlansDir : SettingsStore.DefaultAttachmentsDir;
-    private string CurrentOf(string repo, string kind) => kind == PlansKind ? Settings.PlansDir(repo) : Settings.AttachmentsDir(repo);
+    /// <summary>The folder as the board configuration's snapshot has it (what config.yaml said when it was last read, on the pool): no file is opened while the page draws (#wi247 1.46).</summary>
+    private string CurrentOf(string repo, string kind)
+    {
+        BoardConfigCache.BoardConfig config = Workspace.In(repo, BoardConfigCache.Snapshot);
+        return kind == PlansKind ? Settings.PlansDir(repo, config) : Settings.AttachmentsDir(repo, config);
+    }
     private string Shown(string repo, string kind) => typed.GetValueOrDefault(TypedKey(repo, kind)) ?? CurrentOf(repo, kind);
     private bool Pending(string repo, string kind) => typed.ContainsKey(TypedKey(repo, kind));
 
@@ -267,25 +272,40 @@
         if (Picker?.Invoke($"Choose the {kind} folder") is string chosen) FolderTyped(repo, kind, Relative(repo, chosen));
     }
 
-    private void Point(string repo, string kind, bool move)
+    private async Task Point(string repo, string kind, bool move)
     {
         if (!Pending(repo, kind)) return;
         (bool ok, string dir, string why) = Target(repo, kind);
         if (!ok) { folderNote = new(repo, kind, why, true); return; }
-        string old = CurrentOf(repo, kind), said = "";
+        string shown = CurrentOf(repo, kind), said = "";
         bool imagesMoved = false;
         if (move)
         {
-            Notes.PublicDTOs.AttachmentsMoveResult result = Workspace.In(repo, () => kind == PlansKind ? NotesApi.MovePlans(repo, old, dir) : NotesApi.MoveAttachments(repo, old, dir));
+            Notes.PublicDTOs.AttachmentsMoveResult result = null!;
+            await Workspace.Writer(repo).Do(kind == PlansKind ? "MovePlans" : "MoveAttachments", () =>   // the project's writer, on the pool: it moves every file and rewrites the notes that link them (#wi247 1.39)
+            {
+                string old = kind == PlansKind ? Settings.PlansDir(repo) : Settings.AttachmentsDir(repo);   // as config.yaml says now, read here on the pool
+                result = kind == PlansKind ? NotesApi.MovePlans(repo, old, dir) : NotesApi.MoveAttachments(repo, old, dir);
+                return (result.Success, result.Message);
+            });
             if (!result.Success) { folderNote = new(repo, kind, result.Message, true); return; }   // nothing was moved: the old place stays in use
             (said, imagesMoved) = (result.Message, result.Moved + result.Duplicates > 0);
         }
         if (kind == ImagesKind) Workspace.AttachmentsFolderChangingHere(repo, dir, imagesMoved);   // before the write: the sync service must not take this change for a pull's and move the files a second time
-        (bool saved, string message) = kind == PlansKind ? Settings.SetPlansDir(repo, dir) : Settings.SetAttachmentsDir(repo, dir);
+        (bool saved, string message) = await Workspace.Writer(repo).Do(kind == PlansKind ? "SetPlansDir" : "SetAttachmentsDir", () =>   // config.yaml is written by the project's writer, on the pool: its write lock may be held by another process (#wi247 1.46)
+        {
+            try
+            {
+                (bool Success, string Message) written = kind == PlansKind ? Settings.SetPlansDir(repo, dir) : Settings.SetAttachmentsDir(repo, dir);
+                if (written.Success) BoardConfigCache.Current();   // the snapshot the page draws from has the new folder when this returns
+                return written;
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return (false, $"openspec/config.yaml could not be written ({e.Message.TrimEnd('.')})"); }
+        });
         if (!saved)
         {
             folderNote = new(repo, kind, message, true);
-            if (kind == ImagesKind) Workspace.AttachmentsFolderChangingHere(repo, Settings.AttachmentsDir(repo), false);
+            if (kind == ImagesKind) Workspace.AttachmentsFolderChangingHere(repo, shown, false);
             return;
         }
         typed.Remove(TypedKey(repo, kind));
@@ -345,9 +365,9 @@
 
     private void MoveLogs() => (logsOk, logsNote, _) = AppLog.MoveExistingLogs();
 
-    private void RebuildIndex(string repo)
+    private async Task RebuildIndex(string repo)
     {
-        Workspace.RebuildIndex(repo);
+        await Task.Run(() => Workspace.RebuildIndex(repo));   // reads every item of the project: on the pool (#wi247 1.39)
         Popups.Toast($"Rebuilt the index of {ProjectName(repo)}.");
     }
 

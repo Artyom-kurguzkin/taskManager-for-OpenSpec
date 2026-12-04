@@ -13,6 +13,7 @@ internal static class Queries
     internal static bool IsRepository()
     {
         if (GitHistoryModule.State.IsRepo is bool known) return known;
+        if (GitHistoryModule.RepoRoot is string top && GitDirs(top) is null) { GitHistoryModule.State.IsRepo = false; return false; }   // no .git of its own: the top of no work tree, known without starting git (#wi247 1.43)
         GitHistoryModule.RepoChecks++;
         (int exit, string output, string _) = GitCli.Run("rev-parse", "--show-toplevel");
         bool isRepo = exit == 0 && GitHistoryModule.RepoRoot is string root &&
@@ -40,16 +41,58 @@ internal static class Queries
         return exit == 0 ? output : null;
     }
 
+    /// <summary>
+    /// The path of one of git's per-work-tree state files (MERGE_HEAD, rebase-merge, CHERRY_PICK_HEAD...) in the work tree's own git dir, which is found from the .git folder or file once per repository
+    /// (no process: what <c>rev-parse --git-path</c> answers for these names); null without a .git of its own.
+    /// </summary>
+    internal static string? GitPath(string name)
+    {
+        if (GitHistoryModule.RepoRoot is not string root) return null;
+        string dir = GitHistoryModule.State.GitDir ??= GitDirs(root) is { } dirs ? dirs.GitDir : "";
+        return dir.Length == 0 ? null : Path.Combine(dir, name);
+    }
+
+    /// <summary>The path of MERGE_HEAD in the work tree's own git dir (<see cref="GitPath"/>); null without a .git of its own.</summary>
+    internal static string? MergeHeadPath() => GitPath("MERGE_HEAD");
+
+    /// <summary>Whether a merge is open (MERGE_HEAD exists): one file check, no process.</summary>
+    internal static bool MergeOpen() => MergeHeadPath() is string path && File.Exists(path);
+
     internal static bool IsIgnored(string relativePath) => IsRepository() && GitCli.Run("check-ignore", "-q", "--", relativePath).Exit == 0;
 
     internal static string? UserName()
     {
-        if (GitHistoryModule.State.UserName.Known) return GitHistoryModule.State.UserName.Name;
+        string stamp = ConfigStamp();   // taken before asking: a config written meanwhile shows as a change next time
+        if (GitHistoryModule.State.UserName is { Known: true } known && GitHistoryModule.State.UserNameStamp == stamp) return known.Name;
         GitHistoryModule.UserNameLookups++;
         (int exit, string output, string _) = GitCli.Run("config", "user.name");
         string? name = exit == 0 && output.Trim().Length > 0 ? output.Trim() : null;
         GitHistoryModule.State.UserName = (name, true);
+        GitHistoryModule.State.UserNameStamp = stamp;
         return name;
+    }
+
+    /// <summary>
+    /// The size and write time of each config file git reads user.name from: the repository's (its common git directory's config) and the global ones ($GIT_CONFIG_GLOBAL, else ~/.gitconfig and
+    /// $XDG_CONFIG_HOME/git/config). It moves when one of them is written; no process is started.
+    /// </summary>
+    internal static string ConfigStamp()
+    {
+        List<string> files = [];
+        if (GitHistoryModule.RepoRoot is string root && GitDirs(root) is { } dirs) files.Add(Path.Combine(dirs.Common, "config"));
+        if (Environment.GetEnvironmentVariable("GIT_CONFIG_GLOBAL") is { Length: > 0 } global) files.Add(global);
+        else
+        {
+            string home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            files.Add(Path.Combine(home, ".gitconfig"));
+            string xdg = Environment.GetEnvironmentVariable("XDG_CONFIG_HOME") is { Length: > 0 } x ? x : Path.Combine(home, ".config");
+            files.Add(Path.Combine(xdg, "git", "config"));
+        }
+        return string.Join("|", files.Select(f =>
+        {
+            try { FileInfo info = new(f); return info.Exists ? $"{info.Length}:{info.LastWriteTimeUtc.Ticks}" : "-"; }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException) { return "?"; }
+        }));
     }
 
     internal static IReadOnlyList<CommitInfo> Mentioning(Func<string, bool> mentions)

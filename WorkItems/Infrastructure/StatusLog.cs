@@ -53,10 +53,28 @@ internal static class StatusLog
         return (idText, fields);
     }
 
-    /// <summary>Every status event of the project, oldest first (lines with the same time keep the file's order).</summary>
+    /// <summary>What <see cref="Read"/> made of each log, by full path, with the stamp (size and modified time) the file had before it was read.</summary>
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, (string Stamp, IReadOnlyList<StatusEvent> Events)> Kept = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Every status event of the project, oldest first (lines with the same time keep the file's order). Read again only when the log's size or modified time moved (#wi247 1.43: the board read and parsed
+    /// it on every draw); an unchanged log answers with the same list.
+    /// </summary>
     internal static IReadOnlyList<StatusEvent> Read()
     {
-        if (Folder is not string folder || !File.Exists(EventLog.PathIn(folder))) return [];
+        if (Folder is not string folder) return [];
+        string path = Path.GetFullPath(EventLog.PathIn(folder));
+        FileInfo info = new(path);
+        if (!info.Exists) return [];
+        string stamp = $"{info.Length}:{info.LastWriteTimeUtc.Ticks}";   // taken before the read: a write meanwhile moves it, and the next call reads again
+        if (Kept.TryGetValue(path, out var kept) && kept.Stamp == stamp) return kept.Events;
+        IReadOnlyList<StatusEvent> read = Parse(folder);
+        Kept[path] = (stamp, read);
+        return read;
+    }
+
+    private static IReadOnlyList<StatusEvent> Parse(string folder)
+    {
         List<StatusEvent> events = [];
         foreach (WorkItemEvent e in EventLog.Read(folder))
         {

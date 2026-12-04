@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using OpenSpecStore;
 using TaskManager.Components.Pages;
 
@@ -60,7 +61,90 @@ public sealed class SettingsStore
         this.pointer = pointer;
         this.defaultPath = defaultPath;
         Notice = notice;
-        Current = Load(path);
+        (current, bool read) = Load(path);
+        unread = !read;
+        ApplyPending();
+    }
+
+    /// <summary>Beside the settings file: what <see cref="Flush"/> kept when the file stayed held by another program through the exit. The next start uses it and writes it into the file.</summary>
+    private string PendingPath => path + PendingSuffix;
+    private const string PendingSuffix = ".pending";
+
+    /// <summary>How long <see cref="Flush"/> waits at exit for another program to let go of the settings file before it keeps the change in <c>settings.json.pending</c> instead.</summary>
+    internal TimeSpan FlushWait { get; set; } = TimeSpan.FromSeconds(2);
+
+    /// <summary>
+    /// A pending file (see <see cref="PendingPath"/>) is newer than the settings file: its content is used and written into the file, then it goes. When the file cannot be written now
+    /// the content is still used, and the pending file stays until a write succeeds (<see cref="Write"/> removes it).
+    /// </summary>
+    private void ApplyPending()
+    {
+        // Beside the file in use, and once beside the default place: a file kept there by an older build or a second program after the settings were moved (the pointer leads away from it). The older one first, so the newer wins.
+        List<string> found = [PendingPath];
+        if (!SamePath(defaultPath, path)) found.Add(defaultPath + PendingSuffix);
+        foreach (string pending in found.Where(File.Exists).OrderBy(File.GetLastWriteTimeUtc))
+        {
+            Func<AppSettings, AppSettings>? change;
+            try { change = ReadPending(pending); }
+            catch (JsonException) { change = null; }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { continue; }   // held: the next start tries again
+            if (change is null) { try { File.Delete(pending); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { } continue; }   // not readable: nothing to apply
+            Swap(change);   // while the file is unread this is one of the changes put on top of it at the first write
+            applied.Add(pending);
+        }
+        if (applied.Count == 0 || unread) return;   // unread: the files stay until a write gets through (Write removes them)
+        try
+        {
+            File.WriteAllText(path, JsonSerializer.Serialize(current, Json));
+            foreach (string pending in applied) File.Delete(pending);
+            applied.Clear();
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }   // held again: used from the pending file until a write gets through
+    }
+
+    /// <summary>The pending files this store has applied and not yet seen written into the settings file.</summary>
+    private readonly List<string> applied = [];
+
+    /// <summary>
+    /// What a pending file changes: a whole snapshot (what <see cref="Flush"/> keeps from a store that had read its file) replaces the settings; one marked <see cref="PartialKey"/>
+    /// (kept by a store that never could read its file) holds only what was changed, which goes on top of the file's own settings. Null when the file holds nothing.
+    /// </summary>
+    private static Func<AppSettings, AppSettings>? ReadPending(string pending)
+    {
+        if (JsonNode.Parse(File.ReadAllText(pending)) is not JsonObject saved) return null;
+        if (saved.Remove(PartialKey)) return s => Overlay(s, saved);
+        return saved.Deserialize<AppSettings>(Json) is AppSettings whole ? _ => whole : null;
+    }
+
+    /// <summary>Marks a pending file that holds only the changes made while the settings file could not be read (see <see cref="KeepPending"/>).</summary>
+    private const string PartialKey = "_partial";
+
+    /// <summary><paramref name="settings"/> with <paramref name="changes"/> on top: objects (a dictionary, a board's options) are merged key by key, anything else is replaced.</summary>
+    private static AppSettings Overlay(AppSettings settings, JsonObject changes)
+    {
+        JsonObject target = JsonSerializer.SerializeToNode(settings, Json)!.AsObject();
+        Merge(target, changes);
+        return target.Deserialize<AppSettings>(Json) ?? settings;
+
+        static void Merge(JsonObject into, JsonObject from)
+        {
+            foreach ((string key, JsonNode? value) in from)
+                if (value is JsonObject inner && into[key] is JsonObject existing) Merge(existing, inner);
+                else into[key] = value?.DeepClone();
+        }
+    }
+
+    /// <summary>What <paramref name="after"/> holds that <paramref name="before"/> does not (objects compared key by key); a key that went is not said.</summary>
+    private static JsonObject Changes(JsonObject before, JsonObject after)
+    {
+        JsonObject changed = [];
+        foreach ((string key, JsonNode? value) in after)
+        {
+            before.TryGetPropertyValue(key, out JsonNode? was);
+            if (JsonNode.DeepEquals(was, value)) continue;
+            changed[key] = was is JsonObject w && value is JsonObject v ? Changes(w, v) : value?.DeepClone();
+        }
+        return changed;
     }
 
     /// <summary>
@@ -94,7 +178,56 @@ public sealed class SettingsStore
     /// <summary>Said on the Settings page when the chosen location could not be used and the default file is in use instead; null otherwise.</summary>
     public string? Notice { get; private set; }
 
-    public AppSettings Current { get; private set; }
+    /// <summary>
+    /// The settings as they are now: an immutable snapshot, swapped whole under <see cref="gate"/> by every change (#wi247 1.44: the window, the pool and the board's pause all change them,
+    /// and a change read from one snapshot and written over another lost the other's).
+    /// </summary>
+    public AppSettings Current { get => current; private set => current = value; }
+    private volatile AppSettings current;
+
+    /// <summary>Held around each read-modify-write of <see cref="Current"/>: changes from any thread apply one after the other and none is lost. Never held while the file is written or <see cref="Changed"/> is raised.</summary>
+    private readonly object gate = new();
+
+    /// <summary>Applies <paramref name="change"/> to the newest snapshot atomically; returns the snapshots before and after.</summary>
+    private (AppSettings Before, AppSettings After) Swap(Func<AppSettings, AppSettings> change)
+    {
+        lock (gate)
+        {
+            AppSettings before = current;
+            current = change(before);
+            if (unread) sinceUnread.Add(change);   // put on top of the file's own settings once it can be read
+            return (before, current);
+        }
+    }
+
+    /// <summary>
+    /// #wi247 1.48: the settings file could not be read at the start (another program held it): <see cref="Current"/> began from the defaults, so writing it would put the defaults
+    /// over the owner's settings. Until a read gets through, every write reads the file first (<see cref="ReadUnread"/>) and nothing is written over a file never read.
+    /// </summary>
+    private volatile bool unread;
+
+    /// <summary>The changes made while <see cref="unread"/>, in order (guarded by <see cref="gate"/>): replayed over the file's content when it can be read.</summary>
+    private readonly List<Func<AppSettings, AppSettings>> sinceUnread = [];
+
+    /// <summary>
+    /// Under <see cref="fileGate"/>: reads the file a store could not read at the start and makes its content the base, the changes made since on top. Throws the IO error when it is
+    /// still held (the caller retries or keeps the changes aside); true when the settings changed by it.
+    /// </summary>
+    private bool ReadUnread()
+    {
+        if (!unread) return false;
+        AppSettings onDisk = ReadOnce(path);
+        lock (gate)
+        {
+            AppSettings rebuilt = onDisk;
+            foreach (Func<AppSettings, AppSettings> change in sinceUnread) rebuilt = change(rebuilt);
+            current = rebuilt;
+            sinceUnread.Clear();
+            unread = false;
+        }
+        Microsoft.Extensions.Logging.LoggerExtensions.LogInformation(TaskManager.Helpers.AppLog.For<SettingsStore>(), "The settings file {Path} could be read at last; the changes made meanwhile were put on top of it", path);
+        return true;
+    }
 
     public event Action? Changed;
 
@@ -104,6 +237,16 @@ public sealed class SettingsStore
     private readonly object fileGate = new();
     private ITimer? saveLater;
 
+    /// <summary>The clock the file's write waits on (<see cref="Update"/>, <see cref="UpdateSoon"/>): a test moves it by hand.</summary>
+    internal TimeProvider Time { get; set; } = TimeProvider.System;
+
+    /// <summary>How long a write that failed (another process holds the file) waits before it tries again.</summary>
+    private static readonly TimeSpan Retry = TimeSpan.FromSeconds(1);
+
+    /// <summary>
+    /// Changes the settings: <see cref="Current"/> changes and <see cref="Changed"/> is raised at once; the file is written on the pool by the one debounced writer (#wi247 1.45: every Settings-page
+    /// control, closing and moving tabs and the board's arrangement wrote it on the window's thread). The app's exit calls <see cref="Flush"/>, so a write still pending then is not lost.
+    /// </summary>
     public void Update(Func<AppSettings, AppSettings> change) => Apply(change, log: true);
 
     // What the log says of a change of the settings (#wi178: one ui line per user action): the settings the user chose. Which tabs are open, the last repository, the boards' arrangements (written by SaveBoard) and the menu's folds are no news.
@@ -111,28 +254,48 @@ public sealed class SettingsStore
 
     private void Apply(Func<AppSettings, AppSettings> change, bool log)
     {
-        AppSettings before = Current;
-        Current = change(before);
-        Write();
+        (AppSettings before, AppSettings after) = Swap(change);
+        WriteSoon(Time, TimeSpan.Zero);
         if (log)
             foreach (System.Reflection.PropertyInfo p in Logged)
             {
-                object? was = p.GetValue(before), now = p.GetValue(Current);
+                object? was = p.GetValue(before), now = p.GetValue(after);
                 if (JsonSerializer.Serialize(was) == JsonSerializer.Serialize(now)) continue;
                 TaskManager.Helpers.UiLog.Action("Settings", "Update", p.Name is "Theme" or "Hints" ? $"{p.Name}={now}" : p.Name);
             }
         Changed?.Invoke();
     }
 
+    /// <summary>The one writer of the file: under <see cref="fileGate"/>, it writes the newest snapshot (taken inside the lock, so a write that waited its turn never puts an older one back).</summary>
     private void Write()
     {
+        bool reread;
         lock (fileGate)
         {
             saveLater?.Dispose();   // this write holds everything a pending one would
             saveLater = null;
+            reread = ReadUnread();   // a file never read is read first (still held: throws, and the caller tries again or keeps the changes aside)
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            File.WriteAllText(path, JsonSerializer.Serialize(Current, Json));
+            File.WriteAllText(path, JsonSerializer.Serialize(current, Json));
             Writes++;
+            foreach (string pending in applied.Append(PendingPath).Distinct().ToList())
+                try { File.Delete(pending); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }   // what it kept is in the file now
+            applied.Clear();
+        }
+        if (reread) Changed?.Invoke();   // the owner's own settings came in under the changes
+    }
+
+    /// <summary>The debounced write: the file follows on the pool after <paramref name="pause"/>; a newer call moves the pause on, and one write carries every change made meanwhile.</summary>
+    private void WriteSoon(TimeProvider time, TimeSpan pause)
+    {
+        lock (fileGate)
+        {
+            saveLater?.Dispose();
+            saveLater = time.CreateTimer(_ =>
+            {
+                try { Write(); }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { WriteSoon(time, Retry); }   // on the timer's thread an error would end the app: the file is held, so it tries again shortly (a newer change or the exit's Flush comes first)
+            }, null, pause, Timeout.InfiniteTimeSpan);
         }
     }
 
@@ -149,9 +312,14 @@ public sealed class SettingsStore
         if ((folder ?? "").Trim().Length == 0 || !Directory.Exists(targetFolder)) return (false, $"{(folder ?? "").Trim()} is not a folder that exists.");
         if (SamePath(target, path)) return (true, "The settings are already in that folder.");
         if (File.Exists(target)) return (false, $"There is already a {FileName} in {targetFolder}; choose another folder or take that file away.");
+        try { lock (fileGate) ReadUnread(); }   // the old file goes after the move: one never read must be read first, or the owner's settings would be lost with it
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return (false, $"The settings file is in use by another program and could not be read, so it was not moved: {e.Message}");
+        }
         try
         {
-            File.WriteAllText(target, JsonSerializer.Serialize(Current, Json));
+            File.WriteAllText(target, JsonSerializer.Serialize(current, Json));
             if (pointer is not null)
             {
                 try
@@ -167,8 +335,9 @@ public sealed class SettingsStore
             return (false, $"The settings could not be moved to {targetFolder}: {e.Message}");
         }
         string old = path;
-        path = target;
+        lock (fileGate) path = target;   // a write waiting its turn goes to the new file
         Notice = null;
+        try { if (File.Exists(old + PendingSuffix)) File.Move(old + PendingSuffix, PendingPath, overwrite: true); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }   // a pending file goes with the settings: the next start (or the next write) finds it beside the file in use
         try { File.Delete(old); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }   // a copy left behind is harmless: nothing reads it
         Changed?.Invoke();
         return (true, $"Moved to {targetFolder}.");
@@ -294,24 +463,62 @@ public sealed class SettingsStore
     /// </summary>
     public void SaveBoardSoon(string repo, BoardOptions options, TimeProvider time, int pause = 250)
     {
-        BoardOptions? was = Current.Boards?.GetValueOrDefault(Key(repo));
-        Current = Current with { Boards = new Dictionary<string, BoardOptions>(Current.Boards ?? []) { [Key(repo)] = options } };
-        lock (fileGate)
-        {
-            saveLater?.Dispose();
-            saveLater = time.CreateTimer(_ =>
-            {
-                try { Write(); }
-                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }   // on the timer's thread an error would end the app; the next change saves again
-            }, null, TimeSpan.FromMilliseconds(pause), Timeout.InfiniteTimeSpan);
-        }
+        string key = Key(repo);
+        (AppSettings before, _) = Swap(s => s with { Boards = new Dictionary<string, BoardOptions>(s.Boards ?? []) { [key] = options } });
+        BoardOptions? was = before.Boards?.GetValueOrDefault(key);
+        WriteSoon(time, TimeSpan.FromMilliseconds(pause));
         if (was is null || was with { Order = options.Order } != options) Changed?.Invoke();
     }
 
-    /// <summary>Writes a save that <see cref="SaveBoardSoon"/> is still waiting to write, now, and cancels its timer; does nothing when none is pending. Called when the app closes.</summary>
+    /// <summary>
+    /// <see cref="Update"/> for what the app itself records (#wi247 1.43: the project opened at start): the same single writer on the pool, with no ui log line. <see cref="Flush"/> writes one still pending.
+    /// </summary>
+    public void UpdateSoon(Func<AppSettings, AppSettings> change) => Apply(change, log: false);
+
+    /// <summary>Writes a save still waiting (<see cref="Update"/>, <see cref="SaveBoardSoon"/>, or one retrying a held file) now, and cancels its timer; does nothing when none is pending. Called when the app closes.</summary>
     public void Flush()
     {
-        lock (fileGate) { if (saveLater is not null) Write(); }
+        lock (fileGate)
+        {
+            if (saveLater is null) return;
+            // The window is closing: waiting here with short sleeps costs nothing. Another program (a backup, an editor) may hold the file; give it up to FlushWait.
+            DateTime until = DateTime.UtcNow + FlushWait;
+            for (; ; Thread.Sleep(100))
+            {
+                try { Write(); return; }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+                {
+                    if (DateTime.UtcNow < until) continue;
+                    KeepPending(e);
+                    return;
+                }
+            }
+        }
+    }
+
+    /// <summary>The file stayed held through the exit's wait: the newest settings go to <see cref="PendingPath"/>, which the next start applies. Nothing is thrown (the app is closing); a failure here is logged.</summary>
+    private void KeepPending(Exception why)
+    {
+        try
+        {
+            saveLater?.Dispose();   // nothing retries after this: the process ends
+            saveLater = null;
+            // A store that never read its file keeps only its changes (on top of the defaults it began from): the next start puts them on the file's own settings, never the defaults over them.
+            string kept;
+            if (unread)
+            {
+                JsonObject changes = Changes(JsonSerializer.SerializeToNode(new AppSettings(), Json)!.AsObject(), JsonSerializer.SerializeToNode(current, Json)!.AsObject());
+                changes.Insert(0, PartialKey, true);
+                kept = changes.ToJsonString(Json);
+            }
+            else kept = JsonSerializer.Serialize(current, Json);
+            File.WriteAllText(PendingPath, kept);
+            Microsoft.Extensions.Logging.LoggerExtensions.LogWarning(TaskManager.Helpers.AppLog.For<SettingsStore>(), why, "The settings file stayed in use by another program; the last change is kept in {Pending} and applied at the next start", PendingPath);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            Microsoft.Extensions.Logging.LoggerExtensions.LogError(TaskManager.Helpers.AppLog.For<SettingsStore>(), e, "The settings file stayed in use and {Pending} could not be written either; the last change is lost", PendingPath);
+        }
     }
 
     public bool ProjectHidden(string repo) => Current.HiddenProjects?.Contains(Key(repo)) ?? false;
@@ -354,7 +561,15 @@ public sealed class SettingsStore
     /// <c>&lt;old files folder&gt;/plans</c> when the config still has the old one-folder key, else the one this computer had saved (the oldest layout), else
     /// <see cref="DefaultPlansDir"/>. Every reader of "the plans folder" asks here.
     /// </summary>
-    public string PlansDir(string repo) => Notes.NotesApi.ProjectPlansDir(repo) ?? (FilesDir(repo) is string files ? files + "/" + PlansName : LegacyPlansDir(repo));
+    public string PlansDir(string repo) => PlansDir(repo, Notes.NotesApi.ProjectPlansDir(repo), FilesDir(repo));
+
+    /// <summary><see cref="PlansDir(string)"/> from the board configuration's snapshot, which holds what config.yaml said when it was last read: no file is opened (the window's thread asks).</summary>
+    public string PlansDir(string repo, BoardConfigCache.BoardConfig config) => PlansDir(repo, config.ProjectPlansDir, config.ProjectFilesDir);
+
+    private string PlansDir(string repo, string? project, string? files) => project ?? (files is string f ? f + "/" + PlansName : LegacyPlansDir(repo));
+
+    /// <summary>What config.yaml of <paramref name="repo"/> says of the folders, read as they are now (on the pool, for <see cref="BoardConfigCache"/>): the plans folder, the old one-folder key and the attachments folder; each null when missing or not allowed.</summary>
+    internal static (string? Plans, string? Files, string? Attachments) ReadProjectFolders(string repo) => (Notes.NotesApi.ProjectPlansDir(repo), FilesDir(repo), ProjectAttachmentsDir(repo));
 
     /// <summary>
     /// Saves the project's plans folder in openspec/config.yaml (<c>plansDir: &lt;folder&gt;</c> inside the x-rtm block; empty means <see cref="DefaultPlansDir"/>, which removes the line
@@ -392,10 +607,15 @@ public sealed class SettingsStore
     /// one-folder key, else this computer's (the oldest layout), else the default. It is the folder that is git-ignored and synced with the board storage. Every reader of
     /// "the attachments folder" asks here.
     /// </summary>
-    public string AttachmentsDir(string repo)
+    public string AttachmentsDir(string repo) => AttachmentsDir(repo, ProjectAttachmentsDir(repo), FilesDir(repo));
+
+    /// <summary><see cref="AttachmentsDir(string)"/> from the board configuration's snapshot: no file is opened (the window's thread asks).</summary>
+    public string AttachmentsDir(string repo, BoardConfigCache.BoardConfig config) => AttachmentsDir(repo, config.ProjectAttachmentsDir, config.ProjectFilesDir);
+
+    private string AttachmentsDir(string repo, string? project, string? filesDir)
     {
-        if (ProjectAttachmentsDir(repo) is string project) return project;
-        if (FilesDir(repo) is string files) return files + "/" + ImagesName;
+        if (project is not null) return project;
+        if (filesDir is string files) return files + "/" + ImagesName;
         string? mine = Current.AttachmentsDirs?.GetValueOrDefault(Key(repo));
         return mine is not null && Notes.NotesApi.CheckAttachmentsDir(mine) is { Ok: true } c ? c.Dir : DefaultAttachmentsDir;
     }
@@ -439,9 +659,32 @@ public sealed class SettingsStore
 
     private static readonly JsonSerializerOptions Json = new() { WriteIndented = true };
 
-    private static AppSettings Load(string path)
+    /// <summary>How long the start waits for another program (a backup, an editor, an antivirus scan) to let go of the settings file before it starts with the defaults.</summary>
+    internal static TimeSpan LoadWait { get; set; } = TimeSpan.FromSeconds(2);
+
+    /// <summary>
+    /// The saved settings. A file held by another program is read again every 100 ms for <see cref="LoadWait"/>; still held, the store starts with the defaults (the pending file, if there is one, is applied
+    /// after this) and says so in the log, and never fails; Read is false then, and no write goes over the file before it was read (#wi247 1.48, see <see cref="unread"/>). A file that is not JSON starts fresh.
+    /// </summary>
+    private static (AppSettings Settings, bool Read) Load(string path)
+    {
+        DateTime until = DateTime.UtcNow + LoadWait;
+        for (; ; Thread.Sleep(100))
+        {
+            try { return (ReadOnce(path), true); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                if (DateTime.UtcNow < until) continue;
+                Microsoft.Extensions.Logging.LoggerExtensions.LogWarning(TaskManager.Helpers.AppLog.For<SettingsStore>(), e, "The settings file {Path} stayed in use by another program; starting with the default settings, and the file is read again before anything is written to it", path);
+                return (new(), false);
+            }
+        }
+    }
+
+    /// <summary>One read of the file: no file is the defaults, a file that is not JSON starts fresh rather than refuse to open; a held file throws.</summary>
+    private static AppSettings ReadOnce(string path)
     {
         try { return File.Exists(path) ? JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(path), Json) ?? new() : new(); }
-        catch (JsonException) { return new(); }   // unreadable file: start fresh rather than refuse to open
+        catch (JsonException) { return new(); }
     }
 }

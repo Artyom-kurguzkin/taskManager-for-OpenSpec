@@ -63,12 +63,12 @@ public sealed partial class Workspace
         Tell(burst.Trace);
     }
 
-    /// <summary>Tells the pages (and starts the duplicate scan) under the trace of the write that asked for it.</summary>
+    /// <summary>Tells the pages (no repair: the app's own writes never make a number used twice, #wi254 C4) under the trace of the write that asked for it.</summary>
     private void Tell(System.Diagnostics.ActivityContext trace)
     {
         using System.Diagnostics.Activity? told = trace == default ? null : AppLog.Start("written", level: Microsoft.Extensions.Logging.LogLevel.Debug, parent: trace);
         // a timer callback that throws ends the process; files still moving are the usual cause, and the next write tells again
-        try { Notify(wait: false); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        try { Notify(); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
     }
 
     private void DisposeBursts()

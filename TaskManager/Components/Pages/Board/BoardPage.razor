@@ -19,6 +19,16 @@
 @* view options, Board/List and "+ new work item" live in the side menu (Layout/SideNav) *@
 
 @foreach (string w in warnings) { <p class="warning">@w</p> }
+@if (CompletedLoading)
+{
+    @* #wi254 2.19: the archived items are read from the index database on the pool *@
+    <p class="muted more-done loading">Completed: loading…</p>
+}
+else if (CompletedMore is (int doneShown, int doneTotal))
+{
+    @* #wi254 2.16: the archived items come from the index database, the ones changed last first *@
+    <p class="muted more-done">Completed: the @doneShown changed last of @doneTotal are shown. <button type="button" class="btn ghost" @onclick="ShowMoreCompleted">Show @Math.Min(CompletedPage, doneTotal - doneShown) more</button></p>
+}
 
 @if (loading && projects.Count == 0)
 {
@@ -36,7 +46,7 @@ else if (View == "calendar")
 }
 else if (View == "analytics")
 {
-    <Analytics Items="AnalyticsItems" Features="@(Active?.Features ?? [])" Events="AnalyticsEvents" Charts="AnalyticsModel.Charts(O)" ChartsChanged="SetCharts" Project="@(Multi ? Active?.Name ?? "" : "")" />
+    <Analytics Items="AnalyticsItems" Features="@(Active?.Features ?? [])" Events="AnalyticsEvents" EventsVersion="analyticsVersion" Charts="AnalyticsModel.Charts(O)" ChartsChanged="SetCharts" Project="@(Multi ? Active?.Name ?? "" : "")" />
 }
 else if (View == "list")
 {
@@ -90,8 +100,8 @@ else if (View == "list")
                         {
                             <div class="subrow"><span class="muted num">@s.Number</span>
                                 <label class="check @(s.Done ? "done" : "")"><input type="checkbox" checked="@s.Done"
-                                    @onchange="e => RunInBackground(() => Workspace.In(row.Root, () => WorkItemsApi.SetSubtaskDone(it.Id, s.Number, (bool)e.Value!)), target: Wi(it))" /> @s.Text</label>
-                                @if (s.Agent is not null) { <AgentChip By="@s.Agent" OnReview="() => Run(Workspace.In(row.Root, () => WorkItemsApi.MarkSubtaskReviewed(it.Id, s.Number)), Wi(it))" /> }</div>
+                                    @onchange="e => RunInBackground(() => WorkItemsApi.SetSubtaskDone(it.Id, s.Number, (bool)e.Value!), target: Wi(it), root: row.Root)" /> @s.Text</label>
+                                @if (s.Agent is not null) { <AgentChip By="@s.Agent" OnReview="() => RunInBackground(() => WorkItemsApi.MarkSubtaskReviewed(it.Id, s.Number), null, Wi(it), root: row.Root)" /> }</div>
                         }
                     </div>
                 }
@@ -388,8 +398,11 @@ else
     private RenderFragment Cards(Project p, BoardColumn col, IEnumerable<WorkItem> items, string? swim) => __builder =>
     {
         DateOnly today = Today;   // read once for the column, not by each card
+        // #wi254 2.16: a column draws its first cards only (a 50x board drew 7,200 and held its render buffers): "Show more" draws as many again
+        int most = CardsShown(p, col, swim), count = 0, all = items is IReadOnlyCollection<WorkItem> known ? known.Count : items.Count();
         foreach (WorkItem it in items)
         {
+            if (count++ >= most) break;
             if (O.Unit == "subtasks")
             {
                 foreach (Subtask s in it.Subtasks)
@@ -397,7 +410,7 @@ else
                     <article class="card subcard @(s.Done ? "done" : "")" data-sk @onclick="() => OpenItem(p, it.Id)">
                         <span class="band" style="--band:var(@BoardModel.ColourOf(it, O.ColorBy, today, p.Colours))">
                             <input type="checkbox" checked="@s.Done" @onclick:stopPropagation="true"
-                                   @onchange="e => RunInBackground(() => Workspace.In(p.Root, () => WorkItemsApi.SetSubtaskDone(it.Id, s.Number, (bool)e.Value!)), target: Wi(it))" aria-label="Done" />@s.Text
+                                   @onchange="e => RunInBackground(() => WorkItemsApi.SetSubtaskDone(it.Id, s.Number, (bool)e.Value!), target: Wi(it), root: p.Root)" aria-label="Done" />@s.Text
                         </span>
                         @if (!O.Compact) { <span class="muted">#wi@(it.Id) · @it.Title</span> }
                     </article>
@@ -411,6 +424,10 @@ else
                               Version="loadVersion" TestsFailing="p.Failing.Contains(it.Id)" Today="today" OpenBugs="p.Bugs.GetValueOrDefault(it.Id)"
                               OnClick="h.Click" OnDragStart="h.DragStart" OnDrop="h.Drop" OnReview="h.Review" />
             }
+        }
+        if (all > most)
+        {
+            <button type="button" class="btn ghost more-cards" @onclick="() => ShowMoreCards(p, col, swim)" @onclick:stopPropagation="true">Show @Math.Min(CardPage, all - most) more of @(all - most)</button>
         }
     };
 }

@@ -74,7 +74,7 @@ internal static class Writing
         Step("signing the item", WorkItemsApi.StampAgent(id, who));
         if (failure is not null) return Fail(failure, noteId);
         WorkItem item = WorkItemsApi.Get(id)!;
-        return new(true, "", noteId, id, Path.GetRelativePath(OpenSpecStoreApi.RepoRoot!, Queries.GetAll().FirstOrDefault(n => n.Id == noteId)?.Path ?? item.Path).Replace('\\', '/'), warnings, subtasks, item.Revision, kind);
+        return new(true, "", noteId, id, Path.GetRelativePath(OpenSpecStoreApi.RepoRoot!, NotesApi.Get(noteId)?.Path ?? item.Path).Replace('\\', '/'), warnings, subtasks, item.Revision, kind);
     }
 
     /// <summary>

@@ -136,22 +136,23 @@ internal static partial class AttachmentsFolder
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { left.Add(oldRel); }
         }
 
-        (int rewritten, List<string> unreadable) = Rewrite(root, from, to, mapped, left, plans);
+        (int rewritten, List<string> unreadable, List<string> unwritten) = Rewrite(root, from, to, mapped, left, plans);
         Prune(src);
         if (moved + duplicates > 0 && !plans) Commands.IgnoreFolder(root, to);
-        return new(true, Describe(from, to, moved, renamed, duplicates, left, rewritten, unreadable), moved, renamed, duplicates, left.Count, rewritten);
+        return new(true, Describe(from, to, moved, renamed, duplicates, left, rewritten, unreadable, unwritten), moved, renamed, duplicates, left.Count, rewritten);
     }
 
-    private static string Describe(string from, string to, int moved, int renamed, int duplicates, List<string> left, int rewritten, List<string> unreadable)
+    private static string Describe(string from, string to, int moved, int renamed, int duplicates, List<string> left, int rewritten, List<string> unreadable, List<string> unwritten)
     {
         List<string> parts = [];
-        if (moved + duplicates == 0 && left.Count == 0 && rewritten == 0 && unreadable.Count == 0) return $"Nothing to move: {from} holds no files";
+        if (moved + duplicates == 0 && left.Count == 0 && rewritten == 0 && unreadable.Count == 0 && unwritten.Count == 0) return $"Nothing to move: {from} holds no files";
         parts.Add($"Moved {moved} file{(moved == 1 ? "" : "s")} from {from} to {to}");
         if (renamed > 0) parts.Add($"{renamed} kept beside a different file of the same name (named -2, -3…)");
         if (duplicates > 0) parts.Add($"{duplicates} dropped because the same file was already there");
         if (rewritten > 0) parts.Add($"{rewritten} reference{(rewritten == 1 ? "" : "s")} updated");
         if (left.Count > 0) parts.Add($"{left.Count} left where {(left.Count == 1 ? "it was" : "they were")} ({string.Join(", ", left.Take(3).Select(l => l[(from.Length + 1)..]))}{(left.Count > 3 ? ", …" : "")}): links are not followed, and a file that could not be moved stays");
         if (unreadable.Count > 0) parts.Add($"{string.Join(", ", unreadable)} could not be read and {(unreadable.Count == 1 ? "was" : "were")} not changed");
+        if (unwritten.Count > 0) parts.Add($"{string.Join(", ", unwritten)} could not be written and still {(unwritten.Count == 1 ? "links" : "link")} to {from}");
         return string.Join("; ", parts) + ".";
     }
 
@@ -213,10 +214,17 @@ internal static partial class AttachmentsFolder
     /// Points the notes' attachments entries and the link targets in note bodies and in every description (proposal.md) that name the old folder to the new one.
     /// Silent: no event is recorded. Returns the number of references changed and the notes that could not be read (and so were not touched).
     /// </summary>
-    private static (int Count, List<string> Unreadable) Rewrite(string root, string from, string to, Dictionary<string, string> mapped, List<string> kept, bool plans)
+    private static (int Count, List<string> Unreadable, List<string> Unwritten) Rewrite(string root, string from, string to, Dictionary<string, string> mapped, List<string> kept, bool plans)
     {
         int count = 0;
-        List<string> unreadable = [];
+        List<string> unreadable = [], unwritten = [];
+        // A file another program holds is not written (#wi247 1.48: a refusal, no longer an exception that ended the move half done): the result line names it and the log says why.
+        void Write(string file, string text, string name, int before)
+        {
+            if (OpenSpecStoreApi.WriteText(file, text).Warned($"Moving {from} to {to}: the links in {Path.GetRelativePath(root, file)} were not updated").Success) return;
+            count = before;
+            unwritten.Add(name);
+        }
         string? NewPath(string decoded)
         {
             if (!decoded.StartsWith(from + "/", Cmp) || kept.Any(k => decoded.Equals(k, Cmp) || decoded.StartsWith(k + "/", Cmp))) return null;
@@ -233,8 +241,9 @@ internal static partial class AttachmentsFolder
             if (File.Exists(proposal))
             {
                 string text = OpenSpecStoreApi.ReadText(proposal);
+                int counted = count;
                 string changed = Links(text, NewPath, ref count);
-                if (changed != text) OpenSpecStoreApi.WriteText(proposal, changed);
+                if (changed != text) Write(proposal, changed, $"the proposal of {Path.GetFileName(change)}", counted);
             }
             string notes = Path.Combine(change, "notes");
             if (!Directory.Exists(notes)) continue;
@@ -256,10 +265,10 @@ internal static partial class AttachmentsFolder
                         if (NewPath(meta.Attachments[i]) is string np) { meta.Attachments[i] = np; entries = true; count++; }
                 if (count == before) continue;
                 if (entries && int.TryParse(Path.GetFileNameWithoutExtension(file)[1..], out int number)) meta.Id = number;
-                OpenSpecStoreApi.WriteText(file, entries ? NoteFile.Compose(meta, newBody) : front + newBody);   // the frontmatter stays exactly as it was unless an entry changed
+                Write(file, entries ? NoteFile.Compose(meta, newBody) : front + newBody, Path.GetFileNameWithoutExtension(file), before);   // the frontmatter stays exactly as it was unless an entry changed
             }
         }
-        return (count, unreadable);
+        return (count, unreadable, unwritten);
     }
 
     [GeneratedRegex(@"(?<=\]\(\s*)(?<t><[^>\r\n]*>|[^\s)]+)")]

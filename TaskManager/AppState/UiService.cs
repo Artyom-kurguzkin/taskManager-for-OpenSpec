@@ -302,15 +302,25 @@ public sealed class UiService
     public string? BusyText { get; private set; }
 
     /// <summary>
-    /// Runs a slow synchronous step (the OpenSpec CLI) behind a busy panel. The short delay lets the panel reach the
-    /// screen first; its spinner is CSS, so it keeps turning while the step blocks .NET.
+    /// Runs a slow synchronous step (the OpenSpec CLI) behind a busy panel, on the pool: the window's thread never waits for the process or a lock (#wi247 1.39).
+    /// The short delay lets the panel reach the screen first.
     /// </summary>
     public async Task<T> Busy<T>(string text, Func<T> work)
     {
         BusyText = text;
         Changed?.Invoke();
-        await Task.Delay(50);   // ponytail: one render round trip; move work to Task.Run if steps ever need live progress
-        try { return work(); }
+        await Task.Delay(50);   // ponytail: one render round trip
+        try { return await Task.Run(work); }
+        finally { BusyText = null; Changed?.Invoke(); }
+    }
+
+    /// <summary><see cref="Busy{T}"/> for work that is already asynchronous (a board writer's command): awaited, not run on the pool.</summary>
+    public async Task<T> BusyAsync<T>(string text, Func<Task<T>> work)
+    {
+        BusyText = text;
+        Changed?.Invoke();
+        await Task.Delay(50);   // ponytail: one render round trip
+        try { return await work(); }
         finally { BusyText = null; Changed?.Invoke(); }
     }
 

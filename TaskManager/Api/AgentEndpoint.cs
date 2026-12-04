@@ -18,6 +18,9 @@ public sealed record AgentEndpointOptions(int Port, string Home, string Token, s
 
     /// <summary>Awaited before a tool call is handled (the app passes a wait for the repository load, so a call that arrives while the app is starting answers from the loaded board, not an empty one).</summary>
     public Func<Task>? BeforeCall { get; init; }
+
+    /// <summary>Decision 3 (#wi254): a second start of the app asks the running one to come to the front (POST /activate, with the token) and exits; the app passes its main window's activation.</summary>
+    public Action? Activate { get; init; }
 }
 
 /// <summary>What Settings shows: serving on a port, or not, and why (another window of the app holds the port, or the problem).</summary>
@@ -80,7 +83,7 @@ public sealed class AgentEndpoint : IAsyncDisposable
                 ctx.Response.Headers.WWWAuthenticate = "Bearer";
                 return;
             }
-            if (!open && options.BeforeCall is { } before) await before();
+            if (!open && ctx.Request.Path != "/activate" && options.BeforeCall is { } before) await before();   // an activation does not wait for the repository load
             // what the relay knows about its agent: where it works and what it is called (percent-encoded: a header is ASCII)
             (string?, string?) caller = (Header(ctx, "X-Rtm-Repo"), Header(ctx, "X-Rtm-Agent"));
             Task rest = Task.CompletedTask;
@@ -90,6 +93,7 @@ public sealed class AgentEndpoint : IAsyncDisposable
         });
         app.MapGet("/health", () => Results.Json(new { ok = true, pid = Environment.ProcessId, version = options.Version }));
         app.MapMcp("/mcp");
+        app.MapPost("/activate", () => { options.Activate?.Invoke(); return Results.Ok(new { ok = options.Activate is not null }); });   // behind the token, like every route but /health
 
         try { await app.StartAsync(); }
         catch (Exception e)

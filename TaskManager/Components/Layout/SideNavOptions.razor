@@ -192,7 +192,7 @@
     private IReadOnlyList<string> arrangements = [];
     private string arrName = "";
     private int saves;   // the name box is a new element after each save, so it comes back empty
-    private IReadOnlyList<(string, string)> people = [], commits = [];
+    private IReadOnlyList<(string, string)> people = [], commits = [("any", "any"), (BoardModel.UncommittedCommit, "uncommitted")];
     private bool gitPending;   // the project's git is still being read (the start): the contributor and commit filters say "loading" and ask git nothing
     private IReadOnlyList<(string Label, string Colour)> legend = [];
     private (int InPeriod, int Others)? shownCount;
@@ -203,9 +203,9 @@
     private List<string> hiddenHere = [], hiddenProjects = [];
     private sealed record HiddenItem(string Root, string Project, int Id, string Title, string? Resolution);
     /// <summary>Shows the item again, on every computer: its flag is cleared and a shown event is written.</summary>
-    private void Restore(HiddenItem h)
+    private async Task Restore(HiddenItem h)
     {
-        Workspace.In(h.Root, () => WorkItems.WorkItemsApi.Unhide(h.Id));
+        await Workspace.Writer(h.Root).Do("Unhide", () => WorkItems.WorkItemsApi.Unhide(h.Id));   // the project's writer, on the pool: a write under the folder's lock (#wi247 1.39)
         Workspace.Notify();
     }
     private IReadOnlyList<HiddenItem> hiddenItems = [];
@@ -256,12 +256,12 @@
             bool reading = key.Root is string project && Workspace.IsLoading(project);   // the headers are being read on the pool: this block reads nothing of the project until they are in
             gitPending = key.Root is string gp && !Workspace.IsGitReady(gp);
             items = reading ? [] : ItemsCache.All();
-            features = reading ? [] : FeaturesCache.Get();
+            features = reading ? [] : BoardConfigCache.Snapshot().Features;   // as the board reads them: no file on the window's thread (#wi247 1.43)
             people = [("all", "everyone"), .. items.SelectMany(i => i.Contributors).Distinct().Order().Select(p => (p, p))];
             if (commitsRead != (key.Changes, key.Root) && !gitPending)
             {
                 commitsRead = (key.Changes, key.Root);
-                commits = [("any", "any"), (BoardModel.UncommittedCommit, "uncommitted"), .. GitCache.Recent(30).Select(c => (c.Hash, $"{c.Hash} {c.Subject} · {Ui.Day(c.Date)}"))];
+                ReadCommitsLater(key.Root);   // git's log after HEAD moved: asked on the pool (#wi247 1.41); the list shown stays until it is in
             }
         }
         legend = BoardModel.Legend(items, features, o, today);
@@ -278,7 +278,7 @@
         }
 
         IReadOnlyList<WorkItems.PublicDTOs.WorkItem> counted = key.Folded ? [] : items;
-        IReadOnlyDictionary<string, IReadOnlyList<string>> lanes = WorkItemsApi.GetLanes();
+        IReadOnlyDictionary<string, IReadOnlyList<string>> lanes = BoardConfigCache.Snapshot().Lanes;
         hiddenHere = (o.Hidden ?? []).Where(k => k.StartsWith(BoardModel.ColumnKey(ov, "")) || (o.View == "list" && k.StartsWith(BoardModel.ListColumnKey("")))).ToList();
         hiddenProjects = key.HiddenProjects.Length == 0 ? [] : [.. key.HiddenProjects.Split('|')];
         hiddenRows = BoardModel.HiddenRows(counted, features, lanes, ov, today);
@@ -289,7 +289,7 @@
 
         organiseSummary = OrganiseSummary(list);
         filtersSummary = FiltersSummary(key.ListView);
-        int n = hiddenHere.Count + hiddenProjects.Count + hiddenRows.Count + Workspace.Projects.Sum(r => Workspace.In(r, () => { IReadOnlyDictionary<int, string> resolved = BoardModel.Resolutions(NotesCache.All()); return ItemsCache.All(includeHidden: true).Count(i => i.Hidden && !resolved.ContainsKey(i.Id)); }));   // an agent's resolution is not counted, as before
+        int n = hiddenHere.Count + hiddenProjects.Count + hiddenRows.Count + Workspace.Projects.Sum(r => Workspace.In(r, () => { IReadOnlyDictionary<int, string> resolved = BoardModel.Resolutions(NotesCache.Snapshot().Notes); return ItemsCache.All(includeHidden: true).Count(i => i.Hidden && !resolved.ContainsKey(i.Id)); }));   // an agent's resolution is not counted, as before
         List<string> hiddenParts = [];
         if (n > 0) hiddenParts.Add($"{n} hidden");
         hiddenSummary = hiddenParts.Count == 0 ? null : string.Join(" · ", hiddenParts);
@@ -304,7 +304,7 @@
         List<HiddenItem> rows = [];
         foreach (string root in Workspace.Projects)
         {
-            (IReadOnlyList<WorkItems.PublicDTOs.WorkItem> all, IReadOnlyDictionary<int, string> resolutions) = Workspace.In(root, () => (ItemsCache.All(includeHidden: true), BoardModel.Resolutions(NotesCache.All())));
+            (IReadOnlyList<WorkItems.PublicDTOs.WorkItem> all, IReadOnlyDictionary<int, string> resolutions) = Workspace.In(root, () => (ItemsCache.All(includeHidden: true), BoardModel.Resolutions(NotesCache.Snapshot().Notes)));
             string project = System.IO.Path.GetFileName(root);
             rows.AddRange(all.Where(i => i.Hidden && !resolutions.ContainsKey(i.Id)).Select(i => new HiddenItem(root, project, i.Id, i.Title, null)));
             rows.AddRange(all.Where(i => i.Hidden && resolutions.TryGetValue(i.Id, out _)).Select(i => new HiddenItem(root, project, i.Id, i.Title, resolutions[i.Id])));
@@ -399,7 +399,7 @@
 
     /// <summary>The items, features and statuses of every open project the board shows (one that is still being read is left out).</summary>
     private IReadOnlyList<(IReadOnlyList<WorkItems.PublicDTOs.WorkItem> Items, IReadOnlyList<Feature> Features, IReadOnlyList<string> Statuses)> ShownProjects() =>
-        [.. Workspace.Projects.Where(r => !Settings.ProjectHidden(r) && !Workspace.IsLoading(r)).Select(r => Workspace.In(r, () => (ItemsCache.All(), FeaturesCache.Get(), WorkItemsApi.GetStatuses())))];
+        [.. Workspace.Projects.Where(r => !Settings.ProjectHidden(r) && !Workspace.IsLoading(r)).Select(r => Workspace.In(r, () => { BoardConfigCache.BoardConfig c = BoardConfigCache.Snapshot(); return (ItemsCache.All(), c.Features, c.Statuses); }))];   // features and statuses as the board reads them (#wi247 1.43)
 
     /// <summary>Shows a category's row (every value on), or takes it away with its picks.</summary>
     private void ToggleCategory(string category)
@@ -441,8 +441,34 @@
 
     private void OnChanged() => _ = InvokeAsync(() => { if (Refresh()) StateHasChanged(); });
 
+    private long commitReads;   // the newest read of the commits: an older one that lands after it is dropped
+    private bool disposed;
+
+    /// <summary>The commits the commit filter offers, read from git's log on the pool and shown when they are in.</summary>
+    private void ReadCommitsLater(string? root)
+    {
+        long mine = ++commitReads;
+        _ = Task.Run(() =>   // carries the window's ambient state
+        {
+            IReadOnlyList<(string, string)> read;
+            try
+            {
+                IReadOnlyList<GitHistory.PublicDTOs.CommitInfo> recent = root is null ? GitCache.Recent(30) : Workspace.In(root, () => GitCache.Recent(30));
+                read = [("any", "any"), (BoardModel.UncommittedCommit, "uncommitted"), .. recent.Select(c => (c.Hash, $"{c.Hash} {c.Subject} · {Ui.Day(c.Date)}"))];
+            }
+            catch (Exception e)   // git gone or the project closed meanwhile: the list shown stays, the next change asks again
+            {
+                Microsoft.Extensions.Logging.LoggerExtensions.LogWarning(AppLog.Logger(nameof(SideNavOptions)), e, "Reading the commits for the commit filter failed");
+                return;
+            }
+            try { _ = InvokeAsync(() => { if (disposed || mine != commitReads) return; commits = read; StateHasChanged(); }); }
+            catch (ObjectDisposedException) { }   // the window closed while git ran
+        });
+    }
+
     public void Dispose()
     {
+        disposed = true;
         Settings.Changed -= OnChanged;
         Workspace.Changed -= OnWorkspaceChanged;
     }

@@ -15,6 +15,8 @@ public static class TestResultsCache
         public readonly Dictionary<string, (long Generation, long Version, string? File, DateTime Written, DateTimeOffset Checked, TestRun Run)> Entries = new(StringComparer.OrdinalIgnoreCase);
         public TimeProvider Clock = TimeProvider.System;
         public int Scans, Parses;
+        /// <summary>A background read for <see cref="Known"/> is running.</summary>
+        public int Refreshing;
     }
 
     /// <summary>The clock the two-second reuse of the folder scan runs on; a test sets a fake one (null restores the system's).</summary>
@@ -46,6 +48,35 @@ public static class TestResultsCache
         }
         lock (s.Entries) { s.Entries[root ?? ""] = (generation, version, file, written, clock.GetUtcNow(), run); s.Scans++; }
         return run;
+    }
+
+    private static readonly TestRun NoRun = new(null, [], []);
+
+    /// <summary>
+    /// The newest results as last read, for the window's thread: no folder is scanned and no file parsed here (#wi247 1.41). When they may be behind (the content version moved, two seconds
+    /// passed, or nothing was read yet), <see cref="Get"/> runs on the pool, and <see cref="Caches.Landed"/> is raised when it found other results. No results before the first read.
+    /// </summary>
+    public static TestRun Known()
+    {
+        State s = Caches.S.TestResults;
+        long version = OpenSpecStoreApi.Version;
+        string root = OpenSpecStoreApi.RepoRoot ?? "";
+        long generation = OpenSpecStoreApi.RepoGeneration;
+        (long Generation, long Version, string? File, DateTime Written, DateTimeOffset Checked, TestRun Run) c;
+        bool cached;
+        lock (s.Entries) cached = s.Entries.TryGetValue(root, out c) && c.Generation == generation;
+        if (!cached || c.Version != version || s.Clock.GetUtcNow() - c.Checked >= TimeSpan.FromSeconds(2))
+        {
+            TestRun? before = cached ? c.Run : null;
+            if (Interlocked.CompareExchange(ref s.Refreshing, 1, 0) == 0)
+                _ = Task.Run(() =>   // carries the asker's repository scope and a test's caches
+                {
+                    try { if (!ReferenceEquals(before, Get())) Caches.RaiseLanded(); }
+                    catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }   // the file being written: the next ask reads it
+                    finally { Volatile.Write(ref s.Refreshing, 0); }
+                });
+        }
+        return cached ? c.Run : NoRun;
     }
 
     public static void Invalidate(string? root = null)

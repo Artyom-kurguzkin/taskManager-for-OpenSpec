@@ -46,11 +46,12 @@
 
     protected override void OnInitialized() => Workspace.Changed += OnChanged;
 
+    /// <summary>The statuses and their counts from the published snapshots (the board configuration's and the board's): no file and no pass on the window's thread (#wi254 C3).</summary>
     protected override void OnParametersSet()
     {
-        IReadOnlyList<string> list = Workspace.In(Root, () => WorkItemsApi.GetStatuses());
-        statuses = list;
-        counts = Workspace.In(Root, () => list.ToDictionary(s => s, WorkItemsApi.CountWithStatus));
+        (IReadOnlyList<string> list, IReadOnlyList<WorkItems.PublicDTOs.WorkItem> items) = Workspace.In(Root, () => (BoardConfigCache.Snapshot().Statuses, ItemsCache.Snapshot().Items));
+        statuses = list.Count > 0 ? list : statuses;   // a project never read answers empty until its read lands
+        counts = statuses.ToDictionary(s => s, s => items.Count(w => w.Status == s));
     }
 
     private void OnChanged() => _ = InvokeAsync(() =>
@@ -60,22 +61,31 @@
 
     public void Dispose() => Workspace.Changed -= OnChanged;
 
-    private bool Done((bool Success, string Message) result, [System.Runtime.CompilerServices.CallerMemberName] string action = "")
+    /// <summary>Runs the command in the project's board writer, on the pool (it writes config.yaml under its lock: #wi247 1.39), then tells every page or shows why not.</summary>
+    private async Task<bool> Done(Func<(bool Success, string Message)> command, [System.Runtime.CompilerServices.CallerMemberName] string action = "")
     {
-        if (Workspace.Do(result).Success) { UiLog.Action("Statuses", action, Root); Popups.Saved(); return true; }
+        string root = Root;
+        CommandResult result = await Workspace.Writer(root).Do(action, () =>
+        {
+            (bool Success, string Message) done = command();
+            if (done.Success) BoardConfigCache.Current();   // the list the section draws from has the change when this returns
+            return done;
+        });
+        if (result.Success) { Workspace.Notify(); UiLog.Action("Statuses", action, root); Popups.Saved(); return true; }
         Popups.Toast(result.Message, ToastKind.Warning);
         return false;
     }
 
-    private void EnterAdds(KeyboardEventArgs e) { if (e.Key == "Enter") Add(); }
+    private async Task EnterAdds(KeyboardEventArgs e) { if (e.Key == "Enter") await Add(); }
 
-    private void Add()
+    private async Task Add()
     {
-        if (newName.Trim().Length == 0) return;
-        if (Done(Workspace.In(Root, () => WorkItemsApi.AddStatus(newName)))) newName = "";
+        string name = newName;
+        if (name.Trim().Length == 0) return;
+        if (await Done(() => WorkItemsApi.AddStatus(name)) && newName == name) newName = "";
     }
 
-    private void Move(string status, int by) => Done(Workspace.In(Root, () => WorkItemsApi.MoveStatus(status, by)));
+    private Task Move(string status, int by) => Done(() => WorkItemsApi.MoveStatus(status, by));
 
     /// <summary>A status nobody has goes at once; one that open work items have asks first: they move to the project's first status, archived items keep the name.</summary>
     private async Task Remove(string status)
@@ -83,6 +93,6 @@
         int n = counts.GetValueOrDefault(status);
         string first = statuses.First(s => s != status && s != "Completed");
         if (!await Popups.ConfirmRemoveStatus(status, n, first)) return;
-        Done(Workspace.In(Root, () => WorkItemsApi.RemoveStatus(status)));
+        await Done(() => WorkItemsApi.RemoveStatus(status));
     }
 }

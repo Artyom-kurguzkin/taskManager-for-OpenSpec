@@ -256,6 +256,146 @@ public sealed class ShowingWhatTheAgentDidTests : IDisposable
         Assert.Single(agent.ConnectionsClosed);   // one agent process
     }
 
+    [Fact(DisplayName = "A running turn survives browsing: another project's item opened, its tab chosen, items changed, the panel drawn again; only New chat starts another chat")]
+    public async Task RunningTurnSurvivesBrowsing()
+    {
+        using DemoRepo other = new();
+        int mine = repo.CreateItem("Demo item of the chat's project"), theirs = other.CreateItem("Demo item in another project");
+        await using FakeAcpAgent agent = new("permission");   // the turn waits on a permission: it is still running while the owner browses
+        ChatStore store = new(new BoardStorageSettings(Path.Combine(Path.GetTempPath(), "rtm-c4-data-" + Guid.NewGuid().ToString("N")[..8]), StorageProviders.Builtin)) { Secrets = () => [] };
+        await using ChatSession chat = new(agent, store: store);
+        await using BunitContext ctx = NewContext();
+        ctx.Services.AddSingleton(chat);
+        ctx.Services.AddSingleton(store);
+        Workspace ws = ctx.Services.GetRequiredService<Workspace>();
+        Assert.True(ws.OpenTab(other.Path).Success);
+        Assert.True(ws.OpenTab(repo.Path).Success);
+        Assert.True(ws.Switch(repo.Path).Success);   // the owner's project: its tab chosen
+        ctx.Render<ChatPanel>();
+
+        Task turn = chat.SendAsync("edit the readme", repo.Path);
+        await agent.PermissionAsked.Task.WaitAsync(Wait);
+        ChatSummary kept = Assert.Single(store.List(repo.Path));   // the prompt is in the project's chat file before any reply
+        Assert.Equal("edit the readme", kept.FirstPrompt);
+
+        // the browse view: an item of another project opened (that project becomes the one pages read), items changed in both projects (each a board change), the panel drawn again
+        Assert.True(ws.Open(other.Path).Success);
+        ws.In(other.Path, () => { Assert.True(WorkItemsApi.SetStatus(theirs, "In Progress").Success); ws.Notify(); });
+        ws.In(repo.Path, () => Assert.True(WorkItemsApi.SetStatus(mine, "In Progress").Success));
+        ws.Notify();
+        Assert.True(ws.Switch(other.Path).Success);   // the owner chose the other project's tab: the board moves, the chat does not
+        ws.Notify();
+        await ctx.DisposeComponentsAsync();   // the panel goes (a route change, the panel closed) and comes back
+        IRenderedComponent<ChatPanel> again = ctx.Render<ChatPanel>();
+        await Task.Delay(500);   // what the board changes set going has run
+
+        Assert.True(chat.Running);
+        Assert.DoesNotContain(agent.Received, m => (string?)m["method"] == "session/cancel");
+        Assert.Equal(repo.Path, chat.Project);
+        again.WaitForAssertion(() => Assert.Contains("edit the readme", again.Find(".chat-turns").TextContent), Wait);   // the new panel shows the running turn
+        Assert.Equal(Path.GetFileName(repo.Path), again.Find(".chat-project").TextContent.Trim());   // and names its project, not the one browsed
+
+        PermissionPart ask = Assert.Single(chat.Turns.Single().Parts.OfType<PermissionPart>());
+        await chat.AnswerAsync(ask, ask.Options[0].OptionId);
+        await turn.WaitAsync(Wait);
+        Assert.Null(chat.Turns.Single().Error);
+        Assert.Equal(kept.Id, Assert.Single(store.List(repo.Path)).Id);   // one chat file, ended
+        Assert.Contains(store.Load(repo.Path, kept.Id)!.Lines, l => l.Kind == "end" && (string?)l.Json["stopReason"] == "end_turn");
+        Assert.Empty(store.List(other.Path));
+        Assert.Single(agent.Received, m => (string?)m["method"] == "session/new");   // one session throughout
+        Assert.Equal(repo.Path, chat.Project);
+
+        // New chat (the overlay): the chat ends and stays in its project's list; the new, empty one is on the project chosen now
+        await again.InvokeAsync(() => again.Find(".prompt-strip .strip-open").Click());
+        await again.InvokeAsync(() => again.Find(".chat-overlay button.ov-new").Click());
+        again.WaitForAssertion(() => { Assert.Empty(chat.Turns); Assert.Equal(other.Path, chat.Project); }, Wait);
+        again.WaitForAssertion(() => Assert.Equal(Path.GetFileName(other.Path), again.Find(".chat-project").TextContent.Trim()), Wait);
+        Assert.Equal(kept.Id, Assert.Single(store.List(repo.Path)).Id);
+    }
+
+    [Fact(DisplayName = "New chat asks first while a turn is running and Cancel keeps the chat; with nothing running it does not ask")]
+    public async Task NewChatAsksWhileATurnRuns()
+    {
+        await using FakeAcpAgent agent = new("permission");   // the turn waits on a permission: it is running
+        ChatStore store = new(new BoardStorageSettings(Path.Combine(Path.GetTempPath(), "rtm-c4-data-" + Guid.NewGuid().ToString("N")[..8]), StorageProviders.Builtin)) { Secrets = () => [] };
+        await using ChatSession chat = new(agent, store: store);
+        await using BunitContext ctx = NewContext();
+        ctx.Services.AddSingleton(chat);
+        ctx.Services.AddSingleton(store);
+        Assert.True(ctx.Services.GetRequiredService<Workspace>().Open(repo.Path).Success);
+        UiService ui = ctx.Services.GetRequiredService<UiService>();
+        IRenderedComponent<ChatPanel> panel = ctx.Render<ChatPanel>();
+        Task turn = chat.SendAsync("edit the readme", repo.Path);
+        await agent.PermissionAsked.Task.WaitAsync(Wait);
+
+        // New chat while it runs: the question comes first; Cancel leaves the turn running and the chat as it was
+        await panel.InvokeAsync(() => panel.Find(".prompt-strip .strip-open").Click());
+        Task asked = panel.InvokeAsync(() => panel.Find(".chat-overlay button.ov-new").ClickAsync(new MouseEventArgs()));
+        panel.WaitForAssertion(() => Assert.NotNull(ui.Dialog), Wait);
+        Assert.Equal("A turn is still running. Start a new chat anyway? The running turn is cancelled and kept in this chat.", ui.Dialog!.Text);
+        ui.Close(null);
+        await asked.WaitAsync(Wait);
+        Assert.True(chat.Running);
+        Assert.Single(chat.Turns);
+        Assert.DoesNotContain(agent.Received, m => (string?)m["method"] == "session/cancel");
+        Assert.NotEmpty(panel.FindAll(".chat-overlay"));   // the overlay is still open too
+
+        // OK: the turn is cancelled (kept in the chat's file) and the new chat starts
+        asked = panel.InvokeAsync(() => panel.Find(".chat-overlay button.ov-new").ClickAsync(new MouseEventArgs()));
+        panel.WaitForAssertion(() => Assert.NotNull(ui.Dialog), Wait);
+        ui.Close("yes");
+        await asked.WaitAsync(Wait);
+        await turn.WaitAsync(Wait);
+        Assert.Empty(chat.Turns);
+        ChatSummary kept = Assert.Single(store.List(repo.Path));
+        Assert.Contains(store.Load(repo.Path, kept.Id)!.Lines, l => l.Kind == "end" && (string?)l.Json["stopReason"] == "cancelled");
+
+        // nothing running: no question
+        await panel.InvokeAsync(() => panel.Find(".prompt-strip .strip-open").Click());
+        await panel.InvokeAsync(() => panel.Find(".chat-overlay button.ov-new").ClickAsync(new MouseEventArgs())).WaitAsync(Wait);
+        Assert.Null(ui.Dialog);
+    }
+
+    [Fact(DisplayName = "New chat closes a stored chat shown in the panel; a project switch leaves it shown")]
+    public async Task NewChatClosesTheStoredView()
+    {
+        using DemoRepo other = new();
+        ChatStore store = new(new BoardStorageSettings(Path.Combine(Path.GetTempPath(), "rtm-c4-data-" + Guid.NewGuid().ToString("N")[..8]), StorageProviders.Builtin)) { Secrets = () => [] };
+        await using (FakeAcpAgent older = new("reply"))
+        await using (ChatSession done = new(older, store: store))
+            await done.SendAsync("the other project's chat", other.Path).WaitAsync(Wait);
+        StoredChat stored = store.Load(other.Path, Assert.Single(store.List(other.Path)).Id)!;
+        await using FakeAcpAgent agent = new("reply");
+        await using ChatSession chat = new(agent, store: store);
+        await chat.SendAsync("the live prompt", repo.Path).WaitAsync(Wait);
+        await using BunitContext ctx = NewContext();
+        ctx.Services.AddSingleton(chat);
+        ctx.Services.AddSingleton(store);
+        Workspace ws = ctx.Services.GetRequiredService<Workspace>();
+        Assert.True(ws.OpenTab(other.Path).Success);
+        Assert.True(ws.OpenTab(repo.Path).Success);
+        Assert.True(ws.Switch(repo.Path).Success);
+        IReadOnlyList<ChatSession.Turn> turns;
+        using (OpenSpecStoreApi.InRepo(other.Path)) turns = StoredTurns.From(stored, _ => false);
+        chat.Finder.Load(stored, turns);   // a stored chat of the other project, shown in the panel
+        IRenderedComponent<ChatPanel> panel = ctx.Render<ChatPanel>();
+        Assert.Contains("Stored chat", panel.Find(".chat-stored").TextContent);
+
+        // a project switch: browsing is independent of the chat, the stored view stays
+        Assert.True(ws.Switch(other.Path).Success);
+        ws.Notify();
+        await Task.Delay(300);
+        Assert.Contains("Stored chat", panel.Find(".chat-stored").TextContent);
+        Assert.Same(stored, chat.Finder.Stored);
+
+        // New chat: the panel shows the new live chat
+        await panel.InvokeAsync(() => panel.Find(".prompt-strip .strip-open").Click());
+        await panel.InvokeAsync(() => panel.Find(".chat-overlay button.ov-new").ClickAsync(new MouseEventArgs())).WaitAsync(Wait);
+        panel.WaitForAssertion(() => Assert.Empty(panel.FindAll(".chat-stored")), Wait);
+        Assert.Null(chat.Finder.Stored);
+        Assert.Empty(chat.Turns);
+    }
+
     [Fact(DisplayName = "A turn that needs Claude's login says so, with Log in beside Try again")]
     public async Task AuthRequiredShowsLogIn()
     {
@@ -278,7 +418,7 @@ public sealed class ShowingWhatTheAgentDidTests : IDisposable
         Assert.Equal(["Log in", "Try again"], line.QuerySelectorAll("button").Select(b => b.TextContent.Trim()));
         Assert.All(line.QuerySelectorAll("button"), b => Assert.False(b.HasAttribute("disabled")));   // real buttons: the keyboard reaches both
 
-        await panel.InvokeAsync(() => panel.FindAll(".chat-turns .chat-error button").First(b => b.TextContent.Trim() == "Log in").Click());   // found again: the panel may have drawn since
+        await panel.InvokeAsync(() => panel.FindComponent<ChatStream>().FindAll(".chat-error button").First(b => b.TextContent.Trim() == "Log in").Click());   // found again, in the stream itself: the stream draws on its own, and the panel's markup (and its handler ids) is then stale
 
         Assert.Equal(repo.Path, loggedInTo);   // the login of this project's sandbox
         Assert.Single(chat.Turns);               // opening the terminal sent nothing
@@ -292,5 +432,70 @@ public sealed class ShowingWhatTheAgentDidTests : IDisposable
         IElement hostLine = column.Find(".chat-error");
         Assert.Contains("Log in to Claude on this computer (run claude auth login in a terminal), then try again.", hostLine.TextContent);
         Assert.Equal(["Try again"], hostLine.QuerySelectorAll("button").Select(b => b.TextContent.Trim()));
+    }
+
+    [Fact(DisplayName = "The side menu marks the project the board is on, also after a card of another project is opened; the chat names its own project, which a tab choice does not change")]
+    public async Task MenuMarksTheChatsProject()
+    {
+        using DemoRepo other = new();
+        await using FakeAcpAgent agent = new("reply");
+        await using ChatSession chat = new(agent);
+        await using BunitContext ctx = NewContext();
+        ctx.Services.AddSingleton(chat);
+        ctx.Services.AddSingleton(new ChatStore(new BoardStorageSettings(Path.Combine(Path.GetTempPath(), "rtm-c4-data-" + Guid.NewGuid().ToString("N")[..8]), StorageProviders.Builtin)) { Secrets = () => [] });
+        Workspace ws = ctx.Services.GetRequiredService<Workspace>();
+        Assert.True(ws.OpenTab(other.Path).Success);
+        Assert.True(ws.OpenTab(repo.Path).Success);
+        Assert.True(ws.Switch(repo.Path).Success);   // the owner's project: its tab chosen
+        IRenderedComponent<TaskManager.Components.Layout.SideNav> nav = ctx.Render<TaskManager.Components.Layout.SideNav>();
+        IRenderedComponent<ChatPanel> panel = ctx.Render<ChatPanel>();
+        await chat.SendAsync("hello", repo.Path).WaitAsync(Wait);
+
+        Assert.True(ws.Open(other.Path).Success);   // a card of the other project opened (the board, the examine panel and the menu's new item do this)
+        ws.Notify();
+
+        Assert.Equal(repo.Path, ws.ViewRoot);
+        await nav.InvokeAsync(() => nav.Find(".tabs-btn").ParentElement!.Click());   // the projects menu
+        nav.WaitForAssertion(() => Assert.Equal(Path.GetFileName(repo.Path), Assert.Single(nav.FindAll("[role=menu] .cur .nm")).TextContent.Trim()), Wait);
+        panel.WaitForAssertion(() => Assert.Equal(Path.GetFileName(repo.Path), panel.Find(".chat-project").TextContent.Trim()), Wait);
+        Assert.Equal(repo.Path, panel.Find(".chat-project").GetAttribute("title"));
+
+        // choosing the other project's tab moves the board and its mark; the chat keeps its project and says so
+        Assert.True(ws.Switch(other.Path).Success);
+        ws.Notify();
+        nav.WaitForAssertion(() => Assert.Equal(Path.GetFileName(other.Path), Assert.Single(nav.FindAll("[role=menu] .cur .nm")).TextContent.Trim()), Wait);
+        await Task.Delay(300);
+        Assert.Equal(Path.GetFileName(repo.Path), panel.Find(".chat-project").TextContent.Trim());
+        Assert.Equal(repo.Path, chat.Project);
+        Assert.Equal(["hello"], chat.Turns.Select(t => t.Prompt));
+    }
+
+    [Fact(DisplayName = "A stored chat shown in the panel is still shown when the panel is closed and opened again")]
+    public async Task StoredChatSurvivesThePanel()
+    {
+        ChatStore store = new(new BoardStorageSettings(Path.Combine(Path.GetTempPath(), "rtm-c4-data-" + Guid.NewGuid().ToString("N")[..8]), StorageProviders.Builtin)) { Secrets = () => [] };
+        await using (FakeAcpAgent older = new("reply"))
+        await using (ChatSession done = new(older, store: store))
+            await done.SendAsync("the older chat", repo.Path).WaitAsync(Wait);
+        await using FakeAcpAgent agent = new("reply");
+        await using ChatSession chat = new(agent, store: store);
+        await chat.SendAsync("the live prompt", repo.Path).WaitAsync(Wait);
+        await using BunitContext ctx = NewContext();
+        ctx.Services.AddSingleton(chat);
+        ctx.Services.AddSingleton(store);
+        Assert.True(ctx.Services.GetRequiredService<Workspace>().Open(repo.Path).Success);
+        IRenderedComponent<ChatPanel> panel = ctx.Render<ChatPanel>();
+        await panel.InvokeAsync(() => panel.Find(".prompt-strip").DoubleClick());
+        await panel.InvokeAsync(() => panel.FindAll(".ov-chats .ov-chat").Single(c => c.TextContent.Contains("the older chat")).Click());
+        Assert.Contains("Stored chat", panel.Find(".chat-stored").TextContent);
+
+        await ctx.DisposeComponentsAsync();   // the panel closed (Ctrl+Shift+.) and opened again
+        IRenderedComponent<ChatPanel> again = ctx.Render<ChatPanel>();
+
+        Assert.Contains("Stored chat", again.Find(".chat-stored").TextContent);
+        Assert.Equal(["the older chat"], again.FindAll(".chat-turns .chat-turn > .chat-prompt").Select(p => p.TextContent));
+        Assert.Empty(again.FindAll(".chat-overlay"));   // the overlay itself opens closed
+        await again.InvokeAsync(() => again.Find(".chat-stored button.chat-back").Click());
+        Assert.Equal(["the live prompt"], again.FindAll(".chat-turns .chat-turn > .chat-prompt").Select(p => p.TextContent));
     }
 }

@@ -3,3 +3,6 @@
 2026-11-16T07:53:31 | Artyom-kurguzkin | description-edited | proposal.md
 2026-11-16T07:53:45 | Artyom-kurguzkin | feature | none -> integration-with-agents
 2026-11-16T07:53:49 | Artyom-kurguzkin | label | none -> enhancement
+2026-12-03T09:02:57+10:30 | Artyom-kurguzkin | note-added | {"id":"7849bd-87eceab528","c":"2026-12-02T22:32:57.572Z/0000/7849bd","t":"n:965","f":{"nid":965,"kind":"note","title":"New note","body":"","by":"Artyom-kurguzkin","created":"2026-12-03T09:02:54"},"say":"n965: New note","v":1}
+2026-12-03T09:03:08+10:30 | Artyom-kurguzkin | note-edited | {"id":"7849bd-f7740b9546","c":"2026-12-02T22:33:08.835Z/0000/7849bd","t":"n:965","f":{"title":"should i use GrapghQL?"},"say":"n965: titled \\"should i use GrapghQL?\\"","v":1}
+2026-12-03T09:03:22+10:30 | Artyom-kurguzkin | title | {"id":"7849bd-86bc156069","c":"2026-12-02T22:33:22.104Z/0000/7849bd","t":"wi:172","f":{"title":"MCP optimisation"},"say":"MCP patch -> MCP optimisation","v":1}

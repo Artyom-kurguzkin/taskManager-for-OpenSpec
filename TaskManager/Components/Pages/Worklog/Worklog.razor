@@ -18,6 +18,8 @@
    commits that mention it; links made before the log existed show at their commit time or under "Linked earlier". Shift-click on a note edits it
    in place; on a link it unlinks it. A plain click on an entry does nothing, so text can be selected and links in it work. *@
 <div class="worklog">
+    @if (readError is not null) { <p class="muted wk-error">Couldn't read this feed: @readError It reads again on the next change.</p> }   @* the pool's read failed: said, not left on Loading *@
+    else if (!feedRead) { <p class="muted loading wk-loading">Loading…</p> }   @* the notes, events and description are being read on the pool: the page's header is already up *@
     @foreach (Day day in days.Where(ShowsDay))
     {
         bool open = !folded.Contains(day.Date);
@@ -95,7 +97,7 @@
     @* the item's description is its first post, so it ends the feed, after every day: no hover effect, Shift-click edits it in place, as a note *@
     <section class="@("wk-first" + (editDesc ? " filling" : ""))" @ref="firstSection">
         @if (editDesc) { @DescriptionEditor }
-        else
+        else if (feedRead)
         {
             <Menu @ref="descMenu" Label="Description" Class="wk-menu" ShiftClick>
                 <Activator>
@@ -164,11 +166,15 @@
     private (DateTime Day, string Kind)? picker;
     private long feedVersion;   // what the entries show: bumped by a read, a flash and an editor opened or closed; the entries' RenderBoundary draws them again only for it
 
-    // What the markup needs besides the rows is read once per Load, when first asked for (null until then): never once per render.
+    // What the markup needs besides the rows comes with the feed's read on the pool (#wi247 1.41: asked lazily during a render, a cold call started git or read the results file on the window's
+    // thread). Until the first read is in: no results file and no repository, so Link test and Link commit wait; a reload keeps the last values until the new ones are in.
+    private static readonly TestRun NoRun = new(null, [], []);
     private TestRun? latestRun;
-    private TestRun run => latestRun ??= TestResultsCache.Get();
+    private TestRun run => latestRun ?? NoRun;
     private bool? isRepository;
-    private bool IsRepository => isRepository ??= GitCache.IsRepository();
+    private bool IsRepository => isRepository ?? false;
+    private IReadOnlyList<CommitInfo> recent = [];
+    private string? readError;   // the last read of the feed failed: the feed says so in place of Loading
     private IReadOnlyList<CommitInfo>? commitChoices;
     private IReadOnlyList<TestResult>? testChoices;
     private readonly Dictionary<int, string> dependencyTitle = [];
@@ -208,7 +214,13 @@
     {
         base.OnParametersSet();
         TakeFeedEntry();
-        if (FocusNote is not int id || id == handledFocus) return;
+        OpenAtFocusNote();
+    }
+
+    /// <summary>The note FocusNote names is opened at once when the feed is read, else when it arrives.</summary>
+    private void OpenAtFocusNote()
+    {
+        if (!feedRead || FocusNote is not int id || id == handledFocus) return;
         handledFocus = id;
         if (notes.FirstOrDefault(n => n.Id == id) is not Note n) return;   // gone meanwhile: nothing to show
         folded.Remove(n.Created.Date);
@@ -220,6 +232,7 @@
     private bool TakeFeedEntry()
     {
         if (Pane is not null && Pane != Popups.Panes.Active) return false;
+        if (!feedRead) return false;   // the request stays until the feed is read: its row is not there yet
         if (Popups.TakeFeedEntry(Item.Id) is not { } wanted) return false;
         // a note-added event shows as its note; any other JSON event as its own row
         Row? row = days.SelectMany(d => d.Rows).FirstOrDefault(r => wanted.Note is int note ? r.Note is not null && r.Note.Id == note : r.EventId is not null && r.EventId == wanted.EventId);
@@ -241,19 +254,64 @@
     /// <summary>A side menu button ran: its work happens on the component's own context, and the feed draws again.</summary>
     private void Later(Func<Task> work) => _ = InvokeAsync(async () => { await work(); StateHasChanged(); });
 
+    private bool feedRead;   // the feed of the item shown has been read (on the pool) at least once: until then the page says Loading and shows no days
+
+    /// <summary>One read of the feed: everything the entries show that comes from files (the notes, the events, the description, the git log's commits, the notes' text as HTML).</summary>
+    private sealed record FeedRead(WorkItem Item, IReadOnlyList<Note> Notes, HashSet<int> Promoted, List<Day> Days, List<Row> Earlier, IReadOnlyList<CommitInfo> Known,
+        Dictionary<int, string> DependencyTitle, string Description, MarkupString? DescriptionHtml, TestRun Run, bool IsRepository, IReadOnlyList<CommitInfo> Recent);
+
+    /// <summary>
+    /// The feed's files are read on the pool (#wi247 1.40: opening a feed read every note on the window's thread, 2 s on a computer that scans each file opened): the window draws the page's header and
+    /// "Loading…", then the feed when it is read. A reload of the same item keeps what is shown until the new read is in.
+    /// </summary>
     protected override void Load()
     {
-        (latestRun, isRepository, commitChoices, testChoices) = (null, null, null, null);
-        dependencyTitle.Clear();
+        (commitChoices, testChoices) = (null, null);
         feedVersion++;
         item = ItemsCache.Get(Item.Id) ?? Item;
-        notes = NotesCache.ForWorkItem(item.Id);
-        promoted = [.. NotesApi.PromotedNotes(item.Id)];
+        if (shownItem != item.Id)   // another item: nothing of the last one stays
+        {
+            (shownItem, feedRead, readError) = (item.Id, false, null);
+            notes = []; promoted = []; days = []; earlier = []; known = [];
+            (description, descriptionHtml) = ("", null);
+            dependencyTitle.Clear();
+        }
+        _ = Html;   // made here, on the window's thread: the read below uses it
+        WorkItem current = item;
+        ReadOnPool(() => ReadFeed(current), Show, e => { readError = e.Message; feedVersion++; });
+    }
+
+    private int shownItem;
+
+    private FeedRead ReadFeed(WorkItem current)
+    {
+        IReadOnlyList<Note> read = NotesCache.ForWorkItem(current.Id);
+        HashSet<int> made = [.. NotesApi.PromotedNotes(current.Id)];
+        Dictionary<int, string> titles = [];
+        (List<Day> builtDays, List<Row> builtEarlier, IReadOnlyList<CommitInfo> commits) = Build(current, titles);
+        string text = WorkItemsApi.GetDescription(current.Id);
+        MarkupString? html = string.IsNullOrWhiteSpace(text) ? null : Ui.Markdown(text, Root ?? Workspace.Root);
+        bool repository = GitCache.IsRepository();
+        return new FeedRead(current, read, made, builtDays, builtEarlier, commits, titles, text, html, TestResultsCache.Get(), repository, repository ? GitCache.Recent(50) : []);
+    }
+
+    private void Show(FeedRead feed)
+    {
+        item = feed.Item;
+        notes = feed.Notes;
+        (latestRun, isRepository, recent, readError, commitChoices, testChoices) = (feed.Run, feed.IsRepository, feed.Recent, null, null, null);
+        promoted = feed.Promoted;
+        (days, earlier, known) = (feed.Days, feed.Earlier, feed.Known);
+        dependencyTitle.Clear();
+        foreach ((int dep, string title) in feed.DependencyTitle) dependencyTitle[dep] = title;
         if (editId is int editing && notes.All(n => n.Id != editing)) { editId = null; editExpanded = editCapped = false; }   // the note is gone
-        (days, earlier) = Build();
-        if (!editDesc) ShowDescription(WorkItemsApi.GetDescription(item.Id));
+        if (!editDesc) ShowDescription(feed.Description, feed.DescriptionHtml);
+        feedRead = true;
+        feedVersion++;
         Popups.SetWorklogPeople([.. days.SelectMany(d => d.Rows).Select(r => r.By).Where(b => b.Length > 0).Distinct().Order(StringComparer.OrdinalIgnoreCase)], actions);
         PublishDays();
+        TakeFeedEntry();   // what the chat asked for waits for the feed
+        OpenAtFocusNote();
     }
 
     // ── The side menu's days ──
@@ -311,7 +369,7 @@
 
     // ── The feed ──
 
-    private (List<Day> Days, List<Row> Earlier) Build()
+    private (List<Day> Days, List<Row> Earlier, IReadOnlyList<CommitInfo> Known) Build(WorkItem item, Dictionary<int, string> dependencyTitle)
     {
         List<Row> rows = [], old = [];
         IReadOnlyList<string> commits = item.Commits ?? [];
@@ -349,7 +407,7 @@
         bool Logged(string hash) => events.Any(e => e.Kind == "commit-linked" && SameHash(e.Text, hash));
         List<(CommitInfo Commit, int Mention)> mentioning = [.. (item.MergedFrom ?? []).Prepend(item.Id).SelectMany(n => Mentioning(n).Select(c => (c, n)))];
         // one git call for every commit the feed names: the picked ones and the ones its link events mention (their subjects)
-        known = GitCache.Commits([.. commits.Concat(events.Where(e => e.Kind is "commit-linked" or "commit-unlinked").Select(e => e.Text)).Distinct()]);
+        IReadOnlyList<CommitInfo> known = GitCache.Commits([.. commits.Concat(events.Where(e => e.Kind is "commit-linked" or "commit-unlinked").Select(e => e.Text)).Distinct()]);
         IReadOnlyList<CommitInfo> picked = [.. known.Where(c => commits.Any(h => SameHash(h, c.Hash)))];
         foreach (CommitInfo c in picked.Concat(mentioning.Select(m => m.Commit)).DistinctBy(c => c.Hash))
         {
@@ -373,7 +431,7 @@
         List<Day> built = rows.GroupBy(r => r.At!.Value.Date)
             .Select(g => new Day(g.Key, [.. g.OrderByDescending(r => r.At).ThenByDescending(r => r.Order)])).ToList();
         if (built.All(d => d.Date != Today)) built.Add(new Day(Today, []));   // today is always there, to add to
-        return ([.. built.OrderByDescending(d => d.Date)], old);
+        return ([.. built.OrderByDescending(d => d.Date)], old, known);
     }
 
     private static bool SameHash(string a, string b) => a.Length > 0 && b.Length > 0 && (a.StartsWith(b, StringComparison.OrdinalIgnoreCase) || b.StartsWith(a, StringComparison.OrdinalIgnoreCase));
@@ -627,10 +685,12 @@
     </div>;
 
     /// <summary>The saved description, and its markdown as HTML (converted when it is read, not on every render).</summary>
-    private void ShowDescription(string text)
+    private void ShowDescription(string text) => ShowDescription(text, string.IsNullOrWhiteSpace(text) ? null : Ui.Markdown(text, Root ?? Workspace.Root));
+
+    private void ShowDescription(string text, MarkupString? html)
     {
         description = text;
-        descriptionHtml = string.IsNullOrWhiteSpace(text) ? null : Ui.Markdown(text, Root ?? Workspace.Root);
+        descriptionHtml = html;
         Popups.SetOutline(this, Pane, MarkdownOutline.Of(text));   // the side menu's Outline lists the description's headings
     }
 
@@ -649,13 +709,14 @@
     /// <summary>Called by rtm.pasteDescription with a clipboard image pasted into the description box: the file is saved under the project's attachments
     /// folder (wi&lt;item&gt;/, no note) and a link to it goes in at the caret, on its own line. <paramref name="text"/> is what the box holds now, minus any selection the paste replaced.</summary>
     [JSInvokable]
-    public void PastedDescriptionImage(string name, string base64, string text, int caret)
+    public async Task PastedDescriptionImage(string name, string base64, string text, int caret)
     {
         if (!editDesc || (Root ?? Workspace.Root) is not string root) return;
         byte[] bytes;
         try { bytes = Convert.FromBase64String(base64); }
         catch (FormatException) { Popups.Toast("That image could not be read", ToastKind.Warning); return; }
-        (bool ok, string path) = NotesApi.AttachItemImage(root, item.Id, name, bytes);
+        int itemId = item.Id;
+        (bool ok, string path) = await Workspace.Writer(root).Do("AttachItemImage", () => NotesApi.AttachItemImage(root, itemId, name, bytes));   // the project's writer, on the pool: a file write (#wi247 1.39)
         if (!ok) { Popups.Toast(path, ToastKind.Warning); return; }
         Workspace.AttachmentsChanged();
         caret = Math.Clamp(caret, 0, text.Length);
@@ -663,8 +724,8 @@
         string insert = (before.Length > 0 && !before.EndsWith('\n') ? "\n" : "") + $"![]({path})" + (after.Length > 0 && !after.StartsWith('\n') ? "\n" : "");
         editBody = before + insert + after;
         descCaret = before.Length + insert.Length;
-        if (Run(WorkItemsApi.SetDescription(item.Id, editBody))) ShowDescription(editBody);   // saved at once: the file is not left unreferenced
-        InvokeAsync(StateHasChanged);
+        string body = editBody;
+        await RunInBackground(() => WorkItemsApi.SetDescription(itemId, body), () => ShowDescription(body));   // saved at once: the file is not left unreferenced
     }
 
     // Typing only stores the text (the box already shows it): it draws nothing, so a keystroke does not build the feed again.
@@ -704,7 +765,11 @@
         if (editDesc)
         {
             editDesc = false;
-            if (editBody.Replace("\r\n", "\n") != description.Replace("\r\n", "\n") && Run(WorkItemsApi.SetDescription(item.Id, editBody))) ShowDescription(editBody);
+            if (editBody.Replace("\r\n", "\n") != description.Replace("\r\n", "\n"))
+            {
+                (int itemId, string body) = (item.Id, editBody);
+                _ = RunInBackground(() => WorkItemsApi.SetDescription(itemId, body), leaving ? null : () => ShowDescription(body));   // the write follows on the pool (#wi247 1.39); no page left to show it on when leaving
+            }
             return true;
         }
         if (editId is not int id) return false;
@@ -716,32 +781,21 @@
             // one command: the text and the title written once, then each unticked checkbox in it becomes a subtask (and the feed gets its "added subtask" event)
             string? body = editBody.Replace("\r\n", "\n") != n.Body ? editBody : null;
             string? title = editTitle.Trim() is { Length: > 0 } t && t != n.Title ? t : null;
-            IReadOnlyList<string> made = [];
-            if (body is not null || title is not null)
-            {
-                if (!leaving) { _ = SaveNote(id, body, title, () => ShowNote(n, body, title)); return true; }   // the entry shows the saved note now, the write follows
-                (bool ok, string why, made) = NotesApi.SaveEdit(id, body, title);
-                if (!ok) Popups.Toast(why, ToastKind.Warning); else LogAction("SaveEdit", $"#wi{item.Id} #n{id}");
-                Run((true, ""));
-            }
-            else
-            {
-                (bool promoted, string why, made) = NotesApi.SaveEdit(id, null, null);   // nothing typed: the checkboxes only
-                if (!promoted) Popups.Toast(why, ToastKind.Warning);
-                if (made.Count > 0) { LogAction("PromoteSubtasks", $"#wi{item.Id} #n{id}"); Run((true, "")); }
-            }
-            if (made.Count > 0) Popups.Toast(CreatedText(made.Count), ToastKind.Info);
+            bool shown = !leaving && (body is not null || title is not null);
+            _ = SaveNote(id, body, title, shown ? () => ShowNote(n, body, title) : null);   // the entry shows the saved note now (nothing to show when leaving, or with the checkboxes only); the write follows on the pool
         }
         return true;
     }
 
     private static string CreatedText(int count) => $"Created {count} subtask{(count == 1 ? "" : "s")} from the note";
 
-    private async Task SaveNote(int id, string? body, string? title, Action show)
+    private async Task SaveNote(int id, string? body, string? title, Action? show)
     {
         IReadOnlyList<string> made = [];
         bool ok = await RunInBackground(() => { (bool done, string why, made) = NotesApi.SaveEdit(id, body, title); return (done, why); }, show, $"#wi{item.Id} #n{id}");
-        if (ok && made.Count > 0) { Popups.Toast(CreatedText(made.Count), ToastKind.Info); Refresh(); }   // subtasks and their events are more than the entry shows: read again
+        if (!ok || made.Count == 0) return;
+        Popups.Toast(CreatedText(made.Count), ToastKind.Info);
+        if (show is not null) Refresh();   // subtasks and their events are more than the entry shows: read again (without a show every page was told already)
     }
 
     /// <summary>Puts the saved text and title into the entry (the feed's row and the notes read) and draws, before the write that makes it so.</summary>
@@ -755,12 +809,14 @@
 
     /// <summary>Called by rtm.pasteImages with a clipboard image: it becomes an attachment of the note being edited, as on the note page.</summary>
     [JSInvokable]
-    public void PastedImage(string name, string base64)
+    public async Task PastedImage(string name, string base64)
     {
         if (editId is not int id) return;
-        try { RunAttachment(NotesApi.AttachBytes(id, name, Convert.FromBase64String(base64))); }
-        catch (FormatException) { Popups.Toast("That image could not be read", ToastKind.Warning); }
-        InvokeAsync(StateHasChanged);
+        byte[] bytes;
+        try { bytes = Convert.FromBase64String(base64); }
+        catch (FormatException) { Popups.Toast("That image could not be read", ToastKind.Warning); return; }
+        await RunAttachment(() => NotesApi.AttachBytes(id, name, bytes));
+        StateHasChanged();
     }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
@@ -848,15 +904,15 @@
         if (r.Note is Note n)
         {
             if (choice == EditChoice) StartEdit(n);
-            else if (choice is ResolveChoice or ReopenChoice) await Linked(NotesApi.SetResolved(n.Id, choice == ResolveChoice));
-            else if (choice == ToSubtask) { (bool ok, string why, _) = NotesApi.ConvertToSubtask(n.Id); await Linked((ok, why), what: "NotesApi.ConvertToSubtask("); }
-            else await Linked(NotesApi.ConvertKind(n.Id, KindOfChoice(choice)));
+            else if (choice is ResolveChoice or ReopenChoice) await Linked(() => NotesApi.SetResolved(n.Id, choice == ResolveChoice));
+            else if (choice == ToSubtask) await Linked(() => { (bool ok, string why, _) = NotesApi.ConvertToSubtask(n.Id); return (ok, why); }, what: "NotesApi.ConvertToSubtask(");
+            else { string? kind = KindOfChoice(choice); await Linked(() => NotesApi.ConvertKind(n.Id, kind)); }
             return;
         }
         if (OpenSubtaskOf(r) is Subtask s)
         {
-            (bool ok, string why, _) = NotesApi.ConvertSubtask(item.Id, s.Number, KindOfChoice(choice), Workspace.Me);
-            await Linked((ok, why), what: "NotesApi.ConvertSubtask(");
+            (int itemId, string? kind, string me) = (item.Id, KindOfChoice(choice), Workspace.Me);
+            await Linked(() => { (bool ok, string why, _) = NotesApi.ConvertSubtask(itemId, s.Number, kind, me); return (ok, why); }, what: "NotesApi.ConvertSubtask(");
         }
     }
 
@@ -950,13 +1006,24 @@
     private async Task AddNote(DateTime day, string? kind = null, string? title = null)
     {
         DateTime created = day == Today ? Ui.Now(Time) : day.Add(Ui.Now(Time).TimeOfDay);   // an older day gets the time of day it is now
-        (bool ok, string message, int id) = NotesApi.Create(item.Id, Workspace.Me, created, kind);
+        int itemId = item.Id, id = 0;
+        Note? note = null;
+        string me = Workspace.Me;
+        // on the pool, not the window's thread: a new number waits for the id lock other processes share and may read other worktrees (#wi247 hang: 78 s "Not Responding");
+        // the new note is read there too, for its editor (#wi247 1.41: NotesCache.Get on the window's thread read the notes folders)
+        (bool ok, string message) = await InWriter("AddNote", () =>
+        {
+            (bool made, string why, int madeId) = NotesApi.Create(itemId, me, created, kind);
+            id = madeId;
+            if (made && title is not null) NotesApi.SetTitle(id, title);
+            if (made) note = NotesApi.Get(id);
+            return (made, why);
+        });
         if (!ok) { Popups.Toast(message, ToastKind.Warning); return; }
-        if (title is not null) NotesApi.SetTitle(id, title);
         LogAction("AddNote", $"#wi{item.Id} #n{id}");
         Workspace.Notify();   // every page (this one too) reads again
         folded.Remove(day);
-        if (NotesCache.Get(id) is Note note) StartEdit(note);
+        if (note is not null) StartEdit(note);
         await OnChanged.InvokeAsync();
     }
 
@@ -977,7 +1044,8 @@
         }
         else path = await Popups.Prompt("Link a document", "path inside the repository, e.g. docs/guide.md", "Link");
         if (string.IsNullOrWhiteSpace(path)) return;
-        await Linked(WorkItemsApi.SetLinkedDocs(item.Id, [.. item.Docs ?? [], path.Trim()]));
+        (int itemId, List<string> docs) = (item.Id, [.. item.Docs ?? [], path.Trim()]);
+        await Linked(() => WorkItemsApi.SetLinkedDocs(itemId, docs));
     }
 
     private void OpenPicker(DateTime day, string kind)
@@ -1006,43 +1074,47 @@
         if (e.Key != "Enter" || string.IsNullOrWhiteSpace(subtaskText)) return;
         string text = subtaskText;
         (subtaskText, focusSubtask) = ("", true);   // the line stays for the next one
-        if (!Run(WorkItemsApi.AddSubtask(item.Id, text))) { subtaskText = text; return; }
+        int itemId = item.Id;
+        if (!await RunInBackground(() => WorkItemsApi.AddSubtask(itemId, text))) { subtaskText = text; return; }
         await OnChanged.InvokeAsync();
     }
 
     // Read when a picker opens (and kept until the next Load), not on every render while it is open.
-    private IReadOnlyList<CommitInfo> CommitChoices => commitChoices ??= [.. GitCache.Recent(50).Where(c => !(item.Commits ?? []).Any(h => SameHash(h, c.Hash)))];
+    private IReadOnlyList<CommitInfo> CommitChoices => commitChoices ??= [.. recent.Where(c => !(item.Commits ?? []).Any(h => SameHash(h, c.Hash)))];   // the log the feed's read brought
 
     private IReadOnlyList<TestResult> TestChoices => testChoices ??= [.. run.Results
         .Where(r => !(item.Tests ?? []).Any(t => t.Suite == r.Suite && t.Test == r.Test))
         .OrderBy(r => r.Suite, StringComparer.OrdinalIgnoreCase).ThenBy(r => r.Test, StringComparer.OrdinalIgnoreCase)];
 
-    private Task LinkCommit(CommitInfo c) => Linked(WorkItemsApi.SetLinkedCommits(item.Id, [.. item.Commits ?? [], c.Hash]));
+    private Task LinkCommit(CommitInfo c) { (int itemId, List<string> now) = (item.Id, [.. item.Commits ?? [], c.Hash]); return Linked(() => WorkItemsApi.SetLinkedCommits(itemId, now)); }
 
-    private Task LinkTest(TestResult r) => Linked(WorkItemsApi.SetLinkedTests(item.Id, [.. item.Tests ?? [], new TestLink(r.Suite, r.Test, null)]));
+    private Task LinkTest(TestResult r) { (int itemId, List<TestLink> now) = (item.Id, [.. item.Tests ?? [], new TestLink(r.Suite, r.Test, null)]); return Linked(() => WorkItemsApi.SetLinkedTests(itemId, now)); }
 
     private Task Unlink(string spec)
     {
         int cut = spec.IndexOf(':');
         string kind = spec[..cut], key = spec[(cut + 1)..];
-        return Linked(kind switch
+        int itemId = item.Id;
+        List<string> commits = [.. (item.Commits ?? []).Where(h => !SameHash(h, key))], docs = [.. (item.Docs ?? []).Where(d => !d.Equals(key, StringComparison.OrdinalIgnoreCase))];
+        List<TestLink> tests = [.. (item.Tests ?? []).Where(t => TestKey(t) != key)];
+        return Linked(() => kind switch
         {
-            "commit" => WorkItemsApi.SetLinkedCommits(item.Id, (item.Commits ?? []).Where(h => !SameHash(h, key))),
-            "test" => WorkItemsApi.SetLinkedTests(item.Id, (item.Tests ?? []).Where(t => TestKey(t) != key)),
-            _ => WorkItemsApi.SetLinkedDocs(item.Id, (item.Docs ?? []).Where(d => !d.Equals(key, StringComparison.OrdinalIgnoreCase))),
+            "commit" => WorkItemsApi.SetLinkedCommits(itemId, commits),
+            "test" => WorkItemsApi.SetLinkedTests(itemId, tests),
+            _ => WorkItemsApi.SetLinkedDocs(itemId, docs),
         });
     }
 
-    /// <summary>After a link command: its failure is a toast, its success is read again and told to the page.</summary>
-    private async Task Linked((bool Success, string Message) result, [System.Runtime.CompilerServices.CallerArgumentExpression(nameof(result))] string? what = null, [System.Runtime.CompilerServices.CallerMemberName] string? member = null)
+    /// <summary>After a link command, which runs on the pool (#wi247 1.39): its failure is a toast, its success is read again and told to the page.</summary>
+    private async Task Linked(Func<(bool Success, string Message)> command, [System.Runtime.CompilerServices.CallerArgumentExpression(nameof(command))] string? what = null, [System.Runtime.CompilerServices.CallerMemberName] string? member = null)
     {
-        if (!Run(result, null, what, member)) return;
+        if (!await RunInBackground(command, null, null, what, member)) return;
         await OnChanged.InvokeAsync();
     }
 
     private async Task Review(Note n)
     {
-        if (!Run(NotesApi.MarkReviewed(n.Id))) return;
+        if (!await RunInBackground(() => NotesApi.MarkReviewed(n.Id))) return;
         await OnChanged.InvokeAsync();
     }
 

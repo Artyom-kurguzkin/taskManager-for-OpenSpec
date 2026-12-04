@@ -22,7 +22,7 @@ internal static class MergeResolver
 {
     private const string ChangesPrefix = "openspec/changes/";
     private static readonly HashSet<string> TextFiles = new(StringComparer.OrdinalIgnoreCase) { ".md", ".yaml", ".yml", ".log", ".json", ".excalidraw", ".svg", ".txt" };
-    private static readonly object Gate = new();    // two triggers (the project opening, git's files changing) run one after the other
+    private static readonly object Gate = new();    // two triggers (the project opening, git's files changing) run one after the other (one writer's queue already; two repositories never share a merge)
 
     internal static MergeResolution Run(string root, string plansDir, string attachmentsDir)
     {
@@ -44,7 +44,8 @@ internal static class MergeResolver
             }
             if (resolved.Count > 0 && !GitHistoryApi.Stage(resolved).Success) { left.AddRange(resolved); resolved.Clear(); }
             if (resolved.Count == 0) return new MergeResolution([], left);
-            OpenSpecStoreApi.Refresh();       // files were rewritten: the store reads them again before anything is written beside them
+            // #wi254 C6: run as the writer's ResolveMerge command: the rewritten board files are the app's own writes (their folders read again, their stamps taken: no echo, no blanket re-read)
+            OpenSpecStoreApi.MarkOwnChanges(resolved.Where(p => p.StartsWith("openspec/", StringComparison.Ordinal)).Select(p => Path.Combine(root, p.Replace('/', Path.DirectorySeparatorChar))));
             string changes = Path.Combine(root, "openspec", "changes");
             foreach ((string path, MergeConflict c) in conflicts)
             {

@@ -80,6 +80,8 @@ public sealed partial class ChatSession(IAgentLauncher launcher, BoardBridge? bo
     private string? agentName, agentVersion;
 
     public IReadOnlyList<Turn> Turns { get { lock (turns) return [.. turns]; } }
+    /// <summary>What the chat panel's column shows (the live chat or a stored one, and its filters): kept here with the chat, so it outlives the panel.</summary>
+    public Components.Chat.PromptFinder Finder { get; } = new();
     public bool Running => current is not null;
 
     /// <summary>Something shown changed (a turn began, a chunk arrived, the turn ended). Raised on any thread.</summary>
@@ -102,6 +104,13 @@ public sealed partial class ChatSession(IAgentLauncher launcher, BoardBridge? bo
         current = turn;
         Raise();
         (AgentLine, AgentFailed, failedCwd) = (null, false, null);   // the bar's line about the agent gives way to the turn's own
+        if (store is not null)
+        {   // the prompt is kept as it is sent, before the agent is reached (a sandbox start can take long, and the app could close meanwhile); the rest of the turn is appended
+            bool live = connection is not null && Same(sessionCwd, cwd);
+            turnLog = chat ??= store.Start(cwd, AgentLabel, agentVersion, live ? sessionId : null);
+            currentNo = turnLog.Prompt(text, attachments?.Select(a => a.Reference));
+            (turn.Log, turn.No, turn.ChatId) = (turnLog, currentNo, Id);
+        }
         try
         {
             turn.Status = Same(openingCwd, cwd) && opening is { IsCompleted: false } ? Connecting : null;   // a send that joins the session being opened ahead
@@ -109,7 +118,11 @@ public sealed partial class ChatSession(IAgentLauncher launcher, BoardBridge? bo
             if (!Same(project, cwd)) throw new InvalidOperationException(NotSent);   // another project became the active one while this turn connected
             prompted = true;
             turn.Status = null;
-            if (store is not null) { turnLog = chat ??= store.Start(cwd, agentName ?? "agent", agentVersion, session); currentNo = turnLog.Prompt(text, attachments?.Select(a => a.Reference)); }
+            if (turnLog is not null)
+            {   // the session this prompt goes to: the chat file is its record (a new session after the agent died keeps the file its prompt was written to), and its head names it
+                chat ??= turnLog;
+                turnLog.Session(AgentLabel, agentVersion, session);
+            }
             (turn.Log, turn.No, turn.ChatId) = (turnLog, currentNo, Id);
             Raise();
             List<ContentBlock> content = [ContentBlock.FromText(text)];
@@ -134,12 +147,6 @@ public sealed partial class ChatSession(IAgentLauncher launcher, BoardBridge? bo
         }
         finally
         {
-            if (store is not null && turnLog is null)
-            {   // a launch that failed has no session; a turn the project switch left behind goes to a file of its own project, never the new chat's
-                turnLog = Same(project, cwd) ? chat ??= store.Start(cwd, agentName ?? "agent", agentVersion, null) : store.Start(cwd, agentName ?? "agent", agentVersion, null);
-                turn.No = turnLog.Prompt(text, attachments?.Select(a => a.Reference));
-                turn.Log = turnLog;
-            }
             foreach (string waiting in AsksOf(turn)) Settle(waiting, null);   // the agent ended with a question open: it was not approved
             Edit(turn, Flush);   // the last message
             turnLog?.End(turn.StopReason is { } reason ? ChatStore.StopReasonName(reason) : "error", turn.StopReason is null ? null : Usage, turn.Error);
@@ -175,6 +182,7 @@ public sealed partial class ChatSession(IAgentLauncher launcher, BoardBridge? bo
     public async Task NewChatAsync()
     {
         project = null;
+        chat = null;   // the next prompt starts its own file: never the old project's, even when its agent was still starting
         (AgentLine, AgentFailed, failedCwd) = (null, false, null);
         IAgentConnection? old = connection;
         if (current is not null && turnEnded is { } ended)
@@ -312,6 +320,9 @@ public sealed partial class ChatSession(IAgentLauncher launcher, BoardBridge? bo
             throw;
         }
     }
+
+    /// <summary>The agent as the chat file names it: the name it sent on initialize, else its configured command's file name (claude-agent-acp), never a bare "agent".</summary>
+    private string AgentLabel => agentName is { Length: > 0 } name ? name : Path.GetFileNameWithoutExtension(ChatSettings.Words(Settings().AgentCommand).FirstOrDefault() ?? "") is { Length: > 0 } command ? command : "agent";
 
     private async Task<(IAgentConnection, string)> NewSessionAsync(IAgentConnection agent, string cwd)
     {

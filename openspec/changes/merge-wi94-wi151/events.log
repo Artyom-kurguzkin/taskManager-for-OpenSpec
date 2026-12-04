@@ -9,3 +9,7 @@
 2026-11-11T07:57:37 | Artyom-kurguzkin | merged-from | #wi151 Server idle-exit test hangs when the machine is busy
 2026-11-12T05:12:21 | Claude | test-linked | UsingTheWorklogTests / A worklog of a folder that is not a git repository reads again without starting a git process
 2026-11-12T05:12:21 | Claude | test-linked | SeeingOutsideEditsLiveTests / The app's own save into folders that did not exist yet is not reported back either
+2026-12-03T09:07:47+10:30 | Artyom-kurguzkin | status | {"id":"7849bd-73abf002be","c":"2026-12-02T22:37:47.778Z/0000/7849bd","t":"wi:155","f":{"status":"Research","moved":"2026-12-03"},"say":"Backlog -> Research","v":1}
+2026-12-03T09:07:47+10:30 | Artyom-kurguzkin | status | {"id":"7849bd-c64d31397b","c":"2026-12-02T22:37:47.957Z/0000/7849bd","t":"wi:155","f":{"status":"Planning","moved":"2026-12-03"},"say":"Research -> Planning","v":1}
+2026-12-03T09:07:48+10:30 | Artyom-kurguzkin | status | {"id":"7849bd-818f3ac085","c":"2026-12-02T22:37:48.113Z/0000/7849bd","t":"wi:155","f":{"status":"In Progress","moved":"2026-12-03","started":"2026-12-03"},"say":"Planning -> In Progress","v":1}
+2026-12-03T09:07:48+10:30 | Artyom-kurguzkin | status | {"id":"7849bd-f64906340a","c":"2026-12-02T22:37:48.556Z/0000/7849bd","t":"wi:155","f":{"status":"In Review","moved":"2026-12-03"},"say":"In Progress -> In Review","v":1}

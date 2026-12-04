@@ -1,2 +1,6 @@
 2026-11-26T04:52:11 | Artyom-kurguzkin | created | New work item
 2026-11-26T04:52:24 | Artyom-kurguzkin | title | New work item -> none
+2026-12-03T09:00:36+10:30 | Artyom-kurguzkin | title | {"id":"7849bd-8772c742ee","c":"2026-12-02T22:30:36.659Z/0000/7849bd","t":"wi:228","f":{"title":"app hosting"},"say":"New work item 52 -> app hosting","v":1}
+2026-12-03T09:00:50+10:30 | Artyom-kurguzkin | feature | {"id":"7849bd-95eea37111","c":"2026-12-02T22:30:50.635Z/0000/7849bd","t":"wi:228","f":{"features":["multiplay"],"unlinked":[]},"say":"none -> multiplay","v":1}
+2026-12-03T09:01:01+10:30 | Artyom-kurguzkin | label | {"id":"7849bd-67fc388916","c":"2026-12-02T22:31:01.009Z/0000/7849bd","t":"wi:228","f":{"label":"feature"},"say":"none -> feature","v":1}
+2026-12-03T09:03:46+10:30 | Artyom-kurguzkin | priority | {"id":"7849bd-5e3c1ba42e","c":"2026-12-02T22:33:46.329Z/0000/7849bd","t":"wi:228","f":{"priority":"high"},"say":"low -> high","v":1}

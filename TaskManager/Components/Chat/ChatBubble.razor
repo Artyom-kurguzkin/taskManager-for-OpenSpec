@@ -54,7 +54,7 @@
                 </div>
             </Activator>
             <Items>
-                <MenuItem OnClick="() => Popups.OpenInFeed(ev.Item, ev.EventId, ev.Note)">Open within work item's feed</MenuItem>
+                <MenuItem OnClick="() => OpenInFeed(ev)">Open within work item's feed</MenuItem>
             </Items>
         </Menu>
         break;
@@ -124,6 +124,13 @@
     private ChatSession? Chat => Services.GetService(typeof(ChatSession)) as ChatSession;
     private Workspace? Workspace => Services.GetService(typeof(Workspace)) as Workspace;
 
+    /// <summary>The event's item is the chat's project's (<see cref="Root"/>), which may not be the one the owner is browsing: that project becomes the one pages read, as when its card is opened.</summary>
+    private void OpenInFeed(EventPart ev)
+    {
+        if (Root is { } root && Workspace is { } ws && (ws.Root is null || ChatSettings.Key(ws.Root) != ChatSettings.Key(root))) ws.Open(root);
+        Popups.OpenInFeed(ev.Item, ev.EventId, ev.Note);
+    }
+
     /// <summary>
     /// Where a reply's note goes (plan 2.4): the work item the active pane shows, else the examined item (in this project), else the chat's last-touched item; null: the picker asks.
     /// </summary>
@@ -134,27 +141,34 @@
         return Chat?.LastTouchedItem;
     }
 
-    private void TurnIntoNote(ReplyPart reply, bool decision)
+    private async Task TurnIntoNote(ReplyPart reply, bool decision)
     {
-        if (TargetItem() is int item) Write(reply, item, decision);
+        if (TargetItem() is int item) await Write(reply, item, decision);
         else picking = (reply, decision);
     }
 
+    /// <summary>The board writer of the chat's project (#wi254 C3): the note is numbered and written there, on the pool, never on the window's thread.</summary>
+    private BoardWriter WriterOf(string root) => Workspace?.Writer(root) ?? BoardWriter.For(root);
+
     /// <summary>Writes the note and names the item in a one-line toast with Undo.</summary>
-    private void Write(ReplyPart reply, int item, bool decision)
+    private async Task Write(ReplyPart reply, int item, bool decision)
     {
         picking = null;
         if (Chat is not { } chat || Root is not { } root) return;
         string owner = Workspace?.Me ?? Environment.UserName;
-        (bool ok, string message, int note) = chat.TurnIntoNote(reply, item, decision, root, owner);
+        int note = 0;
+        (bool ok, string message) = await WriterOf(root).Do("TurnIntoNote", () => { (bool made, string why, note) = chat.TurnIntoNote(reply, item, decision, root, owner); return (made, why); });
         if (!ok) { Popups.Toast($"The reply could not be turned into a note: {message}", ToastKind.Warning); return; }
         Workspace?.Notify();
-        Popups.Toast($"{(decision ? "Decision" : "Note")} #n{note} on #wi{item}", ToastKind.Success, "Undo", () =>
-        {
-            (bool undone, string why) = chat.UndoNote(note, root);
-            if (!undone) Popups.Toast($"The note could not be taken back: {why}", ToastKind.Warning);
-            Workspace?.Notify();
-        });
+        Popups.Toast($"{(decision ? "Decision" : "Note")} #n{note} on #wi{item}", ToastKind.Success, "Undo", () => _ = Undo(chat, note, root));
+    }
+
+    /// <summary>The toast's Undo: the note is deleted by the project's writer, on the pool.</summary>
+    private async Task Undo(ChatSession chat, int note, string root)
+    {
+        (bool undone, string why) = await WriterOf(root).Do("UndoNote", () => chat.UndoNote(note, root));
+        if (!undone) Popups.Toast($"The note could not be taken back: {why}", ToastKind.Warning);
+        Workspace?.Notify();
     }
 
     /// <summary>The project's work items that are not archived, newest first: what the picker offers.</summary>
@@ -164,7 +178,7 @@
         {
             if (Root is null) yield break;
             IReadOnlyList<WorkItem> all;
-            using (OpenSpecStore.OpenSpecStoreApi.InRepo(Root)) all = WorkItems.WorkItemsApi.GetAll();
+            using (OpenSpecStore.OpenSpecStoreApi.InRepo(Root)) all = TaskManager.AppState.ItemsCache.All();   // from the index: the menu reads no change folder (#wi247 1.42)
             foreach (WorkItem w in all.Where(w => !w.Archived).OrderByDescending(w => w.Id)) yield return w;
         }
     }

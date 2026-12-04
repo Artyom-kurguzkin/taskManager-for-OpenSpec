@@ -536,6 +536,44 @@ public class RunningTheAgentInASandboxTests : IDisposable
         Assert.Equal("The sandbox is not available: sbx is not installed.", launcher.StatusOf(repo)!.Text);
     }
 
+    [Fact(DisplayName = "A recheck that finds the sandbox as it was says nothing in the log; a change is logged once, and the window never waits for it")]
+    public async Task ARecheckLogsOnlyAChange()
+    {
+        string name = SandboxLauncher.SandboxName(repo);
+        using LoggerFactory factory = new([new CaptureLog(warnings, LogLevel.Information)]);
+        AppLog.Use(factory);
+        ManualTime time = new();
+        SandboxLauncher launcher = new(sbx, () => ChatSettings.Load(settingsFile), home, r => Path.Combine(r, "local", "task-tracking"), time);
+        int Running() => warnings.Count(l => l.Contains($"The sandbox {name} is running"));
+        await launcher.Keep(repo).WaitAsync(Wait);
+        Assert.Equal(1, Running());
+
+        for (int minute = 0; minute < 3; minute++)   // the window gets focus every minute (08:37, 08:39, 08:46 … in the owner's log)
+        {
+            sbx.Commands.Clear();
+            time.Now += TimeSpan.FromSeconds(61);
+            sbx.Hold = new TaskCompletionSource();   // sbx is slow to answer
+            System.Diagnostics.Stopwatch took = System.Diagnostics.Stopwatch.StartNew();
+            launcher.Recheck(repo);
+            Assert.True(took.ElapsedMilliseconds < 100, $"Recheck held its caller for {took.ElapsedMilliseconds} ms");
+            sbx.Hold.SetResult();
+            await WaitFor(() => sbx.Calls.Contains($"sbx exec {name} true"));
+            await WaitFor(() => launcher.StatusOf(repo)!.Phase == SandboxPhase.Ready);
+        }
+        await Task.Delay(100);
+        Assert.Equal(1, Running());   // still running: nothing new to say
+
+        time.Now += TimeSpan.FromSeconds(61);
+        sbx.Installed = false;
+        launcher.Recheck(repo);
+        await WaitFor(() => launcher.StatusOf(repo)!.Phase == SandboxPhase.Problem);
+        sbx.Installed = true;
+        time.Now += TimeSpan.FromSeconds(61);
+        launcher.Recheck(repo);
+        await WaitFor(() => launcher.StatusOf(repo)!.Phase == SandboxPhase.Ready);
+        await WaitFor(() => Running() == 2);   // back after a problem: said once
+    }
+
     private sealed class ManualTime : TimeProvider
     {
         public DateTimeOffset Now = new(2026, 12, 2, 12, 0, 0, TimeSpan.Zero);
@@ -628,8 +666,8 @@ public class RunningTheAgentInASandboxTests : IDisposable
         await WaitFor(() => last.Closed);
     }
 
-    [Fact(DisplayName = "A turn running when another project becomes active is cancelled and kept in its own project's chat file")]
-    public async Task SwitchingProjectCancelsTheRunningTurn()
+    [Fact(DisplayName = "A turn running when the owner starts a new chat is cancelled and kept in its own project's chat file")]
+    public async Task NewChatCancelsTheRunningTurn()
     {
         string other = Path.Combine(root, "Other");
         Directory.CreateDirectory(other);
@@ -643,7 +681,7 @@ public class RunningTheAgentInASandboxTests : IDisposable
         FakeAcpAgent first = sbx.Agent;
         Assert.True(chat.Running);
 
-        await chat.NewChatAsync().WaitAsync(Wait);   // the panel saw another project become the active one
+        await chat.NewChatAsync().WaitAsync(Wait);   // the owner's New chat (the overlay), then another project chosen
 
         await turn.WaitAsync(Wait);
         Assert.Contains(first.Received, m => (string?)m["method"] == "session/cancel");   // cancelled cleanly, not cut off
@@ -659,7 +697,7 @@ public class RunningTheAgentInASandboxTests : IDisposable
         Assert.Equal(other, chat.Project);
         await chat.SendAsync("hello", other).WaitAsync(Wait);
         Assert.Null(chat.Turns.Single().Error);
-        Assert.Empty(store.List(repo).Where(c => c.Id != kept.Id));   // nothing of the new chat went to the old project's file
+        Assert.DoesNotContain(store.List(repo), c => c.Id != kept.Id);   // nothing of the new chat went to the old project's file
         Assert.Single(store.List(other));
     }
 

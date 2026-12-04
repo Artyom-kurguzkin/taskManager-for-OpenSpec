@@ -517,3 +517,14 @@ A column added to a table by any path SHALL get the header "Column N", where N i
 #### Scenario: A column added to the right of the last
 - **WHEN** a table with the headers Column 1 to Column 4 gets a column to the right of Column 4
 - **THEN** the new header reads Column 5, and a second added column reads Column 6
+
+### Requirement: The description editor previews its images
+While the user edits a work item's description, the editor SHALL show a preview of each image the text embeds, as the note and bug editors show their attachments.
+
+#### Scenario: Editing a description with an image
+- **WHEN** the user edits a description that embeds a pasted image
+- **THEN** the image's preview is shown under the editor
+
+#### Scenario: Pasting an image while editing
+- **WHEN** the user pastes an image into the description editor
+- **THEN** its preview appears at once

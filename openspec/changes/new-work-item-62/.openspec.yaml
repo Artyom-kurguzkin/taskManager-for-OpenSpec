@@ -1,0 +1,14 @@
+schema: spec-driven
+skip_specs: true
+created: 2026-12-04
+x-rtm:
+  id: 255
+  title: chat ui
+  status: Planning
+  priority: high
+  contributors: [Artyom-kurguzkin]
+  features: [integration-with-agents]
+  label: enhancement
+  started: 2026-12-04
+  due: 2026-12-11
+  moved: 2026-12-04

@@ -65,6 +65,9 @@ public static partial class WorkItemsApi
     /// <summary>The change folders in board order: open changes by folder name, then archived ones.</summary>
     public static IReadOnlyList<(string Dir, bool Archived)> ListFolders() => Queries.ListFolders();
 
+    /// <summary>What the warning of an item starts with while its events.log is held by another program and the item shows as last known.</summary>
+    public const string LogHeldWarning = Queries.LogHeldWarning;
+
     /// <summary>One change folder parsed from disk now (nothing is kept); null when it is being moved or written while read.</summary>
     public static FolderRead? ReadFolder(string dir, bool archived) => Queries.ReadFolder(dir, archived);
 
@@ -85,10 +88,33 @@ public static partial class WorkItemsApi
 
     // ── Reads ──
     /// <summary>Visible work items; pass includeHidden to also get the ones "deleted" in the app.</summary>
+    /// <summary>The open work items (#wi254 2.16: <see cref="GetEverything"/> adds the archived ones' heads, <see cref="GetArchived"/> reads them whole).</summary>
     public static IReadOnlyList<WorkItem> GetAll(bool includeHidden = false) => Queries.GetAll(includeHidden);
+    /// <summary>The open items and the heads of the archived ones: number, folder, path, title, label, priority, dates, hidden, dependencies, merged folders; no subtasks, tests, features or lanes.</summary>
+    public static IReadOnlyList<WorkItem> GetEverything(bool includeHidden = true) => Queries.Everything(includeHidden);
+    /// <summary>Every archived item whole (subtasks, tests, features; no description or worklog): read on demand, never held by the board.</summary>
+    public static IReadOnlyList<WorkItem> GetArchived() => Queries.Archived();
+    /// <summary>The head the board keeps of an archived item (see <see cref="BoardRead"/>).</summary>
+    public static WorkItem Head(WorkItem item) => Queries.Head(item);
+    /// <summary>Hands the module the host's read of an archived item whole from its head (its index database); null = its folder is read.</summary>
+    public static void UseWhole(Func<WorkItem, WorkItem?>? whole) => WorkItemsModule.Whole = whole;
+    /// <summary>
+    /// Hands the module the host's created times of a change folder's notes (#wi254 2.18: from its index database, by note file name, as the frontmatter says; null when it holds none): a folder read
+    /// takes a known note's time from there instead of opening the note (after a checkout every file is new and each head was read). Null = the heads are read.
+    /// </summary>
+    public static void UseNoteTimes(Func<string, IReadOnlyDictionary<string, string?>?>? times) => WorkItemsModule.NoteTimes = times;
     public static WorkItem? Get(int id) => Queries.Get(id);
     public static int NextId() => Queries.NextId();
     public static IReadOnlyList<string> GetWarnings() => Queries.GetWarnings();
+
+    /// <summary>The warnings of the given items (a host's index of every item, hidden too) and of config.yaml: the board's are not read again for them.</summary>
+    public static IReadOnlyList<string> GetWarnings(IReadOnlyList<WorkItem> all) => Queries.GetWarnings(all);
+
+    /// <summary>The warnings of the given items with config.yaml's problems as a host read them before (<see cref="GetConfigProblems"/>): no file is read.</summary>
+    public static IReadOnlyList<string> GetWarnings(IReadOnlyList<WorkItem> all, IEnumerable<string> configProblems) => Queries.GetWarnings(all, configProblems);
+
+    /// <summary>What is wrong with the project's lanes and statuses in config.yaml (each reads as its default until the file is fixed); none when both are fine.</summary>
+    public static IReadOnlyList<string> GetConfigProblems() => [.. Queries.GetConfigProblems()];
 
     /// <summary>Compare-and-swap guard for agents: succeeds when <paramref name="expected"/> is null/empty or equals the item's current revision.</summary>
     public static (bool Success, string Message) CheckRevision(int id, string? expected)
@@ -101,6 +127,12 @@ public static partial class WorkItemsApi
 
     /// <summary>Gives every change that shares its number with an earlier one the next free number; returns what changed.</summary>
     public static IReadOnlyList<(int OldId, int NewId, string Folder)> ResolveDuplicateIds() => Commands.ResolveDuplicateIds();
+
+    /// <summary>
+    /// Decision 7 (#wi254 C5): completes every merge, archive or fold of the open project that wrote its intent in the project's log and never its end while its source folders are still there (a crash
+    /// or a kill half-way), begun at least <paramref name="olderThan"/> ago (zero: any, as at start). The same command bodies run again and skip what is done; the end is written. One line per move.
+    /// </summary>
+    public static IReadOnlyList<string> CompleteUnfinishedMoves(TimeSpan olderThan) => Commands.CompleteMoves(olderThan);
     public static string GetDescription(int id) => WorkItemsModule.Description?.Invoke(id) ?? Queries.GetDescription(id);
     /// <summary>The item's description read from its proposal.md now (nothing kept): what the host's cache of descriptions calls when it has to read.</summary>
     public static string ReadDescription(int id) => Queries.GetDescription(id);
@@ -215,7 +247,15 @@ public static partial class WorkItemsApi
 
     /// <summary>The item's events read from events.log now (nothing kept): what the host's cache of events calls when it has to read.</summary>
     public static IReadOnlyList<WorkItemEvent> ReadEvents(int id) =>
-        Queries.Get(id) is { } item ? [.. Infrastructure.EventLog.Read(item.Path).Where(e => e.Kind is not ("agent-stamped" or "imported"))] : [];   // the stamp every agent call writes is bookkeeping for replay, not a step of the work: the worklog never listed it
+        Queries.Get(id) is { } item ? EventsAt(item.Path) : [];
+
+    /// <summary>The events of the change folder <paramref name="dir"/> read from its events.log now, as <see cref="ReadEvents"/> lists them (what the host's persisted index keeps, #wi254 C8).</summary>
+    public static IReadOnlyList<WorkItemEvent> EventsAt(string dir) =>
+        [.. Infrastructure.EventLog.Read(dir).Where(e => e.Kind is not ("agent-stamped" or "imported"))];   // the stamp every agent call writes is bookkeeping for replay, not a step of the work: the worklog never listed it
+
+    /// <summary>The description (proposal body) of the change folder <paramref name="dir"/> read now; "" when it has no proposal.md (what the host's persisted index keeps and searches, #wi254 C8).</summary>
+    public static string DescriptionAt(string dir) =>
+        File.Exists(Path.Combine(dir, "proposal.md")) ? BusinessRules.Proposal.Body(OpenSpecStore.OpenSpecStoreApi.ReadText(Path.Combine(dir, "proposal.md"))) : "";
 
     /// <summary>Appends one event (now, by the configured actor) to the item's events.log. A blank kind is refused.</summary>
     public static (bool Success, string Message) LogEvent(int id, string kind, string text) => Commands.LogEvent(id, kind, text);
@@ -357,7 +397,10 @@ public static partial class WorkItemsApi
     public static BoardReplayResult ReplayBoard(BoardReplayMemory memory, ReplayHooks? hooks = null) => Projection.Replay.Run(memory, hooks ?? new());
 
     /// <summary>Only the adoption part of <see cref="ReplayBoard"/>: the files edited without an event become events of this computer. Run before a pass, so they go up with it.</summary>
-    public static BoardReplayResult AdoptBoardEdits(BoardReplayMemory memory, ReplayHooks? hooks = null) => Projection.Replay.Run(memory, hooks ?? new(), fromLog: false);
+    /// <param name="memory">What this computer remembers between replays.</param>
+    /// <param name="hooks">The files the module cannot reach itself.</param>
+    /// <param name="folders">Only the items in these change folders (full paths) are looked at, not the project's own fields (what a reconcile found changed, #wi254 2.12); null: every item and the project.</param>
+    public static BoardReplayResult AdoptBoardEdits(BoardReplayMemory memory, ReplayHooks? hooks = null, IReadOnlyCollection<string>? folders = null) => Projection.Replay.Run(memory, hooks ?? new(), fromLog: false, folders);
 
     /// <summary>Until disposed, the commands run from here write their files and no event (a host applying what another computer's events already say).</summary>
     public static IDisposable Quietly() => Infrastructure.EventLog.Mute();

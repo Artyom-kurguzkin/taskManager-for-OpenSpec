@@ -174,7 +174,7 @@ public static class BoardModel
         IReadOnlySet<int>? changed = Changed(items, o);   // null: no changed period, nothing is left out for it
         IReadOnlySet<int>? touched = Touched(items, o);   // null: no commit chosen
         Func<WorkItem, bool> categories = CategoryFilter(o, features);
-        return Sort(items.Where(i => (o.Who == "all" || i.Contributors.Contains(o.Who)) && InPeriod(i.Due, o.Period, now) && (changed is null || changed.Contains(i.Id)) && (touched is null || touched.Contains(i.Id)) && categories(i)), o).ToList();
+        return Sort(items.Where(i => (o.Who == "all" || i.Contributors.Contains(o.Who)) && InPeriod(i.Started, i.Due, o.Period, now) && (changed is null || changed.Contains(i.Id)) && (touched is null || touched.Contains(i.Id)) && categories(i)), o).ToList();
     }
 
     // ── The category filter: the side menu's "filter by category", one set of picks for every open project ──
@@ -596,16 +596,24 @@ public static class BoardModel
         return d < monday ? "earlier" : d < monday.AddDays(7) ? "week" : d < monday.AddDays(14) ? "next" : "later";
     }
 
-    /// <summary>The side menu's period filter, on the due date: all | overdue | today | week | month | none.</summary>
-    public static bool InPeriod(DateOnly? due, string period, DateOnly today) => period switch
+    /// <summary>
+    /// The side menu's period filter: all | overdue | today | week | month | none. An item shows when its timeframe (started..due, a missing side is open)
+    /// intersects the period; overdue keeps its meaning (a due date before today) and none is "no due date".
+    /// </summary>
+    public static bool InPeriod(DateOnly? started, DateOnly? due, string period, DateOnly today)
     {
-        "overdue" => due < today,
-        "today" => due == today,
-        "week" => due >= today && due <= RoadmapModel.Monday(today).AddDays(6),
-        "month" => due >= today && due <= new DateOnly(today.Year, today.Month, 1).AddMonths(1).AddDays(-1),
-        "none" => due is null,
-        _ => true,
-    };
+        DateOnly from = started ?? DateOnly.MinValue, to = due ?? DateOnly.MaxValue;
+        bool Meets(DateOnly first, DateOnly last) => from <= last && to >= first;
+        return period switch
+        {
+            "overdue" => due < today,
+            "today" => Meets(today, today),
+            "week" => Meets(today, RoadmapModel.Monday(today).AddDays(6)),
+            "month" => Meets(today, new DateOnly(today.Year, today.Month, 1).AddMonths(1).AddDays(-1)),
+            "none" => due is null,
+            _ => true,
+        };
+    }
 
     /// <summary>Key of a list column (Title, Status, …) in the hidden list, next to the board columns' keys.</summary>
     public static string ListColumnKey(string title) => "col:" + title;

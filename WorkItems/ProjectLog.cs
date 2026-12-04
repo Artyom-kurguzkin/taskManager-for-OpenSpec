@@ -12,6 +12,7 @@ namespace WorkItems;
 internal static class ProjectLog
 {
     /// <summary>The features module cannot write events (the log is this module's): it asks through a hook, set once when this assembly loads.</summary>
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Usage", "CA2255", Justification = "The hook must be set when this assembly loads, whichever API is called first: no entry point of this library runs before every other.")]
     [ModuleInitializer]
     internal static void ListenToFeatures() => Features.FeaturesApi.UseEvents(FeatureEvent);
 
@@ -57,6 +58,92 @@ internal static class ProjectLog
     }
 
     internal static JsonArray Array(IEnumerable<string> values) => new([.. values.Select(v => (JsonNode?)JsonValue.Create(v))]);
+
+    // ── Decision 7 (#wi254 C3): merge, archive and fold write their event before they move a file ──
+
+    /// <summary>The kinds of the write-ahead events: <c>moving</c> before the first file of a merge, archive or fold moves, <c>moved</c> (caused by it) when the command ended, done or refused.</summary>
+    internal const string MovingKind = "moving", MovedKind = "moved";
+
+    /// <summary>
+    /// Writes ahead, in the project's log, that a command (<paramref name="op"/>: merge, archive or fold) is about to move the folders <paramref name="from"/> of the items <paramref name="items"/> into
+    /// <paramref name="to"/> (<paramref name="from"/> are the folders' paths, kept relative to the changes folder; <paramref name="into"/>: the item a merge keeps). A crash or a kill half-way leaves it
+    /// with no <c>moved</c> after it, which the next command on one of those items warns of and the board writer's reconcile completes (<see cref="Commands.CompleteMoves"/>, #wi254 C5).
+    /// Answers the event's id (null with no log, or a muted one), or a refusal: nothing is to be moved when the intent cannot be written.
+    /// </summary>
+    internal static (bool Success, string Message, string? Id) MoveBegun(string op, IEnumerable<int> items, IEnumerable<string> from, string to, int? into = null)
+    {
+        if (Folder() is not string folder) return (true, "", null);
+        string[] folders = [.. from.Select(p => Path.GetRelativePath(folder, p).Replace('\\', '/'))];   // the item folders, relative to the changes folder
+        JsonObject fields = new() { ["op"] = op, ["items"] = new JsonArray([.. items.Select(i => (JsonNode?)JsonValue.Create(i))]), ["from"] = Array(folders), ["to"] = to };
+        if (into is int keep) fields["into"] = keep;
+        (bool ok, string message, BoardEvent? e) = EventLog.AppendEvent(folder, Actor(), MovingKind, "proj", fields, $"{op}: {string.Join(", ", folders)} -> {to}");
+        return (ok, message, e?.Id);
+    }
+
+    /// <summary>
+    /// Closes a <see cref="MoveBegun"/> intent: <c>moved</c>, caused by it, saying whether the command was done or refused (and why); <paramref name="completed"/>: by the reconcile that found it
+    /// unfinished (#wi254 C5), not by the command that began it. A log that cannot be written is only warned of.
+    /// </summary>
+    internal static void MoveEnded(string? begun, string op, bool done, string why, bool completed = false)
+    {
+        if (begun is null || Folder() is not string folder) return;
+        JsonObject fields = new() { ["op"] = op, ["outcome"] = done ? "done" : "refused" };
+        if (!done && why.Length > 0) fields["why"] = why;
+        if (completed) fields["completed"] = true;
+        string say = (done ? $"{op} done" : $"{op} refused: {why}") + (completed ? " (completed after it was interrupted)" : "");
+        (bool ok, string message, _) = EventLog.AppendEvent(folder, Actor(), MovedKind, "proj", fields, say, causedBy: begun);
+        (ok, message).Warned($"The end of a {op} could not be written to the project's {EventLog.FileName}");
+    }
+
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, (string Stamp, IReadOnlyList<BoardEvent> Open)> OpenMoves = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, byte> WarnedMoves = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// Before a command on item <paramref name="item"/>: a merge, archive or fold of it that wrote its intent but never its end, and whose source folders are still there (its files do not match the event),
+    /// is warned of once, naming it (a crash or a kill half-way; the start-up reconcile completes it, C5). The project's log is read again only when its size or time changed.
+    /// </summary>
+    internal static void WarnUnfinishedMoves(int item)
+    {
+        try
+        {
+            if (Folder() is not string folder) return;
+            foreach (BoardEvent open in Unfinished(folder))
+            {
+                if (!(open.Fields["items"] as JsonArray ?? []).Any(n => n is JsonValue v && v.TryGetValue(out int i) && i == item)) continue;
+                string[] from = [.. (open.Fields["from"] as JsonArray ?? []).Select(n => n?.ToString() ?? "")];
+                if (!from.Any(f => f.Length > 0 && Directory.Exists(Path.Combine(folder, f)))) continue;   // the sources are gone: the move got through, only its end was not written
+                if (!WarnedMoves.TryAdd(open.Id!, 0)) continue;
+                (false, $"the {open.Fields["op"]} written at {open.At:yyyy-MM-dd HH:mm} ({open.Say}, event {open.Id}) never finished: its files do not match it. The app completes it at its next reconcile (at start, or a minute after it began)")
+                    .Warned($"#wi{item}");
+            }
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException or FormatException) { }   // a check only: the command goes on
+    }
+
+    /// <summary>The merges, archives and folds of the project's log (in <paramref name="folder"/>) that wrote their intent and never their end; the log is read again only when its size or time changed.</summary>
+    internal static IReadOnlyList<BoardEvent> Unfinished(string folder)
+    {
+        FileInfo log = new(EventLog.PathIn(folder));
+        if (!log.Exists) return [];
+        string stamp = log.Length + "|" + log.LastWriteTimeUtc.Ticks;
+        if (!OpenMoves.TryGetValue(log.FullName, out (string Stamp, IReadOnlyList<BoardEvent> Open) held) || held.Stamp != stamp)
+        {
+            IReadOnlyList<BoardEvent> events = EventLog.ReadEvents(folder).Events;
+            HashSet<string> ended = [.. events.Where(e => e.Kind == MovedKind && e.CausedBy is not null).Select(e => e.CausedBy!)];
+            held = (stamp, [.. events.Where(e => e.Kind == MovingKind && e.Id is not null && !ended.Contains(e.Id))]);
+            OpenMoves[log.FullName] = held;
+        }
+        return held.Open;
+    }
+
+    /// <summary>An unfinished move that is being completed now: the commands it runs again do not warn of it.</summary>
+    internal static void Completing(string id) => WarnedMoves.TryAdd(id, 0);
+
+    /// <summary>The numbers of an event's <c>items</c> field.</summary>
+    internal static int[] Items(BoardEvent e) => [.. (e.Fields["items"] as JsonArray ?? []).Select(n => n is JsonValue v && v.TryGetValue(out int i) ? i : 0).Where(i => i > 0)];
+
+    /// <summary>The folders of an event's <c>from</c> field, relative to the changes folder.</summary>
+    internal static string[] From(BoardEvent e) => [.. (e.Fields["from"] as JsonArray ?? []).Select(n => n?.ToString() ?? "").Where(f => f.Length > 0)];
 }
 
 /// <summary>The settings the host saves itself (the plans and attachments folders, the storage address) as events of the project's log.</summary>

@@ -40,4 +40,18 @@ public sealed record SyncOptions(
     /// is merged, for a caller that does not replay; the app passes <see cref="EveryProjectedFile"/>. Turning a kind off is a safety valve, not a setting. Ignored with <see cref="WholeFilesOnly"/>.
     /// </summary>
     public IReadOnlySet<ProjectedFile> Projected { get; init; } = new HashSet<ProjectedFile>();
+
+    /// <summary>
+    /// The host's note numbering (#wi254 C1): given the highest note number the sync sees in the manifests and on disk, it answers a new number above it from the repository's shared counter,
+    /// so a clash or carry note the sync writes never shares a number with a note made in the app or by an agent meanwhile. null (a caller without a host): one more than what the sync sees.
+    /// </summary>
+    public Func<int, int>? NextNoteId { get; init; }
+
+    /// <summary>
+    /// The host's board writer (#wi254 C6). The engine scans, plans and transfers on its own, so the network never holds the host's queue; only the local apply (the files it writes here and
+    /// moves to the trash) is handed to this function, which runs it in the host's queue and completes once it ran. The apply checks each file's hash again first (one that changed meanwhile is
+    /// left as it is and planned again next pass) and returns the full paths it wrote or removed, which the host takes into its index as its own writes. Called only when the plan writes
+    /// something here. null: the engine applies itself.
+    /// </summary>
+    public Func<Func<IReadOnlyList<string>>, Task>? ApplyThrough { get; init; }
 }

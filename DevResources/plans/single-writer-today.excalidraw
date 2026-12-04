@@ -1,0 +1,628 @@
+{
+ "type": "excalidraw",
+ "version": 2,
+ "source": "repo-tasks",
+ "elements": [
+  {
+   "type": "text",
+   "id": "t",
+   "x": 20,
+   "y": 10,
+   "text": "Today: every writer reaches the files its own way; the index finds out later",
+   "fontSize": 22,
+   "strokeColor": "#1e1e1e",
+   "width": 919.6,
+   "height": 27.5
+  },
+  {
+   "type": "rectangle",
+   "id": "w1",
+   "x": 20,
+   "y": 70,
+   "width": 330,
+   "height": 72,
+   "backgroundColor": "#ffd8a8",
+   "fillStyle": "solid",
+   "strokeColor": "#1e1e1e",
+   "roundness": {
+    "type": 3
+   },
+   "boundElements": [
+    {
+     "type": "text",
+     "id": "w1-label"
+    }
+   ]
+  },
+  {
+   "type": "text",
+   "id": "w1-label",
+   "containerId": "w1",
+   "text": "Pages\n25 calls on the window thread,\n18 through the DoLater queue",
+   "originalText": "Pages\n25 calls on the window thread,\n18 through the DoLater queue",
+   "fontSize": 16,
+   "x": 53,
+   "y": 76,
+   "width": 264,
+   "height": 60,
+   "textAlign": "center",
+   "verticalAlign": "middle",
+   "strokeColor": "#1e1e1e"
+  },
+  {
+   "type": "rectangle",
+   "id": "w2",
+   "x": 20,
+   "y": 162,
+   "width": 330,
+   "height": 72,
+   "backgroundColor": "#ffd8a8",
+   "fillStyle": "solid",
+   "strokeColor": "#1e1e1e",
+   "roundness": {
+    "type": 3
+   },
+   "boundElements": [
+    {
+     "type": "text",
+     "id": "w2-label"
+    }
+   ]
+  },
+  {
+   "type": "text",
+   "id": "w2-label",
+   "containerId": "w2",
+   "text": "MCP board tools\nown lock, repairs on every call",
+   "originalText": "MCP board tools\nown lock, repairs on every call",
+   "fontSize": 16,
+   "x": 48.599999999999994,
+   "y": 178,
+   "width": 272.8,
+   "height": 40,
+   "textAlign": "center",
+   "verticalAlign": "middle",
+   "strokeColor": "#1e1e1e"
+  },
+  {
+   "type": "rectangle",
+   "id": "w3",
+   "x": 20,
+   "y": 254,
+   "width": 330,
+   "height": 72,
+   "backgroundColor": "#ffc9c9",
+   "fillStyle": "solid",
+   "strokeColor": "#1e1e1e",
+   "roundness": {
+    "type": 3
+   },
+   "boundElements": [
+    {
+     "type": "text",
+     "id": "w3-label"
+    }
+   ]
+  },
+  {
+   "type": "text",
+   "id": "w3-label",
+   "containerId": "w3",
+   "text": "Board sync engine\nwrites files directly",
+   "originalText": "Board sync engine\nwrites files directly",
+   "fontSize": 16,
+   "x": 92.6,
+   "y": 270,
+   "width": 184.8,
+   "height": 40,
+   "textAlign": "center",
+   "verticalAlign": "middle",
+   "strokeColor": "#1e1e1e"
+  },
+  {
+   "type": "rectangle",
+   "id": "w4",
+   "x": 20,
+   "y": 346,
+   "width": 330,
+   "height": 72,
+   "backgroundColor": "#ffc9c9",
+   "fillStyle": "solid",
+   "strokeColor": "#1e1e1e",
+   "roundness": {
+    "type": 3
+   },
+   "boundElements": [
+    {
+     "type": "text",
+     "id": "w4-label"
+    }
+   ]
+  },
+  {
+   "type": "text",
+   "id": "w4-label",
+   "containerId": "w4",
+   "text": "Duplicate scan, notes settle\nreaders that write",
+   "originalText": "Duplicate scan, notes settle\nreaders that write",
+   "fontSize": 16,
+   "x": 61.79999999999998,
+   "y": 362,
+   "width": 246.40000000000003,
+   "height": 40,
+   "textAlign": "center",
+   "verticalAlign": "middle",
+   "strokeColor": "#1e1e1e"
+  },
+  {
+   "type": "rectangle",
+   "id": "w5",
+   "x": 20,
+   "y": 438,
+   "width": 330,
+   "height": 72,
+   "backgroundColor": "#ffc9c9",
+   "fillStyle": "solid",
+   "strokeColor": "#1e1e1e",
+   "roundness": {
+    "type": 3
+   },
+   "boundElements": [
+    {
+     "type": "text",
+     "id": "w5-label"
+    }
+   ]
+  },
+  {
+   "type": "text",
+   "id": "w5-label",
+   "containerId": "w5",
+   "text": "Merge-marker repair\nwrites files directly",
+   "originalText": "Merge-marker repair\nwrites files directly",
+   "fontSize": 16,
+   "x": 92.6,
+   "y": 454,
+   "width": 184.8,
+   "height": 40,
+   "textAlign": "center",
+   "verticalAlign": "middle",
+   "strokeColor": "#1e1e1e"
+  },
+  {
+   "type": "rectangle",
+   "id": "w6",
+   "x": 20,
+   "y": 530,
+   "width": 330,
+   "height": 72,
+   "backgroundColor": "#e9ecef",
+   "fillStyle": "solid",
+   "strokeColor": "#1e1e1e",
+   "roundness": {
+    "type": 3
+   },
+   "boundElements": [
+    {
+     "type": "text",
+     "id": "w6-label"
+    }
+   ]
+  },
+  {
+   "type": "text",
+   "id": "w6-label",
+   "containerId": "w6",
+   "text": "Humans, git pull, checkout",
+   "originalText": "Humans, git pull, checkout",
+   "fontSize": 16,
+   "x": 70.6,
+   "y": 556,
+   "width": 228.8,
+   "height": 20,
+   "textAlign": "center",
+   "verticalAlign": "middle",
+   "strokeColor": "#1e1e1e"
+  },
+  {
+   "type": "rectangle",
+   "id": "files",
+   "x": 470,
+   "y": 250,
+   "width": 230,
+   "height": 110,
+   "backgroundColor": "#c3fae8",
+   "fillStyle": "solid",
+   "strokeColor": "#1e1e1e",
+   "roundness": {
+    "type": 3
+   },
+   "boundElements": [
+    {
+     "type": "text",
+     "id": "files-label"
+    }
+   ]
+  },
+  {
+   "type": "text",
+   "id": "files-label",
+   "containerId": "files",
+   "text": "Board files\nopenspec/changes\n1,665 files",
+   "originalText": "Board files\nopenspec/changes\n1,665 files",
+   "fontSize": 16,
+   "x": 514.6,
+   "y": 275,
+   "width": 140.8,
+   "height": 60,
+   "textAlign": "center",
+   "verticalAlign": "middle",
+   "strokeColor": "#1e1e1e"
+  },
+  {
+   "type": "arrow",
+   "id": "a0",
+   "x": 350,
+   "y": 106,
+   "width": 0,
+   "height": 0,
+   "points": [
+    [
+     0,
+     0
+    ],
+    [
+     120,
+     164
+    ]
+   ],
+   "strokeColor": "#1e1e1e",
+   "endArrowhead": "arrow"
+  },
+  {
+   "type": "arrow",
+   "id": "a1",
+   "x": 350,
+   "y": 198,
+   "width": 0,
+   "height": 0,
+   "points": [
+    [
+     0,
+     0
+    ],
+    [
+     120,
+     86
+    ]
+   ],
+   "strokeColor": "#1e1e1e",
+   "endArrowhead": "arrow"
+  },
+  {
+   "type": "arrow",
+   "id": "a2",
+   "x": 350,
+   "y": 290,
+   "width": 0,
+   "height": 0,
+   "points": [
+    [
+     0,
+     0
+    ],
+    [
+     120,
+     8
+    ]
+   ],
+   "strokeColor": "#c92a2a",
+   "endArrowhead": "arrow"
+  },
+  {
+   "type": "arrow",
+   "id": "a3",
+   "x": 350,
+   "y": 382,
+   "width": 0,
+   "height": 0,
+   "points": [
+    [
+     0,
+     0
+    ],
+    [
+     120,
+     -70
+    ]
+   ],
+   "strokeColor": "#c92a2a",
+   "endArrowhead": "arrow"
+  },
+  {
+   "type": "arrow",
+   "id": "a4",
+   "x": 350,
+   "y": 474,
+   "width": 0,
+   "height": 0,
+   "points": [
+    [
+     0,
+     0
+    ],
+    [
+     120,
+     -148
+    ]
+   ],
+   "strokeColor": "#c92a2a",
+   "endArrowhead": "arrow"
+  },
+  {
+   "type": "arrow",
+   "id": "a5",
+   "x": 350,
+   "y": 566,
+   "width": 0,
+   "height": 0,
+   "points": [
+    [
+     0,
+     0
+    ],
+    [
+     120,
+     -226
+    ]
+   ],
+   "strokeColor": "#1e1e1e",
+   "endArrowhead": "arrow"
+  },
+  {
+   "type": "rectangle",
+   "id": "idx",
+   "x": 830,
+   "y": 100,
+   "width": 300,
+   "height": 90,
+   "backgroundColor": "#a5d8ff",
+   "fillStyle": "solid",
+   "strokeColor": "#1e1e1e",
+   "roundness": {
+    "type": 3
+   },
+   "boundElements": [
+    {
+     "type": "text",
+     "id": "idx-label"
+    }
+   ]
+  },
+  {
+   "type": "text",
+   "id": "idx-label",
+   "containerId": "idx",
+   "text": "Index in memory\nItemsCache + NotesCache\nrebuilt by whoever reads",
+   "originalText": "Index in memory\nItemsCache + NotesCache\nrebuilt by whoever reads",
+   "fontSize": 16,
+   "x": 874.4,
+   "y": 115,
+   "width": 211.20000000000002,
+   "height": 60,
+   "textAlign": "center",
+   "verticalAlign": "middle",
+   "strokeColor": "#1e1e1e"
+  },
+  {
+   "type": "rectangle",
+   "id": "per",
+   "x": 830,
+   "y": 280,
+   "width": 300,
+   "height": 72,
+   "backgroundColor": "#a5d8ff",
+   "fillStyle": "solid",
+   "strokeColor": "#1e1e1e",
+   "roundness": {
+    "type": 3
+   },
+   "boundElements": [
+    {
+     "type": "text",
+     "id": "per-label"
+    }
+   ]
+  },
+  {
+   "type": "text",
+   "id": "per-label",
+   "containerId": "per",
+   "text": "Persisted index (JSON)\nitems only, no notes",
+   "originalText": "Persisted index (JSON)\nitems only, no notes",
+   "fontSize": 16,
+   "x": 883.2,
+   "y": 296,
+   "width": 193.60000000000002,
+   "height": 40,
+   "textAlign": "center",
+   "verticalAlign": "middle",
+   "strokeColor": "#1e1e1e"
+  },
+  {
+   "type": "rectangle",
+   "id": "ids",
+   "x": 830,
+   "y": 440,
+   "width": 300,
+   "height": 90,
+   "backgroundColor": "#ffc9c9",
+   "fillStyle": "solid",
+   "strokeColor": "#1e1e1e",
+   "roundness": {
+    "type": 3
+   },
+   "boundElements": [
+    {
+     "type": "text",
+     "id": "ids-label"
+    }
+   ]
+  },
+  {
+   "type": "text",
+   "id": "ids-label",
+   "containerId": "ids",
+   "text": "Id allocator\nreads every note and yaml\nof this and 27 worktrees",
+   "originalText": "Id allocator\nreads every note and yaml\nof this and 27 worktrees",
+   "fontSize": 16,
+   "x": 870,
+   "y": 455,
+   "width": 220.00000000000003,
+   "height": 60,
+   "textAlign": "center",
+   "verticalAlign": "middle",
+   "strokeColor": "#1e1e1e"
+  },
+  {
+   "type": "arrow",
+   "id": "fi",
+   "x": 700,
+   "y": 275,
+   "width": 0,
+   "height": 0,
+   "points": [
+    [
+     0,
+     0
+    ],
+    [
+     130,
+     -130
+    ]
+   ],
+   "strokeColor": "#1e1e1e",
+   "endArrowhead": "arrow",
+   "strokeStyle": "dashed",
+   "boundElements": [
+    {
+     "type": "text",
+     "id": "fi-label"
+    }
+   ]
+  },
+  {
+   "type": "text",
+   "id": "fi-label",
+   "containerId": "fi",
+   "text": "watcher",
+   "originalText": "watcher",
+   "fontSize": 16,
+   "x": 734.2,
+   "y": 200,
+   "width": 61.60000000000001,
+   "height": 20,
+   "textAlign": "center",
+   "verticalAlign": "middle",
+   "strokeColor": "#1e1e1e"
+  },
+  {
+   "type": "arrow",
+   "id": "ip",
+   "x": 980,
+   "y": 190,
+   "width": 0,
+   "height": 0,
+   "points": [
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     90
+    ]
+   ],
+   "strokeColor": "#1e1e1e",
+   "endArrowhead": "arrow",
+   "boundElements": [
+    {
+     "type": "text",
+     "id": "ip-label"
+    }
+   ]
+  },
+  {
+   "type": "text",
+   "id": "ip-label",
+   "containerId": "ip",
+   "text": "save",
+   "originalText": "save",
+   "fontSize": 16,
+   "x": 962.4,
+   "y": 225,
+   "width": 35.2,
+   "height": 20,
+   "textAlign": "center",
+   "verticalAlign": "middle",
+   "strokeColor": "#1e1e1e"
+  },
+  {
+   "type": "arrow",
+   "id": "if",
+   "x": 830,
+   "y": 485,
+   "width": 0,
+   "height": 0,
+   "points": [
+    [
+     0,
+     0
+    ],
+    [
+     -130,
+     -145
+    ]
+   ],
+   "strokeColor": "#c92a2a",
+   "endArrowhead": "arrow",
+   "strokeStyle": "dashed",
+   "boundElements": [
+    {
+     "type": "text",
+     "id": "if-label"
+    }
+   ]
+  },
+  {
+   "type": "text",
+   "id": "if-label",
+   "containerId": "if",
+   "text": "reads",
+   "originalText": "reads",
+   "fontSize": 16,
+   "x": 743,
+   "y": 402.5,
+   "width": 44,
+   "height": 20,
+   "textAlign": "center",
+   "verticalAlign": "middle",
+   "strokeColor": "#c92a2a"
+  },
+  {
+   "type": "text",
+   "id": "n1",
+   "x": 20,
+   "y": 640,
+   "text": "Red: bypasses the store and its write-through.  Amber: through the store, but not one queue.",
+   "fontSize": 16,
+   "strokeColor": "#495057",
+   "width": 809.6,
+   "height": 20
+  }
+ ],
+ "appState": {
+  "viewBackgroundColor": "#ffffff"
+ },
+ "files": {}
+}

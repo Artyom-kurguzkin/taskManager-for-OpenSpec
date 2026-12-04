@@ -12,6 +12,9 @@ namespace TaskManager.Agents;
 /// </summary>
 public static class StoredTurns
 {
+    /// <summary>What a stored prompt with no end line says: the file was written up to its prompt (kept when it was sent), and the turn never ended there.</summary>
+    public const string NoReply = "No reply kept: the app closed before this turn ended, or it is still running.";
+
     /// <param name="isDecisionNote">Whether a note (its number) is a decision: an event line does not say, so it is looked up on this computer.</param>
     public static IReadOnlyList<ChatSession.Turn> From(StoredChat chat, Func<int, bool> isDecisionNote)
     {
@@ -21,7 +24,14 @@ public static class StoredTurns
         int replies = 0;
         HashSet<(int, int)> made = [];   // (prompt, item): its created bubble is shown
         Dictionary<int, int> notes = [];   // reply number -> the note it was turned into (C7's note lines)
-        void Close() { if (turn is not null) turn.Parts = [.. parts]; parts.Clear(); }
+        bool ended = true;   // the turn read has its end line
+        void Close()
+        {
+            if (turn is null) return;
+            turn.Parts = [.. parts];
+            parts.Clear();
+            if (!ended && turn.Error is null) turn.Error = NoReply;   // only its prompt was kept: the turn never ended in this file
+        }
 
         StoredLine[] lines = [.. chat.Lines];
         for (int i = 0; i < lines.Length; i++)
@@ -31,6 +41,7 @@ public static class StoredTurns
             if (line.Kind == "prompt")
             {
                 Close();
+                ended = false;
                 turn = new ChatSession.Turn((string?)o["text"] ?? "")
                 {   // its attachments by reference (#wi247 C7): name, type, size, sha256
                     Attachments = [.. (o["att"] as JsonArray ?? []).OfType<JsonObject>().Select(a => new ChatAttachment((string?)a["name"] ?? "", (string?)a["type"] ?? "",
@@ -68,6 +79,7 @@ public static class StoredTurns
                     parts.Add(new PermissionPart("stored-" + i, (string?)o["title"], null, null, options, (string?)o["answer"] ?? PermissionPart.Cancelled));
                     break;
                 case "end":
+                    ended = true;
                     if ((string?)o["error"] is { Length: > 0 } error) turn.Error = error;
                     break;
                 case "note":   // #wi247 C7: a reply turned into a note, by its number among the replies; a later line with "undone" takes it back

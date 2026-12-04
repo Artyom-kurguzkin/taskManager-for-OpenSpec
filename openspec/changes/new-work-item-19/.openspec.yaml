@@ -6,7 +6,7 @@ x-rtm:
   title: sync tasks with target remote branch automatically
   status: Backlog
   contributors: [Artyom-kurguzkin]
-  features: [integration-with-agents]
+  features: [track-work-items]
   label: feature
   started: 2026-11-12
   moved: 2026-11-18

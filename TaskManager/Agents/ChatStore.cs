@@ -87,14 +87,14 @@ public sealed class ChatStore(BoardStorageSettings settings)
             }
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Log.LogWarning(e, "A chat file could not be made in {Folder}", folder); id = "unsaved"; path = ""; }
-        ChatLog log = new(this, root, id, path);
         JsonObject head = new()
         {
             ["k"] = "chat", ["id"] = id, ["repo"] = Path.GetFileName(Path.TrimEndingDirectorySeparator(settings.ProjectFolder(root))),
             ["agent"] = agentVersion is null ? agent : agent + " " + agentVersion, ["created"] = at.ToString("o", CultureInfo.InvariantCulture),
             ["computer"] = computer, ["sessionId"] = sessionId,
         };
-        log.Write(head);
+        ChatLog log = new(this, root, id, path, head);
+        log.Write(head.DeepClone().AsObject());
         return log;
     }
 
@@ -134,7 +134,7 @@ public sealed class ChatStore(BoardStorageSettings settings)
     private ChatSummary Summarize(string file, List<JsonObject> lines)
     {
         string id = Path.GetFileNameWithoutExtension(file);
-        JsonObject head = lines.FirstOrDefault(l => (string?)l["k"] == "chat") ?? [];
+        JsonObject head = lines.LastOrDefault(l => (string?)l["k"] == "chat") ?? [];   // the last: a chat begun before its agent's session was known says it again once it is (ChatLog.Session)
         string computer = (string?)head["computer"] ?? "";
         DateTime created = DateTime.TryParse((string?)head["created"], CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out DateTime c) ? c : IdTime(id) ?? DateTime.MinValue;
         int[] items = [.. lines.Where(l => (string?)l["k"] is "event" or "note" && l["item"] is JsonValue).Select(l => (int)l["item"]!).Distinct().Order()];
@@ -196,14 +196,32 @@ public sealed class ChatLog
 {
     private readonly ChatStore store;
     private readonly string root, path;
+    private readonly JsonObject head;   // the chat line as last written
     private readonly object gate = new();
     private long size;
     private int n, replies;
     private bool capSaid;
 
-    internal ChatLog(ChatStore store, string root, string id, string path) { this.store = store; this.root = root; Id = id; this.path = path; }
+    internal ChatLog(ChatStore store, string root, string id, string path, JsonObject head) { this.store = store; this.root = root; Id = id; this.path = path; this.head = head; }
 
     public string Id { get; }
+
+    /// <summary>
+    /// The agent's session the chat's prompts go to. A chat is begun when its first prompt is sent, before the agent is reached, so its <c>chat</c> line may not know the session
+    /// or the agent's name yet: when they differ from it, the <c>chat</c> line is written again, whole, with them (the file stays append-only; a reader takes the last).
+    /// </summary>
+    public void Session(string agent, string? agentVersion, string sessionId)
+    {
+        string name = agentVersion is null ? agent : agent + " " + agentVersion;
+        JsonObject again;
+        lock (gate)
+        {
+            if ((string?)head["sessionId"] == sessionId && (string?)head["agent"] == name) return;
+            (head["agent"], head["sessionId"]) = (name, sessionId);
+            again = head.DeepClone().AsObject();
+        }
+        Write(again);
+    }
 
     /// <summary>Begins the next prompt; answers its <c>n</c> (from 1 in each chat file), the prompt number a board event's <c>via</c> names.</summary>
     public int Prompt(string text, IEnumerable<ChatAttachment>? attachments = null)

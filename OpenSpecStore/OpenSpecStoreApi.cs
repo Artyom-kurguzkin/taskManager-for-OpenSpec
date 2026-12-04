@@ -20,12 +20,40 @@ public static class OpenSpecStoreApi
     public static void Refresh() => OpenSpecStoreModule.BumpOutside();
     /// <summary>How many times a verification listed the tree in this process (a log line and a test count them).</summary>
     public static int Listings => OpenSpecStoreModule.State.Listings;
+    /// <summary>How many times a part of the tree was listed (some change folders, the watcher's paths) in this process (a test counts them).</summary>
+    public static int FolderListings => OpenSpecStoreModule.State.FolderListings;
     /// <summary>
     /// Looks for edits made behind the app's back without reading anything: one listing of the change folders, the main specs and config.yaml, compared to the size and modified time held for each file;
     /// only the files that differ are read again (a racy stamp is checked once more), and <see cref="Changed"/> is raised when one does. Does nothing when the last look is younger than
-    /// <paramref name="maxAge"/>. The first look of a repository has nothing to compare with and makes every reader read again. True when something may have changed.
+    /// <paramref name="maxAge"/>. With <paramref name="under"/> only the change folders (spec folders, config.yaml) those paths are in are listed and compared. The first look of a repository has nothing
+    /// to compare with and makes every reader read again. A file found changed is forgotten as last seen: the files win, a write after it reads them again instead of being refused as stale.
+    /// The walk of the host's Reconcile command (#wi254 C5). True when something may have changed.
     /// </summary>
-    public static bool Verify(TimeSpan? maxAge = null) => OpenSpecStoreModule.Current is { } repo && Verification.Verify(repo, maxAge ?? TimeSpan.Zero);
+    public static bool Verify(TimeSpan? maxAge = null, IReadOnlyCollection<string>? under = null) => OpenSpecStoreModule.Current is { } repo && Verification.Verify(repo, maxAge ?? TimeSpan.Zero, under);
+
+    /// <summary>
+    /// The stamps of the files and folders under <paramref name="under"/> (a change folder, the changes folder; null: all the walk covers), by the path inside the repository (<see cref="StampKey"/>,
+    /// #wi254 2.18) to size and modified time in UTC ticks (a folder: -1, 0): the last look's when nothing moved since it (no listing), else a listing of that part. What the host's index fingerprints
+    /// its folders from, so a reconcile walks once (#wi254 C5).
+    /// </summary>
+    public static IReadOnlyDictionary<string, (long Length, long Ticks)> Stamps(string? under = null) =>
+        OpenSpecStoreModule.Current is { } repo ? Verification.Stamps(repo, under) : new Dictionary<string, (long Length, long Ticks)>();
+
+    /// <summary>The key <see cref="Stamps"/> holds a full path by in the repository in scope: the path inside the repository (the full path when it is outside, or no repository is in scope).</summary>
+    public static string StampKey(string full) => OpenSpecStoreModule.Current is { } repo ? Verification.Key(repo, full) : full;
+
+    /// <summary>
+    /// The host's reconcile (#wi254 C5): the file watcher hands it the repository root and the paths it saw once they stopped moving (null when it lost track: every file is looked at), and does not
+    /// look itself. The app queues a Reconcile command in the repository's board writer. Set per process (per test).
+    /// </summary>
+    /// <summary>How many reports the file watcher of the open repository <paramref name="root"/> made so far (paths not the app's own, errors); null when no watcher runs for it (#wi254 2.16).</summary>
+    public static long? WatcherReports(string root) => OpenSpecStoreModule.WatcherReports(root);
+
+    public static Action<string, IReadOnlyCollection<string>?>? Reconciler
+    {
+        get => OpenSpecStoreModule.State.Reconcile;
+        set => OpenSpecStoreModule.State.Reconcile = value;
+    }
     public static string? OpenSpecRoot => OpenSpecStoreModule.RepoRoot is null ? null : Path.Combine(OpenSpecStoreModule.RepoRoot, "openspec");
     /// <summary>Opens a repository and makes it current. With <paramref name="keepOthers"/> the other open ones stay open (tabs); otherwise they close.</summary>
     public static (bool Success, string Message) Open(string repoRoot, bool keepOthers = false) => Commands.Open(repoRoot, keepOthers);
@@ -45,14 +73,64 @@ public static class OpenSpecStoreApi
 
     /// <summary>
     /// The repository root for a path inside it (a file or a folder): the nearest folder, walking up, that holds openspec/; null when there is none.
-    /// The one rule for "which repository is this path in", for every caller (the app, an agent's tool call).
+    /// A path inside a linked git worktree is the same place in the repository's base checkout (the main worktree of its git common dir), so a worktree's own copy of the board is
+    /// never the answer: one board per repository (#wi254 C7, decision #n971). Read from the worktree's <c>.git</c> file, its <c>gitdir</c> and <c>commondir</c>, no git process; a base
+    /// checkout with no openspec/ there, a submodule or a bare repository keep the nearest openspec/. A path in another repository has its own common dir, so it keeps its own board.
+    /// The one rule for "which repository is this path in", for every caller (the app, an agent's tool call, the chat's links).
     /// </summary>
     public static string? FindRepoRoot(string path)
     {
         string full = Path.GetFullPath(path);
         if (File.Exists(full)) full = Path.GetDirectoryName(full)!;
+        return MapToBase(full)?.Root ?? Nearest(full, until: null);
+    }
+
+    /// <summary>
+    /// When <paramref name="path"/> is inside a linked git worktree whose base checkout has a board there: that base checkout's board root and the worktree's folder name (what the side menu says as
+    /// "(worktree X)" when the owner opened the project through it); null otherwise. What opening a worktree as a project goes through: the board is the base's (<see cref="FindRepoRoot"/>).
+    /// </summary>
+    public static (string Root, string Worktree)? BaseOfWorktree(string path)
+    {
+        string full = Path.GetFullPath(path);
+        if (File.Exists(full)) full = Path.GetDirectoryName(full)!;
+        return MapToBase(full);
+    }
+
+    /// <summary>
+    /// The nearest board comes first: a board with its own openspec/ folder inside a linked worktree (a test app's demo board) is its own, and maps to the base only when the base has a board at that very place (the worktree's own copy of the
+    /// repository's board, #wi254 C7). A path with no board of its own in the worktree is the base's place for it.
+    /// </summary>
+    private static (string Root, string Worktree)? MapToBase(string full) =>
+        Nearest(full, until: null) is { } near ? InBaseCheckout(near, exact: true) : InBaseCheckout(full, exact: false);
+
+    private static string? Nearest(string full, string? until)
+    {
         for (string? dir = full; dir is not null; dir = Path.GetDirectoryName(dir))
+        {
             if (Directory.Exists(Path.Combine(dir, "openspec"))) return dir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            if (until is not null && string.Equals(dir.TrimEnd(Path.DirectorySeparatorChar), until, StringComparison.OrdinalIgnoreCase)) break;
+        }
+        return null;
+    }
+
+    /// <summary>The board root of <paramref name="full"/>'s place in its base checkout, and the worktree's folder name, when it is inside a linked git worktree (<see cref="GitLinks"/>); null when it is not, or the base checkout has no board there.</summary>
+    private static (string Root, string Worktree)? InBaseCheckout(string full, bool exact)
+    {
+        for (string? top = full; top is not null; top = Path.GetDirectoryName(top))
+        {
+            string dotGit = Path.Combine(top, ".git");
+            if (Directory.Exists(dotGit)) return null;   // a main worktree (or a plain repository): nothing to map
+            if (!File.Exists(dotGit)) continue;
+            if (GitLinks.Read(top) is not { Worktree: true } link) return null;   // no readable gitdir, or a submodule, whose board is its own
+            if (!string.Equals(Path.GetFileName(link.Common), ".git", StringComparison.OrdinalIgnoreCase)) return null;   // a bare repository has no base checkout
+            try
+            {
+                string main = Path.GetDirectoryName(link.Common)!;
+                string place = Path.GetFullPath(Path.Combine(main, Path.GetRelativePath(top, full)));
+                return Nearest(place, until: main.TrimEnd(Path.DirectorySeparatorChar)) is { } root && (!exact || string.Equals(root, place.TrimEnd(Path.DirectorySeparatorChar), StringComparison.OrdinalIgnoreCase)) ? (root, Path.GetFileName(top)) : null;
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException) { return null; }
+        }
         return null;
     }
 
@@ -67,6 +145,20 @@ public static class OpenSpecStoreApi
     {
         get => OpenSpecStoreModule.State.Fault;
         set => OpenSpecStoreModule.State.Fault = value;
+    }
+
+    /// <summary>Told of a write that was refused (the file held by another program, its lock not given in time, an outside edit) where the caller has no page to say it on; the app sets it to its log.</summary>
+    public static Action<string>? Warning
+    {
+        get => OpenSpecStoreModule.State.Warning;
+        set => OpenSpecStoreModule.State.Warning = value;
+    }
+
+    /// <summary>Passes a refused write to <see cref="Warning"/> as "<paramref name="what"/>: its reason"; the result is returned as it was.</summary>
+    public static (bool Success, string Message) Warned(this (bool Success, string Message) result, string what)
+    {
+        if (!result.Success) OpenSpecStoreModule.State.Warning?.Invoke($"{what}: {result.Message}");
+        return result;
     }
 
     /// <summary>Raised (debounced) when files under openspec/ change on disk, except for the app's own writes.</summary>
@@ -84,13 +176,44 @@ public static class OpenSpecStoreApi
     public static object StepsGate => OpenSpecStoreModule.State.StepsGate;
 
     // ── Ids ──
+    /// <summary>The counter of work-item numbers.</summary>
+    public const string ItemCounter = "work-item";
+    /// <summary>The counter of note numbers.</summary>
+    public const string NoteCounter = "note";
+
     /// <summary>
-    /// The next free number of a counter ("work-item", "note"), allocated under a lock shared by every git worktree of the repository.
-    /// <paramref name="maxOver"/> gets the root of every worktree and returns the highest number it finds in them; the counter file keeps
-    /// the last number handed out, so a deleted item never frees its number.
+    /// The next free number of a counter (<see cref="ItemCounter"/>, <see cref="NoteCounter"/>) of the open repository: one more than the counter shared by every git worktree of the repository
+    /// and than the highest number its board holds, taken from the host's index (<see cref="UseIndexMax"/>) with no file read. Without one (a test, a root the host never read)
+    /// <paramref name="scan"/> reads that one root, never another worktree (#wi254 C1). <paramref name="floor"/>: a number the caller knows is taken (the sync's manifests). Waits for the counter's lock: not for the window's thread.
     /// </summary>
-    public static int Allocate(string counter, Func<IEnumerable<string>, int> maxOver) =>
-        IdAllocator.Allocate(RepoRoot ?? throw new InvalidOperationException("No repository is open"), counter, maxOver);
+    public static int Allocate(string counter, Func<string, int> scan, int floor = 0) =>
+        Allocate(RepoRoot ?? throw new InvalidOperationException("No repository is open"), counter, scan, floor);
+
+    /// <summary><see cref="Allocate(string, Func{string, int}, int)"/> for a named repository root (the sync, which runs outside a repository's scope).</summary>
+    public static int Allocate(string root, string counter, Func<string, int> scan, int floor = 0) =>
+        IdAllocator.Allocate(root, counter, Math.Max(floor, OpenSpecStoreModule.IndexMax?.Invoke(root, counter) ?? scan(root)));
+
+    /// <summary>
+    /// Claims a number the board showed before it was handed out (a provisional item number): kept when the shared counter has not reached it, else the counter's next one (see <see cref="Allocate(string, Func{string, int}, int)"/>).
+    /// Waits for the counter's lock: not for the window's thread.
+    /// </summary>
+    public static int Claim(string counter, int wanted, Func<string, int> scan)
+    {
+        string root = RepoRoot ?? throw new InvalidOperationException("No repository is open");
+        return IdAllocator.Claim(root, counter, wanted, OpenSpecStoreModule.IndexMax?.Invoke(root, counter) ?? scan(root));
+    }
+
+    /// <summary>
+    /// The host's index answers the highest number of a counter for a repository root (null when it holds no board of that root: the allocator scans that root). Set once by the app; not per test,
+    /// the function finds the test's own index.
+    /// </summary>
+    public static void UseIndexMax(Func<string, string, int?>? max) => OpenSpecStoreModule.IndexMax = max;
+
+    /// <summary>Raises a counter of <paramref name="root"/> to <paramref name="max"/> when it is lower: numbers brought in by git or the sync, seen by the board's pass. True when it was raised.</summary>
+    public static bool RaiseCounter(string root, string counter, int max) => IdAllocator.Raise(root, counter, max);
+
+    /// <summary>The highest note number under one root by file name (<c>notes/n&lt;N&gt;.md</c>, archived included), opening no note: the scan behind <see cref="Allocate(string, Func{string, int}, int)"/> for notes.</summary>
+    public static int MaxNoteNameUnder(string root) => IdAllocator.MaxNoteNameUnder(root);
 
     // ── References: #wiN, #nN, [[doc]] ──
     /// <summary>Every reference in a text, in order, with its kind ("item", "note", "doc"), target and where it stands. #wi123 is not #wi1234, #wi12a or foo#wi12.</summary>
@@ -156,6 +279,12 @@ public static class OpenSpecStoreApi
     /// <summary>Moves each time the open project's files may have changed behind the app's back (the file watcher noticed an edit, or <see cref="Refresh"/>); the app's own writes do not move it, they are in <see cref="ChangesSince"/>.</summary>
     public static long OutsideVersion => OpenSpecStoreModule.Outside;
 
+    /// <summary>
+    /// Moves each time a verification (<see cref="Verify"/>) found the shape of the open project's board changed from outside: a file appeared or went (a folder copied in, moved, deleted; a note
+    /// added), or an item's .openspec.yaml or a note file changed (a number may have moved). What the app wrote itself never moves it. The host queues the duplicate repair when it moved (#wi254 C4).
+    /// </summary>
+    public static long ShapeVersion => OpenSpecStoreModule.Current is { } c ? Interlocked.Read(ref c.Shape) : 0;
+
     /// <summary>Moves each time the open project's config.yaml turned out different from what was read before: what is derived from the file stays valid while it holds still (0 without a project).</summary>
     public static long ConfigVersion => Queries.ConfigVersion(null);
 
@@ -181,8 +310,18 @@ public static class OpenSpecStoreApi
     /// </summary>
     public static (string Text, IReadOnlyList<(string Key, int Line)> Mended) MendYaml(string text, IReadOnlySet<string> textKeys) => YamlText.Mend(text, textKeys);
 
-    /// <summary>Tells the watcher that the app itself is about to change this path (e.g. through a CLI it runs).</summary>
+    /// <summary>The app itself changed this path (e.g. through a CLI it runs): its readers read it again and its stamps are taken as the app's own.</summary>
     public static void MarkOwnChange(string path) => OpenSpecStoreModule.MarkOwn(path);
+
+    /// <summary>
+    /// The app wrote or removed these paths itself, outside the store's own writes (the board sync's apply, the marker and merge repairs, #wi254 C6): the readers read their folders again, their
+    /// stamps are taken as the app's own (the watcher's echo and the next walk find no news) and the version moves once. Empty: nothing.
+    /// </summary>
+    public static void MarkOwnChanges(IEnumerable<string> paths)
+    {
+        string[] all = [.. paths];
+        if (all.Length > 0) OpenSpecStoreModule.Touch(all);
+    }
 
     /// <summary>Creates a folder (and the missing ones above it) the app itself makes, so the watcher does not report it back as an outside change.</summary>
     public static void CreateFolder(string path) => Commands.CreateOwnedDirectory(path);
@@ -191,8 +330,11 @@ public static class OpenSpecStoreApi
     public static long RepoGeneration => OpenSpecStoreModule.Current?.Opened ?? 0;
 
     /// <summary>
-    /// The paths the app itself wrote, deleted or moved after position <paramref name="cursor"/> (start with 0), and the position to ask from next time.
+    /// The paths changed after position <paramref name="cursor"/> (start with 0), the app's own writes and what a walk found changed from outside (<see cref="OwnChangesSince"/> is the own ones only), and the position to ask from next time.
     /// A module that caches per folder reads those folders again whatever their timestamps say, since two quick edits can share a timestamp and a size.
     /// </summary>
     public static (IReadOnlyList<string> Paths, long Cursor) ChangesSince(long cursor) => OpenSpecStoreModule.TouchesSince(cursor);
+
+    /// <summary>The paths the app's own writes touched after position <paramref name="cursor"/> (the board writer's commands, the sync's apply), never what a walk found changed from outside; and the position to ask from next time. What the sync's unsent edits are built from.</summary>
+    public static (IReadOnlyList<string> Paths, long Cursor) OwnChangesSince(long cursor) => OpenSpecStoreModule.OwnTouchesSince(cursor);
 }

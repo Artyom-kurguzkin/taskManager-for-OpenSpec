@@ -14,7 +14,7 @@ internal static class Queries
         try
         {
             string? text = OpenSpecStoreModule.WrittenText(full) ?? ReadShared(full);   // a file the app wrote and that still has the stamp it left is not opened again
-            if (free) OpenSpecStoreModule.LastSeen[full] = text;
+            if (free) OpenSpecStoreModule.See(full, text);
             return text ?? "";
         }
         finally { if (free) gate.Release(); }
@@ -24,7 +24,7 @@ internal static class Queries
     internal static string ReadTextHeld(string full)
     {
         string? text = ReadShared(full);
-        OpenSpecStoreModule.LastSeen[full] = text;
+        OpenSpecStoreModule.See(full, text);
         return text ?? "";
     }
 
@@ -99,7 +99,7 @@ internal static class Queries
         if (c.Read && c.Outside == outside && !touched.Contains(file, StringComparer.OrdinalIgnoreCase)) { c.Cursor = cursor; return; }
         string? text = null;
         c.Unavailable = null;
-        try { if (File.Exists(file)) { text = ReadShared(file); repo.Owner.ConfigReads++; } }
+        try { if (File.Exists(file)) { repo.Owner.ConfigReading?.Invoke(file); text = ReadShared(file); repo.Owner.ConfigReads++; } }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
             c.Unavailable = $"openspec/config.yaml could not be opened ({e.Message.TrimEnd('.')})";
@@ -133,7 +133,7 @@ internal static class Queries
                 Refresh(repo, c);
                 if (c.Unavailable is not null) return new(default, c.Unavailable, Unavailable: true);
                 if (c.Text is null) return new(default);   // a file that is not there is not "seen as missing": a writer that creates it later is no conflict
-                OpenSpecStoreModule.LastSeen[Path.GetFullPath(ConfigFile(repo.Root))] = c.Text;   // as ReadText does: a later write is checked against what this call saw
+                OpenSpecStoreModule.See(Path.GetFullPath(ConfigFile(repo.Root)), c.Text);   // as ReadText does: a later write is checked against what this call saw
                 if (!c.Sections.TryGetValue(key, out string? yaml)) c.Sections[key] = yaml = Section(c.Text, key);
                 return Parse<T>(yaml, key);
             }

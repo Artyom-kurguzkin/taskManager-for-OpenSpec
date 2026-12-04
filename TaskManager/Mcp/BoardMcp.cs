@@ -39,7 +39,7 @@ public static class BoardMcp
 
     /// <summary>What the model reads once when it connects. Claude Code truncates server instructions at 4,096 characters.</summary>
     public const string Instructions = """
-        Repo Tasks is the board of work items (openspec/changes/). These tools are the only way to touch the board: never edit openspec/ by hand while they load. They allocate ids, sign your writes and keep the files valid. Every tool takes `repo` (any path inside the repository or a worktree); writes take `agent` (your name; default RTM_AGENT, else Claude); reads take `format` concise or detailed.
+        Repo Tasks is the board of work items (openspec/changes/). These tools are the only way to touch the board: never edit openspec/ by hand while they load. They allocate ids, sign your writes and keep the files valid. Every tool takes `repo` (any path inside the repository or a git worktree of it: a worktree reaches the base checkout's board, one board per repository; its own openspec/ copy is git's); writes take `agent` (your name; default RTM_AGENT, else Claude); reads take `format` concise or detailed.
 
         Rules
         - The owner creates work items and moves them between statuses; you work inside the item you were given and keep its feed. When you think it should move (for example, the work is done) or that a new item is needed, ask the owner: say so in your reply and, where useful, in a board_note. The tools do neither.
@@ -52,7 +52,7 @@ public static class BoardMcp
         - Linked tests: `suite` is the test class short name, `test` the display name, exactly as the latest results file; unknown names come back as warnings, so run the tests first. A plan is a markdown file you write in the plans folder (openspec/REPO-TASKS.md names it) and link with `plan`. Write #wiN or #nN to link items and notes; commits that mention #wiN link themselves.
         - Errors say how to fix the call: read them, fix, call again.
 
-        Log as you go: the supervisor and every subagent post one short event per step with board_log id=N kind=<kind> text=..., which answers one line. Kinds: started, found, decision (line one what was decided, line two why), tests-red, tests-green (with the Passed line), verified, blocked, done (the final report); leave `kind` out for a plain line. The text may span lines up to 4,000 characters (longer becomes a note). A subagent in a worktree passes `repo` = the main repository and its own `agent`. board_note (kind decision for a decision) is for a hand-off worth a note file; links and ticked subtasks are logged for you.
+        Log as you go: the supervisor and every subagent post one short event per step with board_log id=N kind=<kind> text=..., which answers one line. Kinds: started, found, decision (line one what was decided, line two why), tests-red, tests-green (with the Passed line), verified, blocked, done (the final report); leave `kind` out for a plain line. The text may span lines up to 4,000 characters (longer becomes a note). A subagent in a worktree may pass its own path as `repo` or leave it out (both reach the base board, where the others see its entries) and passes its own `agent`. board_note (kind decision for a decision) is for a hand-off worth a note file; links and ticked subtasks are logged for you.
         """;
 
     /// <summary>Registers the eight board tools and sets the server's name and instructions. <paramref name="host"/>: what the app that serves them tells them (none: a plain library host).</summary>

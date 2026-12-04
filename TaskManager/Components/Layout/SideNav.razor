@@ -7,6 +7,16 @@
 @implements IDisposable
 @* Left icon rail; ☰ expands it to labels, the board's view options and the list of hidden columns.
    On narrow windows the same markup lays out as a top header bar (see app.css "side menu"), where the view icon opens the options. *@
+@* Decision 3 (#wi254): a board another Repo Tasks instance owns is open read-only here; the banner names the holder until this app takes the board's writer lock (tried every 5 s). *@
+@foreach (string repo in Workspace.Projects)
+{
+    if (Workspace.ReadOnly(repo) is string banner)
+    {
+        <div class="ro-banner" role="status" style="position:fixed;z-index:85;top:8px;left:50%;transform:translateX(-50%);max-width:min(92vw,820px);padding:8px 16px;background:var(--peach);color:var(--on-fill);font:600 14px var(--f-body);box-shadow:3px 3px 0 var(--shadow)">
+            @(Workspace.Projects.Count > 1 ? System.IO.Path.GetFileName(repo) + ": " : "")@banner
+        </div>
+    }
+}
 <nav class="side @(expanded ? "expanded" : "")" @onclick="LetGo">
     @* The collapse icon is the rail's first row; expanded, it shares the first visible row instead (the projects row, or the Worklog header). *@
     @if (!ToggleInRow) { @Toggle(false) }
@@ -29,8 +39,9 @@
             <Items>
                 @foreach (string repo in Workspace.OpenRepos)
                 {
-                    <MenuItem Class="@(IsActive(repo) ? "cur" : "")" OnClick="() => Switch(repo)">
+                    <MenuItem Class="@(IsShown(repo) ? "cur" : "")" OnClick="() => Switch(repo)">
                         <span class="nm">@System.IO.Path.GetFileName(repo)</span>
+                        @if (Workspace.WorktreeHint(repo) is string tree) { <span class="proj-wt" title="Opened through this git worktree: the board is the repository's one">(worktree @tree)</span> }
                         @if (Workspace.OpenRepos.Count > 1)
                         {
                             @* show or hide the project on the board without switching to it (the same setting as "Hide project") *@
@@ -229,8 +240,8 @@
     /// work items does not draw the rail. The collapsed rail shows the board's switches, the expanded menu does not.
     /// </summary>
     private sealed record WorklogKey(WorklogActions Actions, WorklogFilters Filter, string People, string Days, string Picked, bool CanLinkTest, bool CanLinkCommit);
-    private sealed record NavKey(bool Expanded, bool OnBoard, int? Tab, bool Fills, bool OnSettings, string? Root, string Repos, string HiddenRepos, string View,
-        bool Compact, bool Subtasks, bool Examining, WorklogKey? Worklog, (WorklogActions Actions, bool CanLinkTest, bool CanLinkCommit)? RailLog, string Outline);
+    private sealed record NavKey(bool Expanded, bool OnBoard, int? Tab, bool Fills, bool OnSettings, string? Root, string? ViewRoot, string Repos, string HiddenRepos, string View,
+        bool Compact, bool Subtasks, bool Examining, WorklogKey? Worklog, (WorklogActions Actions, bool CanLinkTest, bool CanLinkCommit)? RailLog, string Outline, string ReadOnly);
 
     /// <summary>The Outline block's content, as text; empty when the menu is a rail or the text has too few headings.</summary>
     private string OutlineKey => expanded ? string.Join('|', Popups.Outline.Select(h => $"{h.Level}:{h.Id}:{h.Text}")) : "";
@@ -246,8 +257,9 @@
             : null;
         // collapsed, the rail's Add entry icon needs the open worklog's actions, not its filters
         (WorklogActions, bool, bool)? railLog = !open && Popups.WorklogOpen is { } r ? (r, r.CanLinkTest?.Invoke() ?? true, r.CanLinkCommit?.Invoke() ?? true) : null;
-        return new NavKey(open, OnBoard, PaneNumber, ItemFillsWindow, OnSettings, Workspace.Root, string.Join('|', repos), string.Concat(repos.Select(r => Settings.ProjectHidden(r) ? '1' : '0')),
-            options.View, !open && options.Compact, !open && options.ShowSubtasks, examining, worklog, railLog, OutlineKey);
+        return new NavKey(open, OnBoard, PaneNumber, ItemFillsWindow, OnSettings, Workspace.Root, Workspace.ViewRoot, string.Join('|', repos), string.Concat(repos.Select(r => Settings.ProjectHidden(r) ? '1' : '0')),
+            options.View, !open && options.Compact, !open && options.ShowSubtasks, examining, worklog, railLog, OutlineKey,
+            string.Join('|', Workspace.Projects.Select(Workspace.ReadOnly)));   // decision 3: a read-only banner comes and goes
     }
 
     private NavKey? requested;
@@ -315,11 +327,15 @@
         if (!OnBoard) Nav.NavigateTo("");
     }
 
-    private bool IsActive(string repo) => Workspace.Root is string r && string.Equals(System.IO.Path.GetFullPath(r), System.IO.Path.GetFullPath(repo), StringComparison.OrdinalIgnoreCase);
+    private bool IsActive(string repo) => Same(Workspace.Root, repo);
+    /// <summary>The project the board and the chat are on (the tab the owner chose): the one the menu marks current. Not <see cref="Workspace.Root"/>, which moves when a card of another project is opened.</summary>
+    private bool IsShown(string repo) => Same(Workspace.ViewRoot, repo);
+    private static bool Same(string? a, string b) => a is not null && string.Equals(System.IO.Path.GetFullPath(a), System.IO.Path.GetFullPath(b), StringComparison.OrdinalIgnoreCase);
 
     private void Switch(string repo)
     {
-        if (!IsActive(repo) && Workspace.OpenTab(repo) is { Success: false, Message: string message }) Popups.Toast(message, ToastKind.Warning);
+        // a card of another project opened makes it active but not the one the board and the chat are on: choosing its tab does
+        if (!(IsActive(repo) && IsShown(repo)) && Workspace.OpenTab(repo) is { Success: false, Message: string message }) Popups.Toast(message, ToastKind.Warning);
     }
 
     private void OpenAnother()
@@ -342,7 +358,7 @@
     private async Task NewItem()
     {
         if (await Workspace.PickProject("New work item in…", Popups) is not string root) return;
-        (bool ok, string message, int id) = Workspace.CreateItem(project: root);
+        (bool ok, string message, int id) = await Workspace.CreateItem(project: root);
         if (!ok) { Popups.Toast(message, ToastKind.Warning); return; }
         UiLog.Action("SideNav", "CreateItem", $"#wi{id}");
         if (!IsActive(root)) Workspace.Open(root);

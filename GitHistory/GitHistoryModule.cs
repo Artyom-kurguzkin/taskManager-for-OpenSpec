@@ -11,6 +11,12 @@ internal sealed class GitState
     /// <summary>git user.name, looked up once; (null, false) = not looked up yet.</summary>
     public (string? Name, bool Known) UserName;
 
+    /// <summary>The config files' stamp <see cref="UserName"/> was asked at (Queries.ConfigStamp): a moved stamp asks git again.</summary>
+    public string UserNameStamp = "";
+
+    /// <summary>This work tree's own git dir (where git keeps MERGE_HEAD, rebase-merge, CHERRY_PICK_HEAD...), found once from the .git folder or file; "" = no .git of its own.</summary>
+    public string? GitDir;
+
     /// <summary>Goes up (process-wide) each time a state is made: a repository opened afresh is another session, whatever HEAD says; the host's caches of what git said are not served across it.</summary>
     private static long sessions;
     public readonly long Session = Interlocked.Increment(ref sessions);
@@ -25,6 +31,9 @@ internal sealed class GitHistoryState
     public string? RepoRoot;
     public readonly Dictionary<string, GitState> States = new(StringComparer.OrdinalIgnoreCase);
     public int RepoChecks, UserNameLookups, Processes;
+
+    /// <summary>A test seam: answers every git command instead of a process (a test makes git slow or blocked). Null in the app.</summary>
+    public Func<string[], (int Exit, string Output, string Error)>? Runner;
     public int LogLimit = 5000;
 
     /// <summary>Directory walks of the changes folder and HEAD reads from disk (counters tests read).</summary>

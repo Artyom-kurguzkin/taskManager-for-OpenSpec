@@ -3,6 +3,10 @@ skip_specs: true
 created: 2026-11-26
 x-rtm:
   id: 228
+  title: app hosting
   status: Backlog
+  priority: high
   contributors: [Artyom-kurguzkin]
+  features: [multiplay]
+  label: feature
   moved: 2026-11-26

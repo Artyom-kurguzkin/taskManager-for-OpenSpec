@@ -131,7 +131,7 @@ internal static class SyncEngine
 
             if (hooks?.SkipLocalApply == true) return plan.ToReport();
 
-            HashSet<string> skipped = Apply(plan, root, now, store);
+            HashSet<string> skipped = await ApplyHere(plan, root, now, store, options);
             skipped.UnionWith(plan.LinkedPaths);             // left alone because of a link: the saved state must not claim they are in sync
             foreach (string path in skipped)
             {
@@ -182,8 +182,31 @@ internal static class SyncEngine
         return (SyncModels.ParseManifest(file.Bytes), file.Version);
     }
 
-    /// <summary>Writes the local files the plan asks for and removes the ones it deletes by moving them to the trash. Returns the paths it left alone because the file no longer was what the scan saw.</summary>
-    private static HashSet<string> Apply(SyncPlan plan, string root, DateTime now, SyncStateStore store)
+    /// <summary>
+    /// The apply, in the host's queue when it has one (<see cref="SyncOptions.ApplyThrough"/>, #wi254 C6) and the plan writes here, else at once. A failure inside is thrown here, as if the
+    /// apply had run here; an apply the host never ran (its board was closed) is a failure too, so the state is not saved as if the files were written.
+    /// </summary>
+    private static async Task<HashSet<string>> ApplyHere(SyncPlan plan, string root, DateTime now, SyncStateStore store, SyncOptions options)
+    {
+        List<string> changed = [];
+        if (options.ApplyThrough is not { } through || !plan.Items.Any(i => i.Op != LocalOp.None)) return Apply(plan, root, now, store, changed);
+        HashSet<string>? skipped = null;
+        System.Runtime.ExceptionServices.ExceptionDispatchInfo? failed = null;
+        await through(() =>
+        {
+            try { skipped = Apply(plan, root, now, store, changed); }
+            catch (Exception e) { failed = System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(e); }
+            return changed;   // what was written before a failure too: the host takes it in
+        });
+        failed?.Throw();
+        return skipped ?? throw new SyncFailure("The board was closed before the sync could write this computer's files. Nothing was written here; sync again.");
+    }
+
+    /// <summary>
+    /// Writes the local files the plan asks for and removes the ones it deletes by moving them to the trash. Returns the paths it left alone because the file no longer was what the scan saw;
+    /// <paramref name="changed"/> gets the full path of every file written or removed and of every folder a removal left empty and took away.
+    /// </summary>
+    private static HashSet<string> Apply(SyncPlan plan, string root, DateTime now, SyncStateStore store, List<string> changed)
     {
         HashSet<string> skipped = new(StringComparer.Ordinal);
         foreach (PlanItem item in plan.Items.Where(i => i.Op != LocalOp.None))
@@ -218,8 +241,15 @@ internal static class SyncEngine
             {
                 if (item.WriteFrom is null) LocalTree.WriteAtomic(file, item.WriteBytes!);
                 else if (!FileCopy.CopyVerified(item.WriteFrom.FilePath, file, item.WriteFrom.Hash)) throw new SyncFailure($"The downloaded copy of \"{item.Path}\" changed in the sync's own folder, so nothing was written. Sync again.");
+                changed.Add(file);
             }
-            else LocalTree.RemoveEmptyParents(root, file);
+            else
+            {
+                changed.Add(file);
+                LocalTree.RemoveEmptyParents(root, file);
+                string fullRoot = Path.GetFullPath(root).TrimEnd(Path.DirectorySeparatorChar);
+                for (string? dir = Path.GetDirectoryName(Path.GetFullPath(file)); dir is not null && dir.Length > fullRoot.Length && !Directory.Exists(dir); dir = Path.GetDirectoryName(dir)) changed.Add(dir);
+            }
         }
         return skipped;
     }

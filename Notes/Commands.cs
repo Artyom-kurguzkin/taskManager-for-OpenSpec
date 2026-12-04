@@ -15,7 +15,7 @@ internal static class Commands
     {
         if (WorkItemsApi.Get(workItemId) is not WorkItem wi) return (false, "That work item no longer exists", 0);
         if (kind is not null && !NoteKinds.All.Contains(kind)) return (false, $"Unknown note kind '{kind}'; use {string.Join(", ", NoteKinds.All)} or none", 0);
-        int id = OpenSpecStoreApi.Allocate("note", roots => roots.Max(r => Queries.MaxNoteIdUnder(r)));
+        int id = OpenSpecStoreApi.Allocate(OpenSpecStoreApi.NoteCounter, OpenSpecStoreApi.MaxNoteNameUnder);
         NoteMeta meta = new() { Id = id, By = by, Created = created.ToString("s", CultureInfo.InvariantCulture), Title = kind == NoteKinds.Decision ? "Decision" : kind == NoteKinds.Bug ? "Bug" : "New note", Kind = kind };
         string file = Path.Combine(wi.Path, "notes", $"n{id}.md");
         (bool ok, string message) = OpenSpecStoreApi.WriteText(file, NoteFile.Compose(meta, ""));

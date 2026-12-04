@@ -40,7 +40,7 @@ public sealed partial class BoardTools
         {
             bool detailed = IsDetailed(format);
             bool archived = includeArchived || (status?.Contains("Completed", StringComparer.OrdinalIgnoreCase) ?? false);
-            List<WorkItem> hits = WorkItemsApi.GetAll()
+            List<WorkItem> hits = (archived ? [.. WorkItemsApi.GetAll(), .. WorkItemsApi.GetArchived().Where(i => !i.Hidden)] : WorkItemsApi.GetAll())   // the archived ones read whole when asked for (#wi254 2.16)
                 .Where(i => archived || !i.Archived)
                 .Where(i => status is not { Length: > 0 } || status.Contains(i.Status, StringComparer.OrdinalIgnoreCase))
                 .Where(i => string.IsNullOrWhiteSpace(feature) || string.Equals(WorkItemsApi.FeatureOf(i), feature.Trim(), StringComparison.OrdinalIgnoreCase))

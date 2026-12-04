@@ -36,6 +36,7 @@ internal sealed record BoardEvent(DateTime At, string By, string Kind, string Sa
         "status-added", "status-renamed", "status-removed", "status-moved", "status-merged", "status-unmerged",
         "feature-added", "feature-renamed", "feature-removed", "spec-edited", "spec-removed", "spec-moved", "plans-dir-set", "plan-moved", "attachments-dir-set", "storage-address-proposed", "test-globs-set",
         "arrangement-saved", "arrangement-deleted", "imported",
+        "moving", "moved",   // #wi254 C3, decision 7: a merge, archive or fold writes its intent before moving files, and its end after (project log; not folded)
     };
 
     private static readonly JsonSerializerOptions Compact = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };

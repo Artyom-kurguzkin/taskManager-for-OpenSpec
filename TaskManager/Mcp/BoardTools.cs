@@ -18,20 +18,19 @@ using Notes.PublicDTOs;
 using OpenSpecStore;
 using WorkItems;
 using WorkItems.PublicDTOs;
+using TaskManager.AppState;
 
 namespace TaskManager.Mcp;
 
 /// <summary>
 /// The board as seven tools over the module facades, split by what they do: <c>BoardTools.Read.cs</c> (list, get, features), <c>BoardTools.Write.cs</c> (update, note, log) and here validate with the plumbing.
-/// Every call resolves its repository, takes the one global lock, works in that repository (a scope of this call, nothing process-wide changes) and, when it wrote, tells the host.
+/// Every call resolves its repository and runs as one command of that repository's board writer (#wi254 C3: one queue per repository, shared with the pages, so a call never interleaves with
+/// a page's write or another call; a call never sees a half-applied command), in that repository (a scope of this call, nothing process-wide changes) and, when it wrote, tells the host.
 /// </summary>
 [McpServerToolType]
 public sealed partial class BoardTools(BoardHost? host = null)
 {
     private readonly BoardHost host = host ?? new();
-
-    // ponytail: one global lock; per-repo locks if agents ever queue behind each other
-    private static readonly SemaphoreSlim Gate = new(1, 1);
 
     // ponytail: 2 s between looks at the files (the watcher lags 300 ms and can drop events in a server that runs for hours); shorter costs a listing per call, longer shows an outside edit late
     private static readonly TimeSpan VerifyAfter = TimeSpan.FromSeconds(2);
@@ -67,41 +66,51 @@ public sealed partial class BoardTools(BoardHost? host = null)
 
     private async Task<T> Run<T>(string? repo, Func<string, T> body, [CallerMemberName] string tool = "")
     {
-        using Activity? call = AppLog.Start("tool", tool);   // the whole call, lock wait included; a write's scan afterwards is its child
+        using Activity? call = AppLog.Start("tool", tool);   // the whole call, the wait for the writer included; a write's scan afterwards is its child
         ILogger log = AppLog.For<BoardTools>();
         string root = ResolveRoot(repo, host.DefaultToWorkingDirectory);
+        // Decision 3 (#wi254): a board another app instance owns is read-only here: a write tool is refused naming the holder, before anything is queued; the reads go on.
+        if (tool is not (nameof(BoardGet) or nameof(BoardList) or nameof(BoardFeatures) or nameof(BoardValidate)) && WriterLock.Refusal(root) is string refused)
+        {
+            log.LogWarning("Tool {Tool} refused: {Message}", tool, refused);
+            throw new McpException(refused);
+        }
+        BoardWriter writer = BoardWriter.For(root);
+        // The 2 s rule: an outside edit is looked for by a Reconcile command queued ahead of this call when the last one is older (not inline, and no duplicate repair per call: #wi254 C3). A reconcile
+        // that found the board's shape changed from outside queues the duplicate repair (#wi254 C4); waiting for the reconcile first puts this call behind that repair in the queue, so the call reads repaired numbers.
+        if (writer.ReconcileIfOlder(VerifyAfter) is { } reconcile)
+        {
+            log.LogDebug("Tool {Tool}: a reconcile was queued ahead of it", tool);
+            await reconcile.ConfigureAwait(false);
+        }
+        T result = default!;
+        System.Runtime.ExceptionServices.ExceptionDispatchInfo? thrown = null;
         bool wrote = false;
-        await Gate.WaitAsync();
-        try
+        // The call's own repository history and actor: nothing process-wide changes, so the app that hosts this server keeps its active project and signs its edits as the user. The writer puts the
+        // call in its repository (a guest unless the app has it open: never added to the tabs).
+        using (IDisposable history = GitHistoryApi.InRepo(root), actor = WorkItemsApi.ActingAs("Board tools"), via = WorkItemsApi.Via(BoardMcp.ViaOf(BoardMcp.Session.Value)))
+        using (IDisposable seen = OpenSpecStoreApi.AsCaller())   // what this call read is its own: the window keeps what it read, so an edit made there on an older read still finds that the file changed
         {
-            // The call's own repository, repository history and actor: nothing process-wide changes, so the app that hosts this server keeps its active project and signs its edits as the user.
-            // The repository is a guest unless the app has it open: it is never added to the open set (the tabs).
-            using IDisposable repository = OpenSpecStoreApi.InRepo(root), history = GitHistoryApi.InRepo(root), actor = WorkItemsApi.ActingAs("Board tools"), via = WorkItemsApi.Via(BoardMcp.ViaOf(BoardMcp.Session.Value));
-            // What this call read is its own: the window keeps what it read, so an edit made there on an older read still finds that the file changed (see OpenSpecStoreApi.AsCaller).
-            using IDisposable seen = OpenSpecStoreApi.AsCaller();
-            int listed = OpenSpecStoreApi.Listings;   // not a blanket re-read: one listing compared to the held stamps, only what differs is read again, and none at all within 2 s of the last look
-            OpenSpecStoreApi.Verify(VerifyAfter);
-            log.LogDebug("Tool {Tool}: {Verification}", tool, OpenSpecStoreApi.Listings == listed ? "no listing, verified less than 2 s ago" : "listed the tree and compared the stamps");
-            try
+            await writer.Do("tool " + tool, () =>
             {
-                NotesApi.RepairDuplicates();   // a merge or a sync may have left two items or notes with one id: settled before the call reads, the way the desktop app settles them when it sees the files change
-            }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException or TimeoutException) { }   // files moving under the repair: the call reads what is there, the next one repairs
-            long version = OpenSpecStoreApi.Version;   // after the refresh above: only this call's own writes move it from here
-            try { T result = body(root); call?.SetTag("result", "ok"); return result; }
-            catch (McpException e) { call?.SetTag("result", "refused"); log.LogWarning("Tool {Tool} refused: {Message}", tool, e.Message); throw; }
-            catch (Exception e) { call?.SetTag("result", "failed"); log.LogError(e, "Tool {Tool} failed", tool); throw; }
-            finally { wrote = OpenSpecStoreApi.Version != version; call?.SetTag("wrote", wrote); }
+                long version = OpenSpecStoreApi.Version;
+                try { result = body(root); call?.SetTag("result", "ok"); }
+                catch (McpException e) { call?.SetTag("result", "refused"); log.LogWarning("Tool {Tool} refused: {Message}", tool, e.Message); thrown = System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(e); }
+                catch (Exception e) { call?.SetTag("result", "failed"); log.LogError(e, "Tool {Tool} failed", tool); thrown = System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(e); }
+                finally { wrote = OpenSpecStoreApi.Version != version; call?.SetTag("wrote", wrote); }
+                return (thrown is null, thrown?.SourceException.Message ?? "");
+            }).ConfigureAwait(false);
         }
-        finally
-        {
-            Gate.Release();
-            // In the app's process the store's watcher ignores the app's own writes, and an agent's write is one: the window is told here, after the call's scopes ended, before the answer goes out.
-            if (wrote) host.AfterWrite?.Invoke();
-        }
+        // In the app's process the store's watcher ignores the app's own writes, and an agent's write is one: the window is told here (the writer told the workspace too; one burst), before the answer goes out.
+        if (wrote) host.AfterWrite?.Invoke();
+        thrown?.Throw();
+        return result;
     }
 
-    /// <summary>The repository root for a path inside it: the nearest folder, walking up, that holds openspec/.</summary>
+    /// <summary>
+    /// The repository root for a path inside it: the nearest folder, walking up, that holds openspec/; a path inside a git worktree is the base checkout's board (#wi254 C7, decision #n971:
+    /// one board, one writer, one index per repository; a worktree's own openspec/ is never read or written by the tools). See <see cref="OpenSpecStoreApi.FindRepoRoot"/>.
+    /// </summary>
     internal static string ResolveRoot(string? repo, bool defaultToWorkingDirectory = true)
     {
         string? env = Environment.GetEnvironmentVariable("RTM_REPO");

@@ -8,15 +8,12 @@ internal static class UnmergedReader
 {
     internal static IReadOnlyList<UnmergedFile> Read()
     {
-        if (!Queries.IsRepository() || GitHistoryModule.RepoRoot is not string root) return [];
-        (int exit, string output, _) = GitCli.Run("rev-parse", "--git-path", "MERGE_HEAD");
-        if (exit != 0 || output.Trim() is not { Length: > 0 } relative) return [];
-        string mergeHead = Path.GetFullPath(relative, root);
-        if (!File.Exists(mergeHead)) return [];                                          // no merge is open (a rebase or cherry-pick has stages too, with other meanings of ours and theirs)
+        if (!Queries.IsRepository()) return [];
+        if (Queries.MergeHeadPath() is not string mergeHead || !File.Exists(mergeHead)) return [];   // no merge is open (a rebase or cherry-pick has stages too, with other meanings of ours and theirs); found from .git, no process (#wi247 1.43)
         string[] heads = File.ReadAllLines(mergeHead).Select(l => l.Trim()).Where(l => l.Length > 0).ToArray();
         if (heads.Length != 1) return [];                                                // an octopus merge has no two sides
 
-        (exit, output, _) = GitCli.Run("ls-files", "-u", "-z");
+        (int exit, string output, _) = GitCli.Run("ls-files", "-u", "-z");
         if (exit != 0 || output.Length == 0) return [];
         Dictionary<string, HashSet<int>> stages = new(StringComparer.Ordinal);
         foreach (string entry in output.Split('\0', StringSplitOptions.RemoveEmptyEntries))

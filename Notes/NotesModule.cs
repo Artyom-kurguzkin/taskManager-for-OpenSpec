@@ -18,12 +18,21 @@ internal static class NotesModule
 
     private static NotesState S => Isolated.Value ?? Shared;
 
-    /// <summary>The host's cached read of the notes, and its hand-over of the renumberings made since the last one (see NotesApi.UseNotes); null = read afresh on every call. Not per test: the reads they point to find the test's own caches.</summary>
+    /// <summary>The host's cached read of the notes, and the folders it was assembled from (see NotesApi.UseNotes); null = read afresh on every call. Not per test: the reads they point to find the test's own caches.</summary>
     internal static Func<PublicDTOs.NotesRead>? Reader;
-    internal static Func<IReadOnlyList<(int OldId, int NewId, string Path)>>? Drain;
+    internal static Func<IReadOnlyList<PublicDTOs.NotesFolderRead>>? Folders;
+
+    /// <summary>The host's reader of a note no read holds: an archived item's (see NotesApi.UseArchived); null = none.</summary>
+    internal static Func<int, PublicDTOs.Note?>? Archived;
 
     /// <summary>The host's cached read of one item's notes (see NotesApi.UseNotes); null = read all notes and pick.</summary>
     internal static Func<int, IReadOnlyList<PublicDTOs.Note>>? ForItem;
+
+    /// <summary>The host's reader of a note's body (see NotesApi.UseBodies): the persisted index and the bodies read last; null = the file is read each time.</summary>
+    internal static Func<PublicDTOs.Note, string?>? Bodies;
+
+    /// <summary>A note's body (#wi254 C8b: a note holds no body): the host's reader, else the note's file as it is now.</summary>
+    internal static string BodyOf(PublicDTOs.Note note) => Bodies?.Invoke(note) ?? Queries.BodyFromFile(note.Path);
 
     /// <summary>How many change folders' notes were read from disk (tests use it to prove an edit re-reads only its own folder).</summary>
     internal static int FolderReads { get => S.FolderReads; set => S.FolderReads = value; }

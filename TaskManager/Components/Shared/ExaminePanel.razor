@@ -90,21 +90,50 @@
 
     private void OnExamined() => InvokeAsync(() => { Read(); StateHasChanged(); });
 
+    private long reads;   // the newest read: an older one that lands after it is dropped
+    private bool disposed;
+
+    /// <summary>
+    /// Reads the examined item on the pool and shows it when it is in (#wi247 1.41: counting its notes read its notes folder, and its last commit asked git, on the window's thread). The last view
+    /// of the same item stays meanwhile; another item shows once its read is in.
+    /// </summary>
     private void Read()
     {
-        view = null;
-        if (Popups.Examined is not (string root, int id)) return;
-        if (shown != (root, id)) { shown = (root, id); showDone = false; }
-        view = Workspace.In(root, () =>
+        long mine = ++reads;
+        if (Popups.Examined is not (string root, int id)) { view = null; return; }
+        if (shown != (root, id)) { shown = (root, id); showDone = false; view = null; }
+        _ = Task.Run(() =>   // carries the window's ambient state (a test's module state)
         {
-            if (ItemsCache.Get(id) is not { } item) return null;
-            IReadOnlyDictionary<string, string> names = Workspace.FeatureNames;
-            IReadOnlyList<Notes.PublicDTOs.Note> notes = NotesCache.ForWorkItem(id);
-            return new View(item, string.Join(", ", item.Features.Select(f => names.GetValueOrDefault(f.Path, f.Path))), notes.Count, notes.Count(n => n.IsBug),
-                item.Subtasks.Count(s => !s.Done) + notes.Count(n => n.IsOpenBug), WorkItemsApi.GetBlocking(id).Count(w => !w.Archived), item.DependsOn?.Count ?? 0,
-                CommitLine(item));
+            View? read;
+            try
+            {
+                read = Workspace.In(root, () =>
+                {
+                    if (ItemsCache.Get(id) is not { } item) return null;
+                    IReadOnlyDictionary<string, string> names = Workspace.FeatureNames;
+                    IReadOnlyList<Notes.PublicDTOs.Note> notes = NotesCache.ForWorkItem(id);
+                    return new View(item, string.Join(", ", item.Features.Select(f => names.GetValueOrDefault(f.Path, f.Path))), notes.Count, notes.Count(n => n.IsBug),
+                        item.Subtasks.Count(s => !s.Done) + notes.Count(n => n.IsOpenBug), WorkItemsApi.GetBlocking(id).Count(w => !w.Archived), item.DependsOn?.Count ?? 0,
+                        CommitLine(item));
+                });
+            }
+            catch (Exception e)   // files moving under the read: the last view stays, the next change reads again
+            {
+                Microsoft.Extensions.Logging.LoggerExtensions.LogWarning(AppLog.Logger(nameof(ExaminePanel)), e, "Reading the examined item #wi{Id} failed", id);
+                return;
+            }
+            try
+            {
+                _ = InvokeAsync(() =>
+                {
+                    if (disposed || mine != reads) return;
+                    view = read;
+                    if (view is null) Popups.Examine(null);   // the item is gone (archived, merged, hidden away): nothing left to look at
+                    StateHasChanged();
+                });
+            }
+            catch (ObjectDisposedException) { }   // the window closed while the read ran
         });
-        if (view is null) Popups.Examine(null);   // the item is gone (archived, merged, hidden away): nothing left to look at
     }
 
     /// <summary>A subtask was clicked or picked up: asks what it becomes, then moves it out of this item with the same commands the item page uses (logged on both items).</summary>
@@ -114,7 +143,12 @@
         string? pick = await Popups.Choose($"Subtask {s.Number}", $"\"{s.Text}\" leaves this work item. What does it become?",
             [("own", "Make it a work item of its own"), ("dep", "Make it a work item this one waits on")]);
         if (pick is null) return;
-        (bool ok, string message, int newId) = Workspace.In(root, () => pick == "dep" ? WorkItemsApi.MoveSubtasksToDependency(id, [s.Number]) : WorkItemsApi.MoveSubtasksToNew(id, [s.Number]));
+        int newId = 0;
+        (bool ok, string message) = await Workspace.Writer(root).Do(pick == "dep" ? "MoveSubtasksToDependency" : "MoveSubtasksToNew", () =>   // the project's writer, on the pool: a new item's number waits for the id lock other processes share (#wi247 1.39)
+        {
+            (bool moved, string why, newId) = pick == "dep" ? WorkItemsApi.MoveSubtasksToDependency(id, [s.Number]) : WorkItemsApi.MoveSubtasksToNew(id, [s.Number]);
+            return (moved, why);
+        });
         if (!ok) Popups.Toast(message, ToastKind.Warning);
         else { UiLog.Action("Examine", pick == "dep" ? "MoveSubtasksToDependency" : "MoveSubtasksToNew", $"#wi{id} #wi{newId}"); Popups.Toast(pick == "dep" ? $"#wi{newId} created: #wi{id} now waits on it" : $"Made #wi{newId} from subtask {s.Number}", ToastKind.Success); }
         Read();
@@ -136,6 +170,7 @@
 
     public void Dispose()
     {
+        disposed = true;
         Popups.ExamineChanged -= OnExamined;
         Workspace.Changed -= OnExamined;
     }

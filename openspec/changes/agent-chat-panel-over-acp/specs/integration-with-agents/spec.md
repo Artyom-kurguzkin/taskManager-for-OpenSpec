@@ -75,7 +75,7 @@ The chat's column SHALL show each turn's parts in the order they happened: repli
 
 #### Scenario: Open an event in the item's feed
 - **WHEN** the owner clicks an event bubble and chooses "Open within work item's feed"
-- **THEN** the active pane shows that work item with the entry scrolled into view and flashed
+- **THEN** the active pane shows that work item of the chat's project with the entry scrolled into view and flashed
 
 #### Scenario: A file edit
 - **WHEN** the agent edits a file
@@ -98,7 +98,11 @@ A permission request from the agent SHALL show as a bubble with the agent's opti
 - **THEN** the request is still asked
 
 ### Requirement: Chats are kept apart from the board
-The app SHALL keep each chat as one append-only file in the app's data folder, never in the repository. Attachments SHALL be kept by reference only, and tokens and keys MUST NOT be written to a chat file.
+The app SHALL keep each chat as one append-only file in the app's data folder, never in the repository, and SHALL write a prompt to it when the prompt is sent, before the agent is reached. Attachments SHALL be kept by reference only, and tokens and keys MUST NOT be written to a chat file.
+
+#### Scenario: The app closes while the agent starts
+- **WHEN** the owner sends a prompt and the app closes before the agent answers
+- **THEN** the chat file holds the prompt, and the chat loads with that prompt and a line saying no reply was kept
 
 #### Scenario: A secret in a prompt
 - **WHEN** a prompt, a reply or a tool's output contains a bearer token, an API key, a private key block, the board token or one of the storage's keys
@@ -117,7 +121,7 @@ The app SHALL sync the chat files whole through the project's connected storage.
 - **AND** each event shows its current text, or its kept copy marked as not on this computer yet
 
 ### Requirement: Find prompts with the strip and its overlay
-The panel SHALL show one dot per prompt at the column's edge, and an overlay, opened from the strip, to select prompts, filter the column by event type and by words, and load a stored chat. A filter that hides bubbles while the overlay is closed SHALL be named above the column with a way to clear it.
+The panel SHALL show one dot per prompt at the column's edge, and an overlay, opened from the strip, to select prompts, filter the column by event type and by words, load a stored chat, and start a new chat. A stored chat shown SHALL stay shown when the panel is closed and opened again. A filter that hides bubbles while the overlay is closed SHALL be named above the column with a way to clear it.
 
 #### Scenario: A dot
 - **WHEN** the owner hovers a dot, then clicks it
@@ -149,8 +153,9 @@ The input SHALL send on Enter, add a line on Shift+Enter and complete the agent'
 - **AND** the first prompt starts the agent again and its turn says why if it fails
 
 #### Scenario: Another project becomes the active one
-- **WHEN** no prompt has used the session opened ahead and another project becomes the active one
-- **THEN** that session's agent process ends and the new project's session is opened
+- **WHEN** the chat has prompts and the owner chooses another project's tab, opens its items or changes them
+- **THEN** the chat, its session, its board tools and its chat file stay on its own project, whose name the panel shows
+- **AND** a chat starts on the chosen project only when the owner chooses New chat; a chat with no prompt yet moves to the chosen project, its unused session ended
 
 #### Scenario: An image the agent does not accept
 - **WHEN** the owner attaches an image and the agent does not take images

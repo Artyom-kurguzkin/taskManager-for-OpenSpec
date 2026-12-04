@@ -265,7 +265,7 @@ public static class Ui
     private static string LinkReferences(string html, string markdown)
     {
         if (OpenSpecStoreApi.FindReferences(markdown).Count == 0) return html;
-        HashSet<string> exists = [.. NotesApi.ResolveLinks(markdown).Where(l => l.Resolved).Select(l => l.Kind + ":" + l.Target)];
+        HashSet<string> exists = [.. TaskManager.AppState.DocsIndex.ResolveLinks(markdown).Where(l => l.Resolved).Select(l => l.Kind + ":" + l.Target)];   // from the index's snapshots: no note or document file is read (#wi247 1.42)
         System.Text.StringBuilder result = new(html.Length + 64);
         int skipping = 0, at = 0;
         while (at < html.Length)

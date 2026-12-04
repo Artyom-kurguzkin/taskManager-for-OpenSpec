@@ -39,15 +39,19 @@ internal static class Replay
     internal static readonly string[] Sets = ["contributors", "dependsOn", "commits", "docs", "tests"];
     internal static readonly string[] Folders = ["plansDir", "attachmentsDir"];
 
-    /// <summary><paramref name="fromLog"/> false: only the adoption (before a pass, so an edit made in an editor goes up with it as events); what the log changed is left for the replay after the pass.</summary>
-    internal static BoardReplayResult Run(BoardReplayMemory memory, ReplayHooks hooks, bool fromLog = true)
+    /// <summary><paramref name="fromLog"/> false: only the adoption (before a pass, so an edit made in an editor goes up with it as events); what the log changed is left for the replay after the pass.
+    /// <paramref name="folders"/>: only the items in these change folders (full paths), and not the project (#wi254 2.12: an adoption a reconcile asked for); null: everything.</summary>
+    internal static BoardReplayResult Run(BoardReplayMemory memory, ReplayHooks hooks, bool fromLog = true, IReadOnlyCollection<string>? folders = null)
     {
         Outcome o = new();
         if (OpenSpecStoreApi.OpenSpecRoot is null) return o.Result();
         if (!memory.Seeded) return o.Result();   // the seed comes first: before it the logs do not describe the board, and adopting would be a burst of fake edits
-        OpenSpecStoreApi.Refresh();   // the sync wrote the files behind the store's back: read them as they are now
-        Project(memory, hooks, o, fromLog);
-        foreach (WorkItem item in Queries.GetAll(includeHidden: true).Where(i => !i.Archived).ToList())
+        // No Refresh any more (#wi254 2.12): since C6 the sync's apply, downloads included, is a command of the board writer whose writes are the app's own (their stamps taken in), so nothing
+        // wrote behind the store's back; the files are taken as the walk and the app's writes left them, its stamps stay current and an unchanged folder is not listed. An edit the walk has
+        // not seen yet is adopted when the reconcile finds it.
+        HashSet<string>? only = folders is null ? null : new(folders.Select(f => Path.GetFullPath(f).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)), StringComparer.OrdinalIgnoreCase);
+        if (only is null) Project(memory, hooks, o, fromLog);
+        foreach (WorkItem item in Queries.GetAll(includeHidden: true).Where(i => !i.Archived && (only is null || only.Contains(Path.GetFullPath(i.Path).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)))).ToList())
         {
             try { Item(item, memory, hooks, o, fromLog); }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { o.Retry.Add($"wi:{item.Id}"); }   // a locked file: tried again next pass
@@ -59,6 +63,7 @@ internal static class Replay
 
     internal static void Item(WorkItem item, BoardReplayMemory memory, ReplayHooks hooks, Outcome o, bool fromLog = true)
     {
+        WorkItemsModule.ReplayVisits++;
         string target = $"wi:{item.Id}", folder = Path.GetFileName(item.Path) + "/";
         List<string> arrived = [.. memory.Arrived.Where(p => p.StartsWith(folder, StringComparison.Ordinal)).Select(p => p[folder.Length..])];
         if (memory.Stamps.TryGetValue(target, out string? stamp) && stamp == Stamp(item.Path))   // nothing in the folder moved since the last replay
@@ -66,6 +71,7 @@ internal static class Replay
             memory.Arrived.RemoveAll(p => p.StartsWith(folder, StringComparison.Ordinal));
             return;
         }
+        WorkItemsModule.ReplayFolderReads++;
         if (ReadMeta(item.Path) is not Rtm meta) { o.Retry.Add(target); return; }
 
         BoardEventRead read = EventLog.ReadEvents(item.Path);
@@ -155,13 +161,21 @@ internal static class Replay
         }
     }
 
-    /// <summary>The look of a change folder: every file with its size and last write. Unchanged means nothing to replay or adopt there.</summary>
+    /// <summary>
+    /// The look of a change folder: every file with its size and last write. Unchanged means nothing to replay or adopt there. Taken from the store's walk (#wi254 2.12: no listing while its stamps
+    /// are current, so a pass over an unchanged board lists no folder; else that folder is listed, counted as a read).
+    /// </summary>
     internal static string Stamp(string dir)
     {
         try
         {
-            return string.Join('\n', new DirectoryInfo(dir).EnumerateFiles("*", SearchOption.AllDirectories).OrderBy(f => f.FullName, StringComparer.Ordinal)
-                .Select(f => $"{Path.GetRelativePath(dir, f.FullName)}|{f.Length}|{f.LastWriteTimeUtc.Ticks}"));
+            int listed = OpenSpecStoreApi.FolderListings + OpenSpecStoreApi.Listings;
+            string full = Path.GetFullPath(dir);
+            int cut = OpenSpecStoreApi.StampKey(full).Length + 1;   // the stamps are by the path inside the repository (#wi254 2.18): the part inside the folder follows its own
+            string stamp = string.Join('\n', OpenSpecStoreApi.Stamps(full).Where(p => p.Value.Length >= 0 && p.Key.Length > cut).OrderBy(p => p.Key, StringComparer.Ordinal)
+                .Select(p => $"{p.Key[cut..]}|{p.Value.Length}|{p.Value.Ticks}"));
+            if (OpenSpecStoreApi.FolderListings + OpenSpecStoreApi.Listings != listed) WorkItemsModule.ReplayFolderReads++;
+            return stamp;
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return ""; }
     }
@@ -307,7 +321,7 @@ internal static class Replay
             string cap = k[5..];
             bool ok = proj.GetValueOrDefault(k) is JsonValue t && t.TryGetValue(out string? text)
                 ? OpenSpecStoreApi.WriteText(SpecFile(item.Path, cap), text).Success
-                : !Directory.Exists(Path.GetDirectoryName(SpecFile(item.Path, cap))) || OpenSpecStoreApi.DeleteFolder(Path.GetDirectoryName(SpecFile(item.Path, cap))!).Success;
+                : !Directory.Exists(Path.GetDirectoryName(SpecFile(item.Path, cap))) || OpenSpecStoreApi.DeleteFolder(Path.GetDirectoryName(SpecFile(item.Path, cap))!).Warned($"Replaying #wi{item.Id}: specs/{cap} was not deleted").Success;
             done.Add((k, ok));
             specs = true;
         }

@@ -46,7 +46,9 @@ public sealed class FindingPromptsTests : IDisposable
         ctx.Services.AddSingleton<Workspace>();
         ctx.Services.AddSingleton(chat);
         ctx.Services.AddSingleton(store);
-        Assert.True(ctx.Services.GetRequiredService<Workspace>().Open(repo.Path).Success);
+        Workspace workspace = ctx.Services.GetRequiredService<Workspace>();
+        Assert.True(workspace.Open(repo.Path).Success);
+        Assert.True(workspace.Opened.Wait(TimeSpan.FromSeconds(20)), "opening did not finish on the pool");   // its landing redraws the panel: not in the middle of a click (#wi247 1.43)
         return ctx;
     }
 
@@ -321,6 +323,8 @@ public sealed class FindingPromptsTests : IDisposable
         // Turn into note on a reply the filter copied: the real turn's reply gets the note, and the filtered bubble shows its link
         await panel.InvokeAsync(() => panel.FindAll(".chat-turns .bubble.reply")[0].Click());
         await panel.InvokeAsync(() => panel.FindAll(".chat-turns [role=menu] [role=menuitem]").Single(i => i.TextContent.Trim() == "Turn into note").Click());
+        System.Diagnostics.Stopwatch waited = System.Diagnostics.Stopwatch.StartNew();   // the note is written by the project's board writer, on the pool (#wi254 C3)
+        while (chat.Turns[0].Parts.OfType<ReplyPart>().First().Note is null && waited.Elapsed < Wait) await Task.Delay(20);
         int note = Assert.IsType<int>(chat.Turns[0].Parts.OfType<ReplyPart>().First().Note);
         panel.WaitForAssertion(() => Assert.Equal($"→ #n{note}", panel.Find(".chat-turns .bubble-note").TextContent.Trim()), Wait);
 

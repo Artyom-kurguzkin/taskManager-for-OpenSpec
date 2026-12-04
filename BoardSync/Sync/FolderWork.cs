@@ -78,15 +78,16 @@ internal sealed partial class FolderWork
     private readonly List<CarryJob> _carries = [];
     private readonly List<(string Folder, int? Id, string Text, string Other)> _clashNotes = [];
     private readonly HashSet<int> _allocated = [];
+    private readonly Func<int, int>? _allocate;
     /// <summary>Change folders the pass leaves alone as a whole: one with a file still settling (<see cref="Waiting"/>), one that is incomplete in the storage and not yet here (<see cref="Incomplete"/>), and the sources of a folder held for either reason.</summary>
     private readonly HashSet<string> _held = new(StringComparer.Ordinal);
 
     private sealed record CarryJob(string From, int? FromId, string FromTitle, string Into, int? IntoId, Dictionary<string, CarryEdit> Edits);
 
     private FolderWork(SyncPlan plan, SyncStateStore store, ObjectFetcher fetcher, string device, DateTime now, CancellationToken ct,
-        Dictionary<string, LocalFile> local, Dictionary<string, ManifestEntry> baseEntries, Dictionary<string, ManifestEntry> remote, IReadOnlyCollection<string>? links)
+        Dictionary<string, LocalFile> local, Dictionary<string, ManifestEntry> baseEntries, Dictionary<string, ManifestEntry> remote, IReadOnlyCollection<string>? links, Func<int, int>? allocate)
     {
-        _plan = plan; _store = store; _fetcher = fetcher; _device = device; _now = now; _ct = ct;
+        _plan = plan; _store = store; _fetcher = fetcher; _device = device; _now = now; _ct = ct; _allocate = allocate;
         RealLocal = local; RealBase = baseEntries; RealRemote = remote;
         Local = new(local, StringComparer.Ordinal);
         Base = new(baseEntries, StringComparer.Ordinal);
@@ -122,12 +123,13 @@ internal sealed partial class FolderWork
     // ---- building ------------------------------------------------------------------------------------------------------------
 
     internal static async Task<FolderWork> Create(SyncPlan plan, SyncStateStore store, ObjectFetcher fetcher, string device, DateTime now, bool whole, CancellationToken ct,
-        Dictionary<string, LocalFile> local, Dictionary<string, ManifestEntry> baseEntries, Dictionary<string, ManifestEntry> remote, IReadOnlyCollection<string>? links)
+        Dictionary<string, LocalFile> local, Dictionary<string, ManifestEntry> baseEntries, Dictionary<string, ManifestEntry> remote, IReadOnlyCollection<string>? links, Func<int, int>? allocate = null)
     {
-        FolderWork work = new(plan, store, fetcher, device, now, ct, local, baseEntries, remote, links);
+        FolderWork work = new(plan, store, fetcher, device, now, ct, local, baseEntries, remote, links, allocate);
         if (!whole)
         {
             await work.HoldFolders();
+            await work.SeparateDifferentItems();
             await work.FollowFolders();
         }
         return work;
@@ -214,6 +216,53 @@ internal sealed partial class FolderWork
             else if (rl is not null) await OneMoved(rl, FolderSide.Remote);
             else if (rr is not null) await OneMoved(rr, FolderSide.Local);
         }
+    }
+
+    [GeneratedRegex(@"^created:\s*(?<v>\S+)\s*$", RegexOptions.Multiline, matchTimeoutMilliseconds: 1000)]
+    private static partial Regex CreatedLine();
+
+    /// <summary>
+    /// #wi244: a folder both sides have that no sync ever saw on either (a first connection, or items made on two computers before they synced), holding two different items:
+    /// another number, another <c>created</c> event, or another creation day. Two computers name a new item the same way (new-work-item-14), so the name says nothing; merged file
+    /// by file the two would become one item and the other would be lost. This computer's folder moves to a free name next to it (the storage's stays where it is), and both items
+    /// go on; if they share a number the app's scan renumbers the later one, as for any other two items with one number.
+    /// </summary>
+    private async Task SeparateDifferentItems()
+    {
+        foreach (string folder in _localFolders.Where(_remoteFolders.Contains).Order(StringComparer.Ordinal).ToList())
+        {
+            if (_held.Contains(folder)) continue;
+            if (RealBase.Any(e => !e.Value.Deleted && e.Key.StartsWith(folder + "/", StringComparison.Ordinal))) continue;      // synced before: one item, edited on both sides
+            string yaml = folder + "/.openspec.yaml", log = folder + "/events.log";
+            string? mine = await TextOf(FolderSide.Local, yaml), theirs = await TextOf(FolderSide.Remote, yaml);
+            if (mine is null || theirs is null || mine == theirs) continue;
+            if (!DifferentItems(mine, theirs, await TextOf(FolderSide.Local, log), await TextOf(FolderSide.Remote, log))) continue;
+            string name = folder;
+            for (int n = 2; _localFolders.Contains(name) || _remoteFolders.Contains(name) || RealBase.Keys.Any(k => k.StartsWith(name + "/", StringComparison.Ordinal)); n++) name = $"{folder}-{n}";
+            await MoveSide(FolderSide.Local, folder, name);
+            _localFolders.Add(name);
+            Note(null, name, "separated", $"another computer made a different item in {folder}; this computer's item is now in {name}");
+        }
+    }
+
+    private bool DifferentItems(string mineYaml, string theirsYaml, string? mineLog, string? theirsLog)
+    {
+        if (Meta(mineYaml).Id is int a && Meta(theirsYaml).Id is int b && a != b) return true;
+        if (CreatedEventId(mineLog) is { } ca && CreatedEventId(theirsLog) is { } cb) return ca != cb;
+        return CreatedLine().Match(mineYaml) is { Success: true } da && CreatedLine().Match(theirsYaml) is { Success: true } db && da.Groups["v"].Value != db.Groups["v"].Value;
+    }
+
+    /// <summary>The id of the item's own JSON <c>created</c> event (not one a merge carried in from a source); null when the log has none.</summary>
+    private static string? CreatedEventId(string? log)
+    {
+        foreach (string line in Lines(log))
+        {
+            string[] parts = line.Split(" | ", 4);
+            if (parts.Length < 4 || parts[2].Trim() != "created" || line.Contains(" | from #wi", StringComparison.Ordinal)) continue;
+            try { if (JsonNode.Parse(parts[3].Trim()) is JsonObject o && o["id"]?.GetValue<string>() is { } id) return id; }
+            catch (Exception e) when (e is JsonException or InvalidOperationException or FormatException) { }
+        }
+        return null;
     }
 
     private static ChangeFolder Stub(string folder) => new(folder, null, [], null, []);
@@ -565,14 +614,16 @@ internal sealed partial class FolderWork
         else { item.NewEntry = null; item.Upload = null; }
     }
 
+    /// <summary>A number for a note the sync writes: above every note number in the manifests, on disk and handed out in this pass; from the host's shared counter when it gives one (#wi254 C1).</summary>
     private int NextNoteId()
     {
         int max = 0;
         foreach (string path in RealLocal.Keys.Concat(RealRemote.Keys).Concat(RealBase.Keys))
             if (NotePath().Match(path) is { Success: true } m && int.TryParse(m.Groups["n"].Value, CultureInfo.InvariantCulture, out int n)) max = Math.Max(max, n);
         foreach (int a in _allocated) max = Math.Max(max, a);
-        _allocated.Add(max + 1);
-        return max + 1;
+        int next = _allocate is { } allocate ? Math.Max(allocate(max), max + 1) : max + 1;
+        _allocated.Add(next);
+        return next;
     }
 
     /// <summary>After the per-path loop: every followed file is written where it went, edits are carried into merged items, and notes naming the other destination are written.</summary>

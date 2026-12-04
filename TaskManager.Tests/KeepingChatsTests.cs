@@ -1,5 +1,6 @@
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
+using Bunit;
 using BoardSync;
 using BoardSync.PublicDTOs;
 using OpenSpecStore;
@@ -60,7 +61,7 @@ public sealed class KeepingChatsTests : IDisposable
         ChatSession.Turn turn = await ChatTurns.AnsweredAsync(chat, "go", a.Root, Wait);
 
         string file = Assert.Single(a.Files);
-        Assert.Equal(["chat", "prompt", "reply", "reply", "tool", "perm", "tool", "reply", "end"], Kinds(file));   // a message ends where the plan or the tool call began
+        Assert.Equal(["chat", "prompt", "chat", "reply", "reply", "tool", "perm", "tool", "reply", "end"], Kinds(file));   // the prompt kept as sent, the chat line again once the session is known; a message ends where the plan or the tool call began
         JsonObject[] lines = Lines(file);
         Assert.Equal([FakeAcpAgent.All.First, FakeAcpAgent.All.Second, FakeAcpAgent.All.Last], lines.Where(l => (string?)l["k"] == "reply").Select(l => (string)l["text"]!));
         JsonObject[] tools = [.. lines.Where(l => (string?)l["k"] == "tool")];
@@ -76,6 +77,22 @@ public sealed class KeepingChatsTests : IDisposable
         Assert.Equal([1, 2, 3], turn.Parts.OfType<ReplyPart>().Select(r => r.Index));   // each reply bubble knows its line (what Turn into note points at)
     }
 
+    [Fact(DisplayName = "An agent that sends no name is recorded under its command's file name, not \"agent\"")]
+    public async Task AnAgentWithoutANameIsNamedByItsCommand()
+    {
+        Computer a = NewComputer("nameless");
+        string settings = Path.Combine(temp, "nameless-settings.json");
+        new ChatSettings { AgentCommand = "\"C:/my tools/claude-agent-acp.cmd\" --stdio" }.Save(settings);
+        await using FakeAcpAgent agent = new("reply");   // its initialize answer has no agentInfo
+        await using ChatSession chat = new(agent, store: a.Store) { SettingsPath = settings };
+
+        await chat.SendAsync("hello", a.Root).WaitAsync(Wait);
+
+        JsonObject[] heads = [.. Lines(Assert.Single(a.Files)).Where(l => (string?)l["k"] == "chat")];
+        Assert.Equal(2, heads.Length);   // written as the prompt was sent, and again once the session was known
+        Assert.All(heads, h => Assert.Equal("claude-agent-acp", (string?)h["agent"]));
+    }
+
     [Fact(DisplayName = "A chat is one file of lines, a reply per message not per chunk")]
     public async Task AChatIsOneFileOfLines()
     {
@@ -88,16 +105,18 @@ public sealed class KeepingChatsTests : IDisposable
 
         string file = Assert.Single(a.Files);
         Assert.StartsWith(Path.Combine(a.Settings.DataFolder, "chats") + Path.DirectorySeparatorChar, file);   // under the app's data folder, never the repository
-        Assert.Equal(["chat", "prompt", "reply", "end", "prompt", "reply", "end"], Kinds(file));   // two chunks, one reply line
+        Assert.Equal(["chat", "prompt", "chat", "reply", "end", "prompt", "reply", "end"], Kinds(file));   // two chunks, one reply line; the chat line once more when the first prompt's session is known
         JsonObject[] lines = Lines(file);
         Assert.Matches(@"^\d{8}-\d{6}-[0-9a-f]{4}$", (string)lines[0]["id"]!);
         Assert.Equal(Path.GetFileNameWithoutExtension(file), (string)lines[0]["id"]!);
-        Assert.Equal(FakeAcpAgent.SessionId, (string)lines[0]["sessionId"]!);
+        Assert.Null((string?)lines[0]["sessionId"]);   // written as the first prompt was sent, before the agent had started
+        Assert.Equal(FakeAcpAgent.SessionId, (string)lines[2]["sessionId"]!);
+        Assert.Equal(lines[0]["id"]!.ToJsonString(), lines[2]["id"]!.ToJsonString());
         Assert.Equal(a.Settings.DeviceId(), (string)lines[0]["computer"]!);
         Assert.Equal("hello", (string)lines[1]["text"]!);
-        Assert.Equal(string.Concat(FakeAcpAgent.ReplyChunks("hello")), (string)lines[2]["text"]!);
-        Assert.Equal("end_turn", (string)lines[3]["stopReason"]!);
-        Assert.Equal([1, 1, 1, 2, 2, 2], lines.Skip(1).Select(l => (int)l["n"]!));
+        Assert.Equal(string.Concat(FakeAcpAgent.ReplyChunks("hello")), (string)lines[3]["text"]!);
+        Assert.Equal("end_turn", (string)lines[4]["stopReason"]!);
+        Assert.Equal([1, 1, 1, 2, 2, 2], lines.Where(l => (string?)l["k"] != "chat").Select(l => (int)l["n"]!));
 
         // Only the fields the plan lists are ever written: no mcpServers, env, headers or anything from authenticate.
         Dictionary<string, string[]> allowed = new()
@@ -201,7 +220,7 @@ public sealed class KeepingChatsTests : IDisposable
         await chat.SendAsync("Another note", repo.Path).WaitAsync(Wait);
 
         string file = Assert.Single(Directory.GetFiles(settings.ChatsFolder(repo.Path), "*.jsonl"));
-        Assert.Matches("^chat,prompt,(event,)+reply,end,prompt,(event,)+reply,end$", string.Join(",", Kinds(file)));   // the events inside their prompt, before its reply
+        Assert.Matches("^chat,prompt,chat,(event,)+reply,end,prompt,(event,)+reply,end$", string.Join(",", Kinds(file)));   // the events inside their prompt, before its reply
         string chatId = Path.GetFileNameWithoutExtension(file);
         string[] logLines = File.ReadAllLines(repo.LogPath(item));
         for (int n = 1; n <= 2; n++)
@@ -445,5 +464,54 @@ public sealed class KeepingChatsTests : IDisposable
         Assert.Equal([onOpen, recent], a.Store.List(a.Root).Select(c => c.Id).Order(StringComparer.Ordinal));
         string[] trashed = [.. Directory.GetFiles(Path.Combine(a.Settings.ProjectFolder(a.Root), "state-chats", "trash"), "*.jsonl", SearchOption.AllDirectories).Select(Path.GetFileNameWithoutExtension).Order(StringComparer.Ordinal)!];
         Assert.Equal([plain, onArchived], trashed);            // where the sync keeps what it removed (it empties it after 30 days)
+    }
+
+    [Fact(DisplayName = "A prompt is in its chat file when it is sent, before the agent has started; a file with only a prompt reads back and shows as a turn with no reply")]
+    public async Task PromptIsKeptBeforeTheAgentStarts()
+    {
+        Computer a = NewComputer("a");
+        await using FakeAcpAgent agent = new("reply") { StartHold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously) };   // the sandbox takes long to start
+        await using ChatSession chat = new(agent, store: a.Store);
+
+        Task turn = chat.SendAsync("keep me", a.Root);
+        await Task.Delay(200);
+        Assert.True(chat.Running);
+
+        // the app could crash now: the prompt is on disk already
+        string file = Assert.Single(a.Files);
+        Assert.Equal(["chat", "prompt"], Kinds(file));
+        Assert.Equal("keep me", (string)Lines(file)[1]["text"]!);
+        ChatSummary listed = Assert.Single(a.Store.List(a.Root));
+        Assert.Equal(("keep me", 1), (listed.FirstPrompt, listed.Prompts));
+        ChatSession.Turn only = Assert.Single(StoredTurns.From(a.Store.Load(a.Root, listed.Id)!, _ => false));
+        Assert.Equal("keep me", only.Prompt);
+        Assert.Empty(only.Parts);
+        Assert.Equal(StoredTurns.NoReply, only.Error);   // said, not an empty turn
+        await using (BunitContext ctx = new())
+        {
+            IRenderedComponent<TaskManager.Components.Chat.ChatStream> column = ctx.Render<TaskManager.Components.Chat.ChatStream>(p => p.Add(c => c.Turns, [only]).Add(c => c.Live, false));
+            Assert.Equal("keep me", column.Find(".chat-turn .chat-prompt").TextContent);
+            Assert.Contains(StoredTurns.NoReply, column.Find(".chat-turn .chat-error").TextContent);
+        }
+
+        // the start goes on: the rest of the turn is appended to the same file, whose head now names the agent's session
+        agent.StartHold!.SetResult();
+        await turn.WaitAsync(Wait);
+        Assert.Equal(file, Assert.Single(a.Files));
+        Assert.Equal(["chat", "prompt", "chat", "reply", "end"], Kinds(file));
+        Assert.Equal(FakeAcpAgent.SessionId, (string)Lines(file)[2]["sessionId"]!);
+        Assert.Equal((string)Lines(file)[0]["id"]!, (string)Lines(file)[2]["id"]!);
+        ChatSession.Turn answered = Assert.Single(StoredTurns.From(a.Store.Load(a.Root, listed.Id)!, _ => false));
+        Assert.Null(answered.Error);
+        Assert.Single(answered.Parts.OfType<ReplyPart>());
+
+        // a start that fails: the prompt was kept before it, and the end says why
+        Computer b = NewComputer("b");
+        await using FakeAcpAgent broken = new("reply") { StartFails = new InvalidOperationException("Docker is not running.") };
+        await using ChatSession failing = new(broken, store: b.Store);
+        await failing.SendAsync("never sent", b.Root).WaitAsync(Wait);
+        string failed = Assert.Single(b.Files);
+        Assert.Equal(["chat", "prompt", "end"], Kinds(failed));
+        Assert.Equal("Docker is not running.", Assert.Single(StoredTurns.From(b.Store.Load(b.Root, Path.GetFileNameWithoutExtension(failed))!, _ => false)).Error);
     }
 }

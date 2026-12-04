@@ -8,7 +8,8 @@
 @* Any markdown file under the open repository, rendered. A missing file, or a path that climbs out of the repository, is "not found". *@
 @if (text is null)
 {
-    <NotFound What="@Path" />
+    @if (!docRead) { <p class="muted loading">Loading…</p> }   @* the file is being read on the pool *@
+    else { <NotFound What="@Path" /> }
     return;
 }
 
@@ -17,7 +18,7 @@
         <div class="kv"><label>document</label><span class="mono">@Path</span></div>
         <BackButton />
     </div>
-    <div class="desc" data-outline>@Ui.Markdown(text, Workspace.Root, Path.Contains('/') ? Path[..Path.LastIndexOf('/')] : null)</div>
+    <div class="desc" data-outline>@html</div>
 </div>
 
 @code {
@@ -37,13 +38,26 @@
     protected override object? LoadKey => Path;
     protected override string? LogTarget => Path;
 
+    private MarkupString? html;
+    private bool docRead;   // the document of this path was read (on the pool) at least once: until then the page says Loading, not "not found"
+    private string? readFor;
+
+    /// <summary>The file and its rendering (which inlines its images) are read on the pool (#wi247 1.41): the window never waits on the disk.</summary>
     protected override void Load()
     {
-        text = null;
-        if (Workspace.Root is not string root) return;
-        string full = System.IO.Path.GetFullPath(System.IO.Path.Combine(root, Path.Replace('/', System.IO.Path.DirectorySeparatorChar)));
-        string prefix = System.IO.Path.GetFullPath(root).TrimEnd(System.IO.Path.DirectorySeparatorChar) + System.IO.Path.DirectorySeparatorChar;
-        if (full.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) && File.Exists(full)) text = OpenSpecStoreApi.ReadText(full);
-        Popups.SetOutline(this, Pane, MarkdownOutline.Of(text));
+        if (readFor != Path) (readFor, docRead, text, html) = (Path, false, null, null);
+        if (Workspace.Root is not string root) { (docRead, text, html) = (true, null, null); return; }
+        string path = Path;
+        ReadOnPool(() =>
+        {
+            string full = System.IO.Path.GetFullPath(System.IO.Path.Combine(root, path.Replace('/', System.IO.Path.DirectorySeparatorChar)));
+            string prefix = System.IO.Path.GetFullPath(root).TrimEnd(System.IO.Path.DirectorySeparatorChar) + System.IO.Path.DirectorySeparatorChar;
+            string? read = full.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) && File.Exists(full) ? OpenSpecStoreApi.ReadText(full) : null;
+            return (read, read is null ? (MarkupString?)null : Ui.Markdown(read, root, path.Contains('/') ? path[..path.LastIndexOf('/')] : null));
+        }, r =>
+        {
+            (text, html, docRead) = (r.read, r.Item2, true);
+            Popups.SetOutline(this, Pane, MarkdownOutline.Of(text));
+        }, e => (docRead, text, html) = (true, null, null));
     }
 }

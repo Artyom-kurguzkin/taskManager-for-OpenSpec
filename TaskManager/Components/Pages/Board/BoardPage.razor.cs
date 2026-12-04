@@ -104,7 +104,7 @@ public partial class BoardPage
     private void Unmerge(string name)
     {
         selectedColumns.Remove(name);
-        if (BoardModel.MergeOf(O, name) is { } merge) LogMergeEvent(merge.Statuses, id => WorkItemsApi.LogStatusUnmerge(id, name));
+        if (BoardModel.MergeOf(O, name) is { } merge) LogMergeEvent(merge.Statuses, id => WorkItemsApi.LogStatusUnmerge(id, name));   // the logs are written by the projects' writers (#wi254 C3)
         Set(BoardModel.Unmerge(O, name));
     }
 
@@ -114,17 +114,21 @@ public partial class BoardPage
     private void MergeColumns(IReadOnlyCollection<string> columns, string name)
     {
         BoardOptions merged = BoardModel.Merge(O, columns, name);
-        if (BoardModel.MergeOf(merged, name.Trim()) is { } merge) LogMergeEvent(merge.Statuses, id => WorkItemsApi.LogStatusMerge(id, merge.Name, [.. columns], merge.Statuses));
+        if (BoardModel.MergeOf(merged, name.Trim()) is { } merge) { List<string> cols = [.. columns]; LogMergeEvent(merge.Statuses, id => WorkItemsApi.LogStatusMerge(id, merge.Name, cols, merge.Statuses)); }   // the logs are written by the projects' writers (#wi254 C3)
         Set(merged);
     }
 
-    /// <summary>Writes an event (one id) in the log of each open project that has one of the statuses; when none has, in every open project's.</summary>
+    /// <summary>
+    /// Writes an event (one id) in the log of each open project that has one of the statuses; when none has, in every open project's. Each project's board writer writes its own (#wi254 C3: the window's
+    /// thread wrote the logs here when an older version's merges moved into them); the statuses are the board configuration's snapshot.
+    /// </summary>
     private void LogMergeEvent(IReadOnlyList<string> statuses, Action<string> write)
     {
         List<string> roots = [.. Workspace.Projects];
-        List<string> owners = [.. roots.Where(r => Workspace.In(r, () => WorkItemsApi.GetStatuses().Any(statuses.Contains)))];
-        string id = Workspace.In(roots.FirstOrDefault() ?? "", WorkItemsApi.NewStatusEventId);
-        foreach (string root in owners.Count > 0 ? owners : roots) Workspace.In(root, () => write(id));
+        if (roots.Count == 0) return;
+        List<string> owners = [.. roots.Where(r => Workspace.In(r, () => BoardConfigCache.Snapshot().Statuses.Any(statuses.Contains)))];
+        string id = Workspace.In(roots[0], WorkItemsApi.NewStatusEventId);
+        foreach (string root in owners.Count > 0 ? owners : roots) _ = Workspace.Writer(root).Do("LogStatusMerge", () => { write(id); return (true, ""); });
     }
 
     /// <summary>
@@ -136,12 +140,12 @@ public partial class BoardPage
         BoardOptions o = O;
         if (!o.MergesInLogs && o.Merges is { Count: > 0 } legacy)
         {
-            List<StatusEvent> have = [.. roots.SelectMany(r => Workspace.In(r, () => WorkItemsApi.GetStatusEvents()))];
+            List<StatusEvent> have = [.. roots.SelectMany(r => Workspace.In(r, () => BoardConfigCache.Snapshot().StatusEvents))];
             IReadOnlyList<(string Name, IReadOnlyList<string> Statuses)> known = WorkItemsApi.StatusMergesOf(have);
             foreach (StatusMerge m in legacy.Where(m => !known.Any(k => k.Name == m.Name)))
                 LogMergeEvent(m.Statuses, id => WorkItemsApi.LogStatusMerge(id, m.Name, m.Statuses, m.Statuses));
         }
-        List<StatusEvent> events = [.. roots.SelectMany(r => Workspace.In(r, () => WorkItemsApi.GetStatusEvents()))];
+        List<StatusEvent> events = [.. roots.SelectMany(r => Workspace.In(r, () => BoardConfigCache.Snapshot().StatusEvents))];   // the status log as last read: read again on the pool when it moved (#wi247 1.43)
         IReadOnlyList<StatusMerge> derived = [.. WorkItemsApi.StatusMergesOf(events).Select(m => new StatusMerge(m.Name, m.Statuses))];
         o = o with { Merges = derived.Count == 0 ? null : derived, MergesInLogs = true };
         if (o != O && !(o.MergesInLogs == O.MergesInLogs && BoardModel.SameMerges(o.Merges, O.Merges))) Remember(o);
@@ -293,15 +297,24 @@ public partial class BoardPage
         List<string> roots = [.. shownRoots.Where(r => !Workspace.IsLoading(r))];
         loading = roots.Count < shownRoots.Count;
         if (roots.Count == 0 && loading) { reads = []; projects = []; warnings = []; return; }
+        Dictionary<string, (int Shown, int Total)> done = [];
         List<Read> fresh = [.. roots.Select(r => Workspace.In(r, () =>
         {
             IReadOnlyList<WorkItem> items = ItemsCache.All();
-            return new Read(r, items, FeaturesCache.Get(), Workspace.FeatureNames, WorkItemsApi.GetLanes(), WorkItemsApi.GetStatuses(),
+            if (ShowsCompleted)   // #wi254 2.16: the archived items are not held by the board: the ones changed last are read from the index database, a page at a time (2.19: on the pool)
+            {
+                (IReadOnlyList<WorkItem> shut, int total) = Completed(r, View == "analytics" ? int.MaxValue : completedShown);
+                if (shut.Count > 0) items = [.. items, .. shut];
+                done[r] = (shut.Count, total);
+            }
+            BoardConfigCache.BoardConfig config = BoardConfigCache.Snapshot();   // features, lanes, statuses: what was read last, read again on the pool when the files moved (#wi247 1.43)
+            return new Read(r, items, config.Features, config.FeatureNames, config.Lanes, config.Statuses,
                 O.Commit == "any" && Workspace.IsGitReady(r) ? BoardModel.Uncommitted(items) : new HashSet<int>(),   // the uncommitted marker reads the project's own git history and files (the commit filter); not before git is ready (the pool reads it at the start)
                 FailingTests(items), SubtaskTally.OpenBugs());
         }))];
+        completedCounts = done;
         MergesFromTheLogs(roots);
-        warnings = Workspace.Root is string active && Workspace.IsLoading(active) ? [] : WorkItemsApi.GetWarnings();   // read here, not in the markup: a render reads no file
+        warnings = Workspace.Root is string active && Workspace.IsLoading(active) ? [] : WorkItemsApi.GetWarnings(ItemsCache.All(includeHidden: true), BoardConfigCache.Snapshot().Problems);   // read here, not in the markup: a render reads no file; the items from the index (#wi247 1.42), config.yaml's problems from the snapshot (1.43)
         string gitNow = string.Join('|', roots.Where(Workspace.IsGitReady));
         bool gitMoved = gitNow != gitSeen;   // git became ready for a project since the last read: the commit filter and the uncommitted marks apply now, whatever else is the same
         gitSeen = gitNow;
@@ -311,6 +324,58 @@ public partial class BoardPage
         readFor = O.Commit;
         shown.Clear();
         Reproject();
+    }
+
+    /// <summary>How many archived (Completed) items the board shows per project, the ones changed last: "Show more" adds as many again (#wi254 2.16).</summary>
+    private const int CompletedPage = 100;
+    private int completedShown = CompletedPage;
+    private Dictionary<string, (int Shown, int Total)> completedCounts = [];
+    private readonly Dictionary<string, (IReadOnlyList<WorkItem> Items, int Total)> completedLast = [];   // per project: the page of archived items drawn last, drawn again while the next one is read
+    private readonly HashSet<string> completedReading = [];   // the projects whose Completed page is being read on the pool
+
+    /// <summary>
+    /// The Completed page of project <paramref name="root"/> with no read of the index database on the window's thread (#wi254 2.19): the one held when nothing moved, else the last one drawn while
+    /// the new one is read on the pool (the page draws again when it is in, and says it is loading meanwhile).
+    /// </summary>
+    private (IReadOnlyList<WorkItem> Items, int Total) Completed(string root, int take)
+    {
+        if (ItemsCache.ArchivedHeld(root, take) is { } held)
+        {
+            completedReading.Remove(root);
+            return completedLast[root] = held;
+        }
+        completedReading.Add(root);
+        ReadOnPoolOnce(("completed", root, take), () => ItemsCache.Archived(root, take), _ => Refresh(), _ => completedReading.Remove(root));
+        return completedLast.GetValueOrDefault(root, ([], 0));
+    }
+
+    /// <summary>Whether a project's Completed page is still being read (the page says "loading").</summary>
+    private bool CompletedLoading => completedReading.Count > 0;
+
+    /// <summary>Whether the archived items are drawn at all: not while the Completed column is hidden under the status grouping.</summary>
+    private bool ShowsCompleted => !(Opt.GroupBy == "status" && BoardModel.IsHidden(O, BoardModel.ColumnKey(Opt, "Completed")));
+
+    /// <summary>The Completed items shown and there are, summed over the projects, when some are not shown; null when all are.</summary>
+    private (int Shown, int Total)? CompletedMore =>
+        View == "analytics" || completedCounts.Values.All(c => c.Shown >= c.Total) ? null : (completedCounts.Values.Sum(c => c.Shown), completedCounts.Values.Sum(c => c.Total));
+
+    /// <summary>How many cards a board column draws at first, and how many more each "Show more" adds (#wi254 2.16).</summary>
+    private const int CardPage = 100;
+    private readonly Dictionary<(string Root, string Column, string? Swim), int> cardsShown = [];
+
+    private int CardsShown(Project p, BoardColumn col, string? swim) => cardsShown.GetValueOrDefault((p.Root, col.Key, swim), CardPage);
+
+    private void ShowMoreCards(Project p, BoardColumn col, string? swim)
+    {
+        cardsShown[(p.Root, col.Key, swim)] = CardsShown(p, col, swim) + CardPage;
+        StateHasChanged();
+    }
+
+    private void ShowMoreCompleted()
+    {
+        completedShown += CompletedPage;
+        Load();
+        StateHasChanged();
     }
 
     /// <summary>Whether two reads hold the same: items by instance (the cache keeps an unchanged item's), the rest by value. <paramref name="drops"/>: items a drop showed ahead of its write.</summary>
@@ -396,7 +461,7 @@ public partial class BoardPage
     private static HashSet<int> FailingTests(IReadOnlyList<WorkItem> items)
     {
         if (!items.Any(i => i.Tests is { Count: > 0 })) return [];
-        HashSet<(string, string)> failed = [.. TestResultsCache.Get().Results.Where(r => r.Outcome == "failed").Select(r => (r.Suite, r.Test))];
+        HashSet<(string, string)> failed = [.. TestResultsCache.Known().Results.Where(r => r.Outcome == "failed").Select(r => (r.Suite, r.Test))];   // as last read: the scan and the parse run on the pool (#wi247 1.41)
         return [.. items.Where(i => i.Tests is { Count: > 0 } links && links.Any(t => failed.Contains((t.Suite, t.Test)))).Select(i => i.Id)];
     }
 
@@ -458,7 +523,32 @@ public partial class BoardPage
 
     // ── Analytics view: the Analytics component charts the active project's items (after the contributor, agent and period filters) ──
     private IReadOnlyList<WorkItem> AnalyticsItems => Active is { } p ? BoardModel.Filtered(p.Items, O, Today, p.Features) : [];
-    private IReadOnlyList<WorkItemEvent> AnalyticsEvents(int id) => Active is { } p ? Workspace.In(p.Root, () => ItemsCache.Events(id)) : [];
+    /// <summary>
+    /// The worklog of an item the charts replay, with no read on the window's thread (#wi254 2.19: they come from the index database or the files): the ones held, by item instance (an item that
+    /// changed is a new instance); the others are read on the pool, all at once, and the charts are worked out again when they are in.
+    /// </summary>
+    private IReadOnlyList<WorkItemEvent> AnalyticsEvents(int id)
+    {
+        if (Active is not { } p) return [];
+        if (eventsRoot != p.Root || !ReferenceEquals(eventsItems, p.Items))
+        {
+            if (eventsRoot != p.Root) eventsHeld.Clear();
+            HashSet<WorkItem> now = new(p.Items, ReferenceEqualityComparer.Instance);
+            foreach (WorkItem gone in eventsHeld.Keys.Where(k => !now.Contains(k)).ToList()) eventsHeld.Remove(gone);
+            (eventsRoot, eventsItems, eventsById) = (p.Root, p.Items, p.Items.GroupBy(i => i.Id).ToDictionary(g => g.Key, g => g.First()));
+            List<WorkItem> missing = [.. p.Items.Where(i => !eventsHeld.ContainsKey(i))];
+            if (missing.Count > 0)
+                ReadOnPoolOnce(("analytics", p.Root, p.Items), () => missing.Select(i => (Item: i, Events: ItemsCache.Events(i.Id))).ToList(),
+                    read => { foreach ((WorkItem item, IReadOnlyList<WorkItemEvent> events) in read) eventsHeld[item] = events; analyticsVersion++; });
+        }
+        return eventsById.GetValueOrDefault(id) is { } held && eventsHeld.TryGetValue(held, out IReadOnlyList<WorkItemEvent>? events) ? events : [];
+    }
+
+    private string? eventsRoot;
+    private IReadOnlyList<WorkItem>? eventsItems;
+    private Dictionary<int, WorkItem> eventsById = [];
+    private readonly Dictionary<WorkItem, IReadOnlyList<WorkItemEvent>> eventsHeld = new(ReferenceEqualityComparer.Instance);
+    private int analyticsVersion;   // the charts are worked out again when the worklogs they replay came in
     private void SetCharts(IReadOnlyList<ChartSpec> charts) => Set(O with { Charts = charts });
 
     // ── List view: a Radzen DataGrid over the projects' columns ──
@@ -759,12 +849,13 @@ public partial class BoardPage
     private void OnLocation(object? sender, Microsoft.AspNetCore.Components.Routing.LocationChangedEventArgs e) => Popups.Examine(null);   // navigating away lets go
 
     /// <summary>The agent chip on a card or row: the user has looked, so the item and its agent subtasks stop being flagged.</summary>
-    private void ReviewItem(Project p, WorkItem it)
+    private async Task ReviewItem(Project p, WorkItem it)
     {
-        Workspace.In(p.Root, () =>
+        await Workspace.Writer(p.Root).Do("MarkReviewed", () =>   // the project's writer, on the pool: each write takes the folder's lock (#wi247 1.39)
         {
             if (it.AgentUnreviewed) WorkItemsApi.MarkReviewed(it.Id);
             foreach (Subtask s in it.Subtasks.Where(s => s.Agent is not null)) WorkItemsApi.MarkSubtaskReviewed(it.Id, s.Number);
+            return (true, "");
         });
         Workspace.Notify();
         Popups.Saved();
@@ -795,22 +886,22 @@ public partial class BoardPage
             if (!await Popups.Confirm("Complete and archive?",
                 $"#wi{it.Id} {it.Title} will be archived with the OpenSpec CLI and its delta specs merged into openspec/specs. This can't be undone from the board.",
                 yes: "Archive")) return false;
-            return Run(await Popups.Busy($"Archiving #wi{it.Id} with the OpenSpec CLI…", () => Workspace.In(p.Root, () => WorkItemsApi.SetStatus(it.Id, status))), Wi(it));
+            return await RunBusy($"Archiving #wi{it.Id} with the OpenSpec CLI…", () => WorkItemsApi.SetStatus(it.Id, status), Wi(it), root: p.Root);
         }
         // A pill (not a drop, which shows its own move in Land) shows the new status before the write; the write and the refresh run on the thread pool.
-        return await Write(() => Workspace.In(p.Root, () => WorkItemsApi.SetStatus(it.Id, status)),
+        return await Write(p.Root, () => WorkItemsApi.SetStatus(it.Id, status),
             status != it.Status ? () => ShowItems(p, [it with { Status = status, Modified = Ui.Now(Time) }]) : null, Wi(it));
     }
 
     private static string Wi(WorkItem it) => "#wi" + it.Id;
 
     /// <summary>The list's label pill: the new value is shown first, the write follows on the thread pool.</summary>
-    private Task<bool> SetLabel(Project p, WorkItem it, string label) => RunInBackground(() => Workspace.In(p.Root, () => WorkItemsApi.SetLabel(it.Id, label)),
-        (it.Label ?? "") != label ? () => ShowItems(p, [it with { Label = label == "" ? null : label, Modified = Ui.Now(Time) }]) : null, Wi(it));
+    private Task<bool> SetLabel(Project p, WorkItem it, string label) => RunInBackground(() => WorkItemsApi.SetLabel(it.Id, label),
+        (it.Label ?? "") != label ? () => ShowItems(p, [it with { Label = label == "" ? null : label, Modified = Ui.Now(Time) }]) : null, Wi(it), root: p.Root);
 
     /// <summary>The list's priority pill, as <see cref="SetLabel"/>.</summary>
-    private Task<bool> SetPriority(Project p, WorkItem it, string priority) => RunInBackground(() => Workspace.In(p.Root, () => WorkItemsApi.SetPriority(it.Id, priority)),
-        priority != it.Priority ? () => ShowItems(p, [it with { Priority = priority, Modified = Ui.Now(Time) }]) : null, Wi(it));
+    private Task<bool> SetPriority(Project p, WorkItem it, string priority) => RunInBackground(() => WorkItemsApi.SetPriority(it.Id, priority),
+        priority != it.Priority ? () => ShowItems(p, [it with { Priority = priority, Modified = Ui.Now(Time) }]) : null, Wi(it), root: p.Root);
 
     /// <summary>Puts the items into what the page read and draws, before the write that makes them so; <see cref="Load"/> finds them written, or shows what is there.</summary>
     private void ShowItems(Project p, IReadOnlyList<WorkItem> items)
@@ -820,11 +911,11 @@ public partial class BoardPage
         Reproject();
     }
 
-    /// <summary>One write of the page: on the thread pool, one at a time. A write inside a drop notes the store version it produced, to tell what moved the store after it from itself.</summary>
-    private async Task<bool> Write(Func<(bool Success, string Message)> command, Action? show = null, string? target = null, [System.Runtime.CompilerServices.CallerArgumentExpression(nameof(command))] string? what = null, [System.Runtime.CompilerServices.CallerMemberName] string? member = null)
+    /// <summary>One write of the page, in the project's board writer (<paramref name="root"/>): on the thread pool, one at a time. A write inside a drop notes the store version it produced, to tell what moved the store after it from itself.</summary>
+    private async Task<bool> Write(string root, Func<(bool Success, string Message)> command, Action? show = null, string? target = null, [System.Runtime.CompilerServices.CallerArgumentExpression(nameof(command))] string? what = null, [System.Runtime.CompilerServices.CallerMemberName] string? member = null)
     {
-        if (landing == 0) return await RunInBackground(command, show, target, what, member);
-        (bool ok, string message) = await Workspace.DoLater(command, () => { landedAt = OpenSpecStore.OpenSpecStoreApi.TotalVersion; NoteOwnWrite(); });
+        if (landing == 0) return await RunInBackground(command, show, target, what, member, root);
+        (bool ok, string message) = await Workspace.Writer(root).Do(ActionOf(what, member) ?? "command", command, () => { landedAt = OpenSpecStore.OpenSpecStoreApi.TotalVersion; NoteOwnWrite(); });
         if (ok) { LogAction(ActionOf(what, member), target); Popups.Saved(); } else Popups.Toast(message, ToastKind.Warning);
         return ok;
     }
@@ -1083,10 +1174,10 @@ public partial class BoardPage
     {
         switch (field)
         {
-            case "feature": return await Write(() => Workspace.In(p.Root, () => WorkItemsApi.MoveFeature(it.Id, value == BoardModel.Unassigned ? null : value)), target: Wi(it));
-            case "label": return await Write(() => Workspace.In(p.Root, () => WorkItemsApi.SetLabel(it.Id, value == BoardModel.Unassigned ? null : value)), target: Wi(it));
-            case "contributor": return await Write(() => Workspace.In(p.Root, () => WorkItemsApi.SetContributors(it.Id, it.Contributors.Where(x => x != from).Append(value).Where(x => x != BoardModel.Unassigned))), target: Wi(it));
-            case "priority": return await Write(() => Workspace.In(p.Root, () => WorkItemsApi.SetPriority(it.Id, value)), target: Wi(it));
+            case "feature": return await Write(p.Root, () => WorkItemsApi.MoveFeature(it.Id, value == BoardModel.Unassigned ? null : value), target: Wi(it));
+            case "label": return await Write(p.Root, () => WorkItemsApi.SetLabel(it.Id, value == BoardModel.Unassigned ? null : value), target: Wi(it));
+            case "contributor": return await Write(p.Root, () => WorkItemsApi.SetContributors(it.Id, it.Contributors.Where(x => x != from).Append(value).Where(x => x != BoardModel.Unassigned)), target: Wi(it));
+            case "priority": return await Write(p.Root, () => WorkItemsApi.SetPriority(it.Id, value), target: Wi(it));
             case "due" or "started":
                 Popups.Toast("A due or start period can't be set by dropping; change the date on the work item", ToastKind.Info);
                 return false;
@@ -1110,7 +1201,7 @@ public partial class BoardPage
             if (BoardModel.MergeOf(O, columnKey) is not null) { Popups.Toast($"{p.Name} has no status of \"{columnKey}\"", ToastKind.Info); return null; }
             // statuses are per project: the column is another project's, so the move asks to add it to this one
             if (!await Popups.Confirm($"Add {columnKey} to {p.Name}?", $"{p.Name} has no \"{columnKey}\" status. It is added to its openspec/config.yaml, then the work item moves there.", yes: "Add")) return null;
-            (bool ok, string message) = Workspace.In(p.Root, () => WorkItemsApi.AddStatus(columnKey, beforeCompleted: true));
+            (bool ok, string message) = await Workspace.Writer(p.Root).Do("AddStatus", () => WorkItemsApi.AddStatus(columnKey, beforeCompleted: true));
             if (!ok) { Popups.Toast(message, ToastKind.Warning); return null; }
             LogAction("AddStatus", columnKey);
             return columnKey;
@@ -1134,7 +1225,7 @@ public partial class BoardPage
         }
         string[]? feature = Opt.GroupBy == "feature" && !string.IsNullOrEmpty(columnKey) ? [columnKey] : null;
         string[]? who = Opt.GroupBy == "contributor" && !string.IsNullOrEmpty(columnKey) ? [columnKey] : null;
-        (bool ok, string message, int id) = Workspace.CreateItem(status, feature, who, p?.Root);
+        (bool ok, string message, int id) = await Workspace.CreateItem(status, feature, who, p?.Root);
         if (!ok) { Popups.Toast(message, ToastKind.Warning); return; }
         LogAction("CreateItem", $"#wi{id}");
         Popups.Toast($"Created #wi{id}", ToastKind.Success);
@@ -1153,7 +1244,7 @@ public partial class BoardPage
     private async Task DeleteFeature(Project p, Feature f)
     {
         string where = f.Custom ? "It is removed from openspec/config.yaml." : $"Its spec folder openspec/specs/{f.Path} is deleted (git can bring it back).";
-        IReadOnlyList<int> owners = Workspace.In(p.Root, () => WorkItemsApi.FeatureSpecOwners(f.Path));
+        IReadOnlyList<int> owners = await Task.Run(() => Workspace.In(p.Root, () => WorkItemsApi.FeatureSpecOwners(f.Path)));   // on the pool: it lists every open item's specs folder (#wi254 C3)
         string specs = owners.Count switch
         {
             0 => "",
@@ -1161,7 +1252,7 @@ public partial class BoardPage
             _ => $" {string.Join(", ", owners.Take(owners.Count - 1).Select(i => $"#wi{i}"))} and #wi{owners[^1]} still describe it in their specs; those spec files are deleted too.",
         };
         if (!await Popups.Confirm($"Delete {f.Name}?", $"{Moving(Linked(p, f.Path))} {where}{specs}", yes: "Delete")) return;
-        Run(Workspace.In(p.Root, () => WorkItemsApi.DeleteFeature(f.Path)));
+        await RunInBackground(() => WorkItemsApi.DeleteFeature(f.Path), root: p.Root);
     }
 
     /// <summary>Whether a status column or group has a status of its own to rename or delete: for a project, that project's; null (the shared header row of several projects) any open project's.</summary>
@@ -1182,10 +1273,10 @@ public partial class BoardPage
     private async Task DeleteStatus(Project? p, string status)
     {
         if (await OwnerOf(p, status, $"Remove {status} from…") is not Project target) return;
-        int n = Workspace.In(target.Root, () => WorkItemsApi.CountWithStatus(status));
+        int n = Workspace.In(target.Root, () => ItemsCache.Snapshot().Items.Count(w => w.Status == status));   // the published board: no pass on the window's thread (#wi254 C3)
         string first = target.Statuses.First(s => s != status && s != "Completed");
         if (!await Popups.ConfirmRemoveStatus(status, n, first)) return;
-        Run(Workspace.In(target.Root, () => WorkItemsApi.RemoveStatus(status)));
+        await RunInBackground(() => WorkItemsApi.RemoveStatus(status), root: target.Root);
     }
 
     /// <summary>
@@ -1210,8 +1301,8 @@ public partial class BoardPage
         List<string> refused = [], done = [];
         foreach (Project t in targets)
         {
-            (bool ok, string message) = Workspace.In(t.Root, () => WorkItemsApi.RenameStatus(status, name));
-            if (ok) { Workspace.Do((true, message)); LogAction("RenameStatus", $"{status} -> {name}"); done.Add(t.Root); }
+            (bool ok, string message) = await Workspace.Writer(t.Root).Do("RenameStatus", () => WorkItemsApi.RenameStatus(status, name));
+            if (ok) { Workspace.Notify(); LogAction("RenameStatus", $"{status} -> {name}"); done.Add(t.Root); }
             else refused.Add(targets.Count > 1 ? $"{t.Name}: {message}" : message);
         }
         if (done.Count > 0) Popups.Saved();
@@ -1222,8 +1313,8 @@ public partial class BoardPage
     private async Task RenameFeature(Project p, Feature f)
     {
         if (await Popups.Prompt($"Rename {f.Name}", f.Name, "Rename", f.Name) is not string name || name.Trim() == f.Name) return;
-        (bool ok, string message, string? newPath) = Workspace.In(p.Root, () => WorkItemsApi.RenameFeature(f.Path, name));
-        if (!Run((ok, message)) || newPath is null) return;
+        string? newPath = null;
+        if (!await RunInBackground(() => { (bool renamed, string why, newPath) = WorkItemsApi.RenameFeature(f.Path, name); return (renamed, why); }, what: "WorkItemsApi.RenameFeature(", root: p.Root) || newPath is null) return;
         string oldKey = BoardModel.FeatureKey(f.Path), newKey = BoardModel.FeatureKey(newPath);   // the column keeps its place and its hidden state
         Set(O with { Order = O.Order?.Select(k => k == oldKey ? newKey : k).ToList(), Hidden = O.Hidden?.Select(k => k == oldKey ? newKey : k).ToList() });
     }
@@ -1259,8 +1350,7 @@ public partial class BoardPage
     private async Task AddFeature(Project p)
     {
         if (await AskName(p, "feature", FeatureSuggestions(p), "e.g. Exports", "Create") is not string name) return;
-        (bool ok, string message, Feature? _) = Workspace.In(p.Root, () => FeaturesApi.CreateFeature(FeaturesApi.Ungrouped, name));
-        Run((ok, message));
+        await RunInBackground(() => { (bool made, string why, Feature? _) = FeaturesApi.CreateFeature(FeaturesApi.Ungrouped, name); return (made, why); }, what: "FeaturesApi.CreateFeature(", root: p.Root);
     }
 
     /// <summary>The value of the "All projects" choice: a "*" cannot be in a folder path, so it is never a project's root.</summary>
@@ -1285,8 +1375,8 @@ public partial class BoardPage
         int added = 0;
         foreach (Project t in targets)
         {
-            (bool ok, string message) = Workspace.In(t.Root, () => WorkItemsApi.AddStatus(name, beforeCompleted: true));
-            if (ok) { Workspace.Do((true, message)); LogAction("AddStatus", name); added++; }
+            (bool ok, string message) = await Workspace.Writer(t.Root).Do("AddStatus", () => WorkItemsApi.AddStatus(name, beforeCompleted: true));
+            if (ok) { Workspace.Notify(); LogAction("AddStatus", name); added++; }
             else refused.Add(targets.Count > 1 ? $"{t.Name}: {message}" : message);
         }
         if (added > 0) Popups.Saved();
@@ -1301,24 +1391,34 @@ public partial class BoardPage
         List<(string, string)> choices = Workspace.In(root, () => ids.Select(i => (i.ToString(), $"#wi{i} {ItemsCache.Get(i)?.Title}")).ToList());
         string? into = await Popups.Choose("Merge into…", "The item you pick keeps its title and description; the others' descriptions become notes on it.", choices);
         if (into is null) return;
-        (bool ok, string message, int id) = Workspace.In(root, () => WorkItemsApi.Merge(ids, int.Parse(into)));
+        int id = 0, keep = int.Parse(into);
+        // the project's writer, on the pool, not the window's thread: the merge writes notes, each numbered under the shared id lock (#wi247 hang: the window greyed out)
+        (bool ok, string message) = await Workspace.Writer(root).Do("Merge", () =>
+        {
+            (bool merged, string why, int intoId) = WorkItemsApi.Merge(ids, keep);
+            id = intoId;
+            return (merged, why);
+        });
         if (!ok) { Popups.Toast(message, ToastKind.Warning); return; }
         selected.Clear();
         Workspace.Notify();
         LogAction("Merge", $"{string.Join(' ', ids.Where(i => i != id).Select(i => $"#wi{i}"))} into #wi{id}");
         Popups.Toast($"Merged into #wi{id}", ToastKind.Success);
+        if (message.Length > 0) Popups.Toast(message, ToastKind.Warning);   // the item was made, but an old folder is left beside it (#wi247 1.50)
     }
 
-    private void HideSelected()
+    private async Task HideSelected()
     {
         // hiding is the owner's, on every computer: the item's own flag and a hidden event (WorkItemsApi.Hide), not this computer's settings
         List<string> ids = [];
-        foreach (IGrouping<string, (string Root, int Id)> project in selected.GroupBy(s => s.Root).ToList())
-        {
-            IReadOnlyList<int> done = Workspace.In(project.Key, () => (IReadOnlyList<int>)[.. project.Select(s => s.Id).Where(id => WorkItemsApi.Hide(id).Success)]);
-            ids.AddRange(done.Select(id => "#wi" + id));
-        }
+        List<IGrouping<string, (string Root, int Id)>> projectsOf = [.. selected.GroupBy(s => s.Root)];
         selected.Clear();
+        await Task.WhenAll(projectsOf.Select(project => Workspace.Writer(project.Key).Do("Hide", () =>   // each project's writer, on the pool: each write takes the folder's lock (#wi247 1.39)
+        {
+            IReadOnlyList<int> done = [.. project.Select(s => s.Id).Where(id => WorkItemsApi.Hide(id).Success)];
+            lock (ids) ids.AddRange(done.Select(id => "#wi" + id));
+            return (true, "");
+        })));
         if (ids.Count > 0) { LogAction("Hide", string.Join(' ', ids)); Workspace.Notify(); }
     }
 

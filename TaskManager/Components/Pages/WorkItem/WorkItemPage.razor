@@ -32,7 +32,7 @@
                @onchange="e => SetTitle((string)e.Value!)" />
         @if (item.Hidden)
         {
-            <button class="btn ghost hide-item" title="Shows it on the board again" @onclick="() => Run(WorkItemsApi.Unhide(item.Id))">Restore</button>
+            <button class="btn ghost hide-item" title="Shows it on the board again" @onclick="() => RunInBackground(() => WorkItemsApi.Unhide(Id))">Restore</button>
         }
         @if (!Detached)
         {
@@ -56,7 +56,7 @@
                 }
                 else
                 {
-                    <span class="chip x @(IsAgent(p) ? "agent-contrib" : null)" title="Remove" @onclick="() => Run(WorkItemsApi.SetContributors(item.Id, item.Contributors.Where(x => x != p)))">@p</span>
+                    <span class="chip x @(IsAgent(p) ? "agent-contrib" : null)" title="Remove" @onclick="() => RemoveContributor(p)">@p</span>
                 }
             }
             @if (!string.IsNullOrWhiteSpace(item.AgentBy) && !item.Contributors.Any(IsAgent))
@@ -146,7 +146,7 @@
                         <div class="sub dep waits @(done ? "done" : "blocking-me")" data-sk @onclick="@(() => Nav.NavigateTo($"item/{d.Id}"))">
                             <span class="mono">#wi@(d.Id)</span><span class="s-t">@d.Title</span><span class="tag lbl dep-s" style="--fill:var(@Ui.Band(d.Archived ? "Completed" : d.Status))">@(d.Archived ? "Completed" : d.Status)</span>
                             <button class="ic" aria-label="Remove dependency" title="Remove dependency" @onclick:stopPropagation="true"
-                                    @onclick="() => Run(WorkItemsApi.RemoveDependency(item.Id, d.Id))">×</button>
+                                    @onclick="() => RunInBackground(() => WorkItemsApi.RemoveDependency(Id, d.Id))">×</button>
                         </div>
                     }
                     @if (WaitingOn.Count == 0) { <p class="muted">Nothing.</p> }
@@ -202,7 +202,7 @@
                     @if (item.Plan is null)
                     {
                         <PickerMenu TItem="string" Label="Link a plan" ButtonText="+ link plan" Placeholder="Filter plans…" Items="PlanFiles" Text="f => [f]"
-                                    OnPick="f => Run(WorkItemsApi.SetPlan(item.Id, f))"><ItemTemplate Context="f"><span class="pick-item">@System.IO.Path.GetFileName(f)</span></ItemTemplate></PickerMenu>
+                                    OnPick="f => RunInBackground(() => WorkItemsApi.SetPlan(Id, f))"><ItemTemplate Context="f"><span class="pick-item">@System.IO.Path.GetFileName(f)</span></ItemTemplate></PickerMenu>
                     }
                 </section>
             </div>
@@ -289,21 +289,31 @@
         return [("", "no feature"), .. all.Select(f => (f.Path, all.Count(x => x.Name == f.Name) > 1 ? $"{f.Name} ({f.Group})" : f.Name)), (NewFeature, "+ New feature…")];   // the group only tells two same-named features apart
     }
 
-    /// <summary>Known people not yet contributors. An iterator: nothing is read until the picker is open and lists it.</summary>
+    /// <summary>Known people not yet contributors. An iterator over what the page's pool read brought (<see cref="KnownPeople"/>): opening the picker asks git nothing (#wi247 1.41).</summary>
     private IEnumerable<string> PeopleChoices
     {
         get
         {
-            foreach (string p in GitCache.AllAuthors().Concat(ItemsCache.All().SelectMany(w => w.Contributors)).Append(Workspace.Me)
-                .Select(GitHistoryApi.PersonName).Distinct().Except(item!.Contributors.Select(GitHistoryApi.PersonName))
-                .Order(StringComparer.OrdinalIgnoreCase)) yield return p;
+            foreach (string p in people.Names.Except(item!.Contributors.Select(c => people.Canonical.GetValueOrDefault(c, c))).Order(StringComparer.OrdinalIgnoreCase)) yield return p;
         }
     }
 
-    private bool IsAgent(string person) => string.Equals(person, item?.AgentBy, StringComparison.OrdinalIgnoreCase);
-    private void ReviewItem() => Run(WorkItemsApi.MarkReviewed(Id));
+    private (IReadOnlyList<string> Names, IReadOnlyDictionary<string, string> Canonical) people = ([], new Dictionary<string, string>());
 
-    private void AddContributor(string person) => Run(WorkItemsApi.SetContributors(Id, item!.Contributors.Append(person)));
+    /// <summary>Every commit author, every contributor of the project and me, each under the name git knows the person by, with that name for every contributor's spelling. Asks git: on the pool.</summary>
+    private static (IReadOnlyList<string> Names, IReadOnlyDictionary<string, string> Canonical) KnownPeople(string me)
+    {
+        List<string> contributors = [.. ItemsCache.All().SelectMany(w => w.Contributors).Distinct(StringComparer.Ordinal)];
+        Dictionary<string, string> canonical = contributors.ToDictionary(c => c, GitHistoryApi.PersonName, StringComparer.Ordinal);
+        return ([.. GitCache.AllAuthors().Concat(contributors).Append(me).Select(GitHistoryApi.PersonName).Distinct()], canonical);
+    }
+
+    private bool IsAgent(string person) => string.Equals(person, item?.AgentBy, StringComparison.OrdinalIgnoreCase);
+    private Task ReviewItem() => RunInBackground(() => WorkItemsApi.MarkReviewed(Id));
+
+    private Task AddContributor(string person) { List<string> now = [.. item!.Contributors.Append(person)]; return RunInBackground(() => WorkItemsApi.SetContributors(Id, now)); }
+
+    private Task RemoveContributor(string person) { List<string> now = [.. item!.Contributors.Where(x => x != person)]; return RunInBackground(() => WorkItemsApi.SetContributors(Id, now)); }
 
     protected override object? LoadKey => Id;
     protected override string? LogTarget => $"#wi{Id}";
@@ -312,13 +322,25 @@
     {
         (featureChoices, subGroups, waitingOn, blocking, openBugs) = (null, null, null, null, null);
         if (Workspace.Root is string active && Workspace.IsLoading(active)) { item = null; return; }   // the pool is reading the headers: the page says Loading… and reads nothing; the load's Changed brings it back here
+        bool another = item?.Id != Id;   // the page now shows another item: nothing of the last one stays while this one's files are read
         item = ItemsCache.Get(Id);
         if (item is null) return;
-        description = WorkItemsApi.GetDescription(Id);
-        notes = NotesCache.ForWorkItem(Id).OrderByDescending(n => n.Created).ThenByDescending(n => n.Id).ToList();
-        related = RelatedTo(item, description, notes, ItemRoot);
-        (dirty, lastCommit) = TaskManager.Components.Pages.BoardModel.LastCommit(item);   // read here, with the item: in markup it walked openspec/changes on every render
+        if (another) { description = ""; notes = []; related = []; openBugs = null; (dirty, lastCommit) = (false, null); }
         subSel.IntersectWith(item.Subtasks.Select(s => s.Number));
+        // The description, the notes and what they name are files: read on the pool (#wi247 1.40), the page shows its header and subtasks meanwhile (the last read stays until the new one is in).
+        // So are the last commit, the uncommitted mark and the people the contributor picker offers: git (#wi247 1.41).
+        WorkItem read = item;
+        string? root = ItemRoot;
+        string me = Workspace.Me;
+        string? openRoot = Workspace.Root;
+        SettingsStore settings = Settings;
+        ReadOnPool(() =>
+        {
+            string text = WorkItemsApi.GetDescription(Id);
+            List<Note> all = NotesCache.ForWorkItem(Id).OrderByDescending(n => n.Created).ThenByDescending(n => n.Id).ToList();
+            (bool uncommitted, CommitInfo? last) = TaskManager.Components.Pages.BoardModel.LastCommit(read);
+            return (text, all, RelatedTo(read, text, all, root), uncommitted, last, KnownPeople(me), ListPlans(openRoot, openRoot is null ? null : settings.PlansDir(openRoot)));   // the plans folder may come from config.yaml: read here too
+        }, r => { (description, notes, related, dirty, lastCommit, people, plans) = r; openBugs = null; });
     }
 
     private async Task SetStatus(string status)
@@ -327,7 +349,7 @@
         {
             if (!await Popups.Confirm("Complete and archive?",
                 $"#wi{item.Id} will be archived with the OpenSpec CLI and its delta specs merged into openspec/specs.", yes: "Archive")) return;
-            Run(await Popups.Busy($"Archiving #wi{item.Id} with the OpenSpec CLI…", () => WorkItemsApi.SetStatus(Id, status)));
+            await RunBusy($"Archiving #wi{item.Id} with the OpenSpec CLI…", () => WorkItemsApi.SetStatus(Id, status));
             return;
         }
         DateOnly today = Ui.Today(Time);
@@ -371,28 +393,26 @@
         }
         // the board's "+ feature" dialog; the new feature then goes on this item
         if (await Popups.Prompt("New feature", "e.g. Exports", "Create") is not string name) { featureKey++; return; }
-        (bool ok, string message, Features.PublicDTOs.Feature? created) = Features.FeaturesApi.CreateFeature(Features.FeaturesApi.Ungrouped, name);
-        if (ok && created is not null) Run(WorkItemsApi.MoveFeature(Id, created.Path));
+        Features.PublicDTOs.Feature? created = null;
+        (bool ok, string message) = await InWriter("CreateFeature", () => { (bool made, string why, created) = Features.FeaturesApi.CreateFeature(Features.FeaturesApi.Ungrouped, name); return (made, why); });
+        if (ok && created is not null) { string newPath = created.Path; await RunInBackground(() => WorkItemsApi.MoveFeature(Id, newPath)); }
         else Popups.Toast(message, ToastKind.Warning);
         featureKey++;
     }
 
-    private void SetDates((DateOnly? Start, DateOnly? End) r)
-    {
-        Run(WorkItemsApi.SetDates(Id, r.Start, r.End));
-    }
+    private Task SetDates((DateOnly? Start, DateOnly? End) r) => RunInBackground(() => WorkItemsApi.SetDates(Id, r.Start, r.End));
 
-    /// <summary>Markdown files in the repository's plans folder (repo-relative, newest first), offered by "+ link plan".</summary>
-    private IEnumerable<string> PlanFiles   // an iterator: the folder is read when the picker is open and lists it, not on every render
+    /// <summary>Markdown files in the repository's plans folder (repo-relative, newest first), offered by "+ link plan": listed by the page's pool read (#wi247 1.41: the picker listed the folder on the window's thread).</summary>
+    private IReadOnlyList<string> PlanFiles => plans;
+
+    private IReadOnlyList<string> plans = [];
+
+    private static IReadOnlyList<string> ListPlans(string? root, string? plansDir)
     {
-        get
-        {
-            if (Workspace.Root is not string root) yield break;
-            string dir = Path.Combine(root, Settings.PlansDir(root).Replace('/', Path.DirectorySeparatorChar));
-            if (!Directory.Exists(dir)) yield break;
-            foreach (string f in Directory.EnumerateFiles(dir, "*.md", SearchOption.AllDirectories).OrderByDescending(File.GetLastWriteTime).ToList())
-                yield return Path.GetRelativePath(root, f).Replace('\\', '/');
-        }
+        if (root is null || plansDir is null) return [];
+        string dir = Path.Combine(root, plansDir.Replace('/', Path.DirectorySeparatorChar));
+        if (!Directory.Exists(dir)) return [];
+        return [.. Directory.EnumerateFiles(dir, "*.md", SearchOption.AllDirectories).OrderByDescending(File.GetLastWriteTime).Select(f => Path.GetRelativePath(root, f).Replace('\\', '/'))];
     }
 
     // The rail of the linked tasks view drops below the main list in a narrow window; nothing is minimised there.
@@ -424,7 +444,7 @@
 
     /// <summary>An unresolved bug as a subtask row: marked Bug, its box resolves it, its text and its #nN link open the note in the worklog.</summary>
     private RenderFragment BugRow(Note b) => @<div @key="@("bug" + b.Id)" class="sub bug" data-sk data-bug="@b.Id">
-        <input type="checkbox" checked="@false" @onchange="() => Run(NotesApi.SetResolved(b.Id, true))" aria-label="Resolved" title="Tick when the bug is fixed" />
+        <input type="checkbox" checked="@false" @onchange="() => RunInBackground(() => NotesApi.SetResolved(b.Id, true))" aria-label="Resolved" title="Tick when the bug is fixed" />
         <span class="bug-mark">Bug</span>
         <span class="s-t" title="Open the note in the worklog" @onclick="() => OpenNote(b.Id)">@BugText(b)</span>
         <button type="button" class="sub-from mono" title="Open the note in the worklog" @onclick="() => OpenNote(b.Id)">#n@(b.Id)</button>
@@ -445,7 +465,7 @@
             <span class="s-t" title="Click to edit · Shift-click to select, then make it a work item" @onclick="e => SubClick(e, s)">@ShownText(s)</span>
             @if (NoteOf(s) is int from) { <button type="button" class="sub-from" title="Open the note in the worklog" @onclick="() => OpenNote(from)">from #n@(from)</button> }
         }
-        @if (s.Agent is not null) { <AgentChip By="@s.Agent" OnReview="() => Run(WorkItemsApi.MarkSubtaskReviewed(item!.Id, s.Number))" /> }
+        @if (s.Agent is not null) { <AgentChip By="@s.Agent" OnReview="() => RunInBackground(() => WorkItemsApi.MarkSubtaskReviewed(Id, s.Number))" /> }
         <span class="mono">@s.Number</span>
     </div>;
 
@@ -494,28 +514,27 @@
     private void SubKey(KeyboardEventArgs e)
     {
         if (e.Key is not ("Enter" or "Escape") || editingSub is not string number || item?.Subtasks.FirstOrDefault(x => x.Number == number) is not Subtask s) return;
-        if (e.Key == "Enter") SaveSub(s);
+        if (e.Key == "Enter") _ = SaveSub(s);
         else editingSub = null;
         StateHasChanged();
     }
 
     /// <summary>Saves on Enter or blur; an unchanged text writes nothing. Blank text is refused with a message.</summary>
-    private void SaveSub(Subtask s)
+    private Task SaveSub(Subtask s)
     {
-        if (editingSub != s.Number) return;   // already saved by Enter, or cancelled by Esc
+        if (editingSub != s.Number) return Task.CompletedTask;   // already saved by Enter, or cancelled by Esc
         editingSub = null;
-        if (subText.Trim() != s.Text) Run(WorkItemsApi.SetSubtaskText(Id, s.Number, subText));
+        string text = subText;
+        return text.Trim() != s.Text ? RunInBackground(() => WorkItemsApi.SetSubtaskText(Id, s.Number, text)) : Task.CompletedTask;
     }
 
     // "#wi12", "wi12" or "12" names another work item: wait on it instead of adding a subtask line.
-    private void AddSubtask()
+    private Task AddSubtask()
     {
-        if (OpenSpecStoreApi.ParseItemReference(newSubtask, bareNumber: true) is int dependency)
-        {
-            LinkDependency(dependency);
-        }
-        else Run(WorkItemsApi.AddSubtask(Id, newSubtask));
+        string text = newSubtask;
         newSubtask = "";
+        if (OpenSpecStoreApi.ParseItemReference(text, bareNumber: true) is int dependency) return LinkDependency(dependency);
+        return RunInBackground(() => WorkItemsApi.AddSubtask(Id, text));
     }
 
     /// <summary>Active work items this one could wait on: not itself, not already waited on, and not one that waits on this (a loop).</summary>
@@ -528,36 +547,38 @@
         }
     }
 
-    private void LinkDependency(int dep)
+    private async Task LinkDependency(int dep)
     {
-        (bool ok, string message) = WorkItemsApi.AddDependency(Id, dep);
-        Run((ok, message));
+        bool ok = await RunInBackground(() => WorkItemsApi.AddDependency(Id, dep));
         if (ok) Popups.Toast(ItemsCache.Get(dep) is { } d && WorkItemsApi.IsResolved(d)
             ? $"Linked #wi{dep} — it's already {(d.Archived ? "Completed" : d.Status)}, so it doesn't block this item"
             : $"Waiting on #wi{dep} — this item is Blocked until it's in review or done", ToastKind.Success);
     }
 
-    private void MoveSubtasks()
+    // a new item's number waits for the id lock other processes share: on the pool (#wi247 1.39)
+    private async Task MoveSubtasks()
     {
-        (bool ok, string message, int newId) = WorkItemsApi.MoveSubtasksToNew(Id, subSel.ToList());
+        List<string> numbers = [.. subSel];
         subSel.Clear();
-        Run((ok, message));
-        if (ok) Popups.Toast($"Moved into #wi{newId}", ToastKind.Success);
+        int newId = 0;
+        if (await RunInBackground(() => { (bool ok, string message, newId) = WorkItemsApi.MoveSubtasksToNew(Id, numbers); return (ok, message); }, what: "WorkItemsApi.MoveSubtasksToNew("))
+            Popups.Toast($"Moved into #wi{newId}", ToastKind.Success);
     }
 
-    private void MoveSubtasksAsDependency()
+    private async Task MoveSubtasksAsDependency()
     {
-        (bool ok, string message, int newId) = WorkItemsApi.MoveSubtasksToDependency(Id, subSel.ToList());
+        List<string> numbers = [.. subSel];
         subSel.Clear();
-        Run((ok, message));
-        if (ok) Popups.Toast($"#wi{newId} created — this item is now blocked on it", ToastKind.Success);
+        int newId = 0;
+        if (await RunInBackground(() => { (bool ok, string message, newId) = WorkItemsApi.MoveSubtasksToDependency(Id, numbers); return (ok, message); }, what: "WorkItemsApi.MoveSubtasksToDependency("))
+            Popups.Toast($"#wi{newId} created — this item is now blocked on it", ToastKind.Success);
     }
 
     /// <summary>Items this one is waiting on before it can leave Blocked.</summary>
     private IReadOnlyList<WorkItem>? waitingOn, blocking;
-    private IReadOnlyList<WorkItem> WaitingOn => item is null ? [] : waitingOn ??= (item.DependsOn ?? []).Select(WorkItemsApi.Get).OfType<WorkItem>().ToList();
+    private IReadOnlyList<WorkItem> WaitingOn => item is null ? [] : waitingOn ??= (item.DependsOn ?? []).Select(ItemsCache.GetOrHead).OfType<WorkItem>().ToList();   // from the index: the render reads no change folder (#wi247 1.42)
     /// <summary>Items whose x-rtm.dependsOn names this one.</summary>
-    private IReadOnlyList<WorkItem> Blocking => item is null ? [] : blocking ??= WorkItemsApi.GetBlocking(item.Id);
+    private IReadOnlyList<WorkItem> Blocking => item is null ? [] : blocking ??= [.. ItemsCache.All(includeHidden: true).Concat(ItemsCache.Board().Archived).Where(w => (w.DependsOn ?? []).Contains(item.Id))];   // WorkItemsApi.GetBlocking's rule, over the index
 
     // ── Related: what belongs to the item, the fourth column of the linked tasks view ──
 
@@ -565,10 +586,11 @@
     /// <summary>Stored = a link the item keeps itself (its plan, x-rtm.docs), which can be unlinked here; the rest is found in its text and notes.</summary>
     private sealed record Rel(string Kind, string Name, string Target, bool Stored = false, int? From = null);   // From: the item a merge brought the note that names it from
 
-    private void Unlink(Rel r)
+    private Task Unlink(Rel r)
     {
-        if (item is null) return;
-        Run(r.Kind == "plan" ? WorkItemsApi.SetPlan(item.Id, null) : WorkItemsApi.SetLinkedDocs(item.Id, (item.Docs ?? []).Where(d => !string.Equals(d, r.Target, StringComparison.OrdinalIgnoreCase))));
+        if (item is null) return Task.CompletedTask;
+        List<string> docs = [.. (item.Docs ?? []).Where(d => !string.Equals(d, r.Target, StringComparison.OrdinalIgnoreCase))];
+        return RunInBackground(() => r.Kind == "plan" ? WorkItemsApi.SetPlan(Id, null) : WorkItemsApi.SetLinkedDocs(Id, docs));
     }
 
     private IReadOnlyList<Rel> related = [];

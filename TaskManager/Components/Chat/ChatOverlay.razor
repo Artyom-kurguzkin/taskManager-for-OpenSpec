@@ -3,9 +3,9 @@
 @implements IDisposable
 @inject ChatSession Chat
 @inject ChatStore Store
-@inject Workspace Workspace
 @inject SettingsStore Settings
 @inject IJSRuntime Js
+@inject UiService Popups
 @* The prompt strip's overlay (#wi247 C6, plan 2.7), drawn over the chat's column as the overlay drawing shows, top to bottom: "select prompts" (a click selects, the context menu
    jumps), a divider (chat.js drags it; its height is kept on this computer), "filters: event type" and the search box (the column behind shows only what matches; nothing selected
    searches every prompt), and "Chats": the project's stored chats, newest first, a click loads one into the column. Esc (chat.js), the close button or a double-click on the strip
@@ -69,6 +69,7 @@
         </section>
         <section class="ov-chats-sec" aria-labelledby="ov-c-h-@id">
             <h3 class="ov-h" id="ov-c-h-@id">Chats</h3>
+            <button type="button" class="chat-back ov-new" title="Ends this chat (it stays in its project's list) and starts an empty one on the project chosen now" @onclick="NewChat">New chat</button>
             @if (chats.Count == 0) { <p class="ov-empty">No stored chats in this project yet.</p> }
             <ul class="ov-chats">
                 @foreach (ChatSummary c in chats)
@@ -91,6 +92,8 @@
 
 @code {
     [Parameter, EditorRequired] public PromptFinder Finder { get; set; } = default!;
+    /// <summary>The chat's project: its stored chats are listed.</summary>
+    [Parameter] public string? Root { get; set; }
 
     private static int next;
     private readonly int id = Interlocked.Increment(ref next);
@@ -115,7 +118,7 @@
     /// <summary>The chats list is read when the overlay opens.</summary>
     protected override void OnParametersSet()
     {
-        if (Finder.Open && !wasOpen) chats = Workspace.Root is { } root ? Store.List(root) : [];
+        if (Finder.Open && !wasOpen) chats = Root is { } root ? Store.List(root) : [];
         wasOpen = Finder.Open;
     }
 
@@ -192,14 +195,24 @@
     private void Pick(ChatSummary c)
     {
         if (c.Id == Chat.Id) Finder.Live();
-        else if (Workspace.Root is { } root && Store.Load(root, c.Id) is { } chat)
+        else if (Root is { } root && Store.Load(root, c.Id) is { } chat)
         {
             IReadOnlyList<ChatSession.Turn> turns;
-            using (OpenSpecStoreApi.InRepo(root)) turns = StoredTurns.From(chat, n => Notes.NotesApi.Get(n)?.IsDecision == true);
+            using (OpenSpecStoreApi.InRepo(root)) turns = StoredTurns.From(chat, n => TaskManager.AppState.NotesCache.Snapshot().Notes.FirstOrDefault(x => x.Id == n)?.IsDecision == true);   // the notes index's snapshot: no notes folder read on the window's thread (#wi254 C3)
             Finder.Load(chat, turns);
         }
         Finder.Open = false;
         Finder.Raise();
+    }
+
+    /// <summary>The owner's New chat: the only way a chat ends. The old one stays in its project's list (a running turn is cancelled and kept); the new one starts on the project chosen now.</summary>
+    private async Task NewChat()
+    {
+        if (Chat.Running && !await Popups.Confirm("Start a new chat?", "A turn is still running. Start a new chat anyway? The running turn is cancelled and kept in this chat.", "New chat")) return;
+        Finder.Live();   // any stored chat shown (of any project) gives way to the new live chat; a project switch never does this
+        Finder.Open = false;
+        Finder.Raise();
+        await Chat.NewChatAsync();
     }
 
     private void BackToLive()

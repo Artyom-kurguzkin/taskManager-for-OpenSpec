@@ -25,6 +25,7 @@ internal static class GitCli
     {
         if (GitHistoryModule.RepoRoot is not string root || !Directory.Exists(root)) return (-1, "", "No repository is open");
         Interlocked.Increment(ref GitHistoryModule.S.Processes);
+        if (GitHistoryModule.S.Runner is { } runner) return runner(args);
         bool noRepo = AnswerWithoutSpawnWhenNoRepository && !HasDotGit(root);
         bool globalName = noRepo && args is ["config", "user.name"];
         if (noRepo && args is ["rev-parse" or "check-ignore" or "log" or "show" or "add" or "commit", ..])

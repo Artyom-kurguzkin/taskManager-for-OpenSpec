@@ -72,7 +72,7 @@ internal static class ReplayFiles
     {
         if (WorkItemsApi.Get(itemId) is not { } item) return false;
         string path = Path.Combine(item.Path, "notes", $"n{nid}.md");
-        return !File.Exists(path) || OpenSpecStoreApi.DeleteFile(path).Success;
+        return !File.Exists(path) || OpenSpecStoreApi.DeleteFile(path).Warned($"Replaying #wi{itemId}: notes/n{nid}.md was not deleted").Success;
     }
 
     internal static ReplayHooks Hooks() => new(Read, Write, Delete);

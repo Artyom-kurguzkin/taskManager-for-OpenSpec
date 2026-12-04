@@ -21,7 +21,7 @@ else
     // static: the list draws its cells as plain buttons with one shared picker (BoardPage) and takes the same colours and options
     public static Func<string, string> ColourOf(string kind) => kind switch { "label" => Ui.LabelColor, "priority" => Ui.PriorityColor, _ => Ui.Band };
     public static IReadOnlyList<(string Value, string Label)> OptionsOf(string kind, IReadOnlyList<string>? statuses = null) =>
-        kind switch { "label" => Ui.LabelOptions, "priority" => Ui.PriorityOptions, _ => (statuses ?? WorkItems.WorkItemsApi.GetStatuses()).Select(s => (s, s)).ToList() };
+        kind switch { "label" => Ui.LabelOptions, "priority" => Ui.PriorityOptions, _ => (statuses ?? TaskManager.AppState.BoardConfigCache.Snapshot().Statuses).Select(s => (s, s)).ToList() };   // the configuration's snapshot: no config.yaml read on the window's thread (#wi254 C3)
     public static string FillOf(string kind, string value) => $"--fill:var({ColourOf(kind)(value)})";
     public static string TextOf(string kind, string value, IReadOnlyList<string>? statuses = null) => OptionsOf(kind, statuses).FirstOrDefault(o => o.Value == value).Label ?? value;
 

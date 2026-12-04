@@ -385,6 +385,7 @@ public sealed class SendingAndKeepingAnswersTests : IDisposable
         await column.InvokeAsync(() => column.FindAll("[role=menu] [role=menuitem]")[0].Click());
 
         string reply = string.Concat(FakeAcpAgent.ReplyChunks("summarise it"));
+        await Until(() => ui.Toasts.Any(t => t.ActionLabel == "Undo"));   // written by the project's writer, on the pool (#wi254 C3)
         Note note;
         using (OpenSpecStoreApi.InRepo(repo.Path)) note = Assert.Single(NotesApi.GetAll(), n => n.WorkItemId == item);
         Assert.Contains(reply.Trim(), note.Body);
@@ -402,7 +403,8 @@ public sealed class SendingAndKeepingAnswersTests : IDisposable
 
         // Undo takes it back
         await column.InvokeAsync(() => ui.Toasts.Single(t => t.ActionLabel == "Undo").OnAction!());
-        using (OpenSpecStoreApi.InRepo(repo.Path)) Assert.Null(NotesApi.Get(note.Id));
+        await Until(() => { using (OpenSpecStoreApi.InRepo(repo.Path)) return NotesApi.Get(note.Id) is null; });
+        await BoardWriter.For(repo.Path).Do("after the undo", () => (true, "")).WaitAsync(Wait);   // the writer runs in order: the undo's whole command (the bubble's link too) is done
         column.Render(p => p.Add(c => c.Turns, chat.Turns));
         Assert.Empty(column.FindAll(".bubble-note"));
 
@@ -410,7 +412,47 @@ public sealed class SendingAndKeepingAnswersTests : IDisposable
         ui.Panes.Navigate(ui.Panes.Active, "board");
         await column.InvokeAsync(() => column.Find(".bubble.reply").Click());
         await column.InvokeAsync(() => column.FindAll("[role=menu] [role=menuitem]")[1].Click());
+        await Until(() => { using (OpenSpecStoreApi.InRepo(repo.Path)) return NotesApi.GetAll().Any(n => n.WorkItemId == examined); });
         using (OpenSpecStoreApi.InRepo(repo.Path)) Assert.True(Assert.Single(NotesApi.GetAll(), n => n.WorkItemId == examined).IsDecision);
+    }
+
+    /// <summary>Waits until <paramref name="done"/> holds, at most <see cref="Wait"/>: a board writer's command lands on the pool, with no render to wait for.</summary>
+    private static async Task Until(Func<bool> done)
+    {
+        System.Diagnostics.Stopwatch waited = System.Diagnostics.Stopwatch.StartNew();
+        while (!done())
+        {
+            Assert.True(waited.Elapsed < Wait, "it did not happen within the wait");
+            await Task.Delay(20);
+        }
+    }
+
+    [Fact(DisplayName = "Turn into note does not wait on the window's thread for the item folder's write lock another process holds; the note is written once it is free")]
+    public async Task TurnIntoNoteDoesNotWaitOnTheWindow()
+    {
+        int item = repo.CreateItem("The item open in the active pane");
+        await using FakeAcpAgent agent = new("reply");
+        await using ChatSession chat = new(agent) { SettingsPath = ChatSettingsFile };
+        await chat.SendAsync("summarise it", repo.Path).WaitAsync(Wait);
+        await using BunitContext ctx = NewContext(chat);
+        UiService ui = ctx.Services.GetRequiredService<UiService>();
+        ui.Panes.Navigate(ui.Panes.Active, $"item/{item}");
+        IRenderedComponent<ChatStream> column = ctx.Render<ChatStream>(p => p.Add(c => c.Turns, chat.Turns).Add(c => c.Root, repo.Path));
+        await column.InvokeAsync(() => column.Find(".bubble.reply").Click());
+        IElement turn = column.FindAll("[role=menu] [role=menuitem]")[0];
+        string folder;
+        using (OpenSpecStoreApi.InRepo(repo.Path)) folder = Path.GetFileName(WorkItems.WorkItemsApi.Get(item)!.Path);
+        string lockFile = OpenSpecStore.FolderLock.PathOf(repo.Path, folder);
+        Directory.CreateDirectory(Path.GetDirectoryName(lockFile)!);
+        FileStream held = new(lockFile, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);   // another process writes in the item's folder
+
+        Task<Task> dispatched = Task.Factory.StartNew(() => column.InvokeAsync(() => turn.Click()), CancellationToken.None, TaskCreationOptions.None, TaskScheduler.Default);
+        bool returned = dispatched.Wait(TimeSpan.FromSeconds(3));
+        held.Dispose();
+        await (await dispatched).WaitAsync(Wait);
+
+        Assert.True(returned, "Turn into note waited for the folder's write lock on the window's thread");
+        await Until(() => { using (OpenSpecStoreApi.InRepo(repo.Path)) return NotesApi.GetAll().Any(n => n.WorkItemId == item); });
     }
 
     // Workspace.Me (who "Turn into note" stamps as the owner) is git's user.name in the open repository, else the system user: it must not depend on what another test opened.
@@ -420,7 +462,7 @@ public sealed class SendingAndKeepingAnswersTests : IDisposable
     [InlineData(2)]
     public void NoRepositoryOpenAtStart(int row)
     {
-        Assert.Null(GitHistory.GitHistoryApi.RepoRoot);
+        Assert.True(GitHistory.GitHistoryApi.RepoRoot is null, $"row {row} found a repository open");
         Assert.Null(GitHistory.GitHistoryApi.UserName());   // so Me is the system user's name: git is not asked in some other test's folder
         GitHistory.GitHistoryApi.Configure(repo.Path);   // what Workspace.Open does; the next row, and every other class, must not see it
     }

@@ -7,7 +7,8 @@ internal sealed class WorkItemsState
     public int GitEpoch;
     public Func<(string Token, Func<string, IReadOnlyList<string>> AuthorsOf)?>? Git;
     public Func<string?>? Actor;
-    public int FolderParses, DuplicateScans;
+    public Func<PublicDTOs.BoardRead?>? SeenOverride;
+    public int FolderParses, DuplicateScans, ReplayVisits, ReplayFolderReads;
 }
 
 /// <summary>
@@ -28,7 +29,17 @@ internal static class WorkItemsModule
 
     /// <summary>The host's cached read of the board, and its look at the board without refreshing it (see WorkItemsApi.UseBoard); null = read afresh on every call. Not per test: the reads they point to find the test's own caches.</summary>
     internal static Func<PublicDTOs.BoardRead>? Board;
-    internal static Func<PublicDTOs.BoardRead?>? LastSeen;
+    internal static Func<PublicDTOs.BoardRead?>? LastSeen { get => S.SeenOverride ?? hostLastSeen; set => hostLastSeen = value; }
+    private static Func<PublicDTOs.BoardRead?>? hostLastSeen;
+
+    /// <summary>A test seam: what <see cref="LastSeen"/> answers for the code running from where it was set (one per test), whatever the host installed. The host's own is process-wide, so a test never replaces that: tests running at the same time would read each other's board.</summary>
+    internal static Func<PublicDTOs.BoardRead?>? SeenOverride { get => S.SeenOverride; set => S.SeenOverride = value; }
+
+    /// <summary>The host's read of an archived item whole from its head (#wi254 2.16: its index database), when it installed one; null = read its folder.</summary>
+    internal static Func<PublicDTOs.WorkItem, PublicDTOs.WorkItem?>? Whole;
+
+    /// <summary>The host's created times of a change folder's notes as its index holds them (see WorkItemsApi.UseNoteTimes); null = every note's head is read.</summary>
+    internal static Func<string, IReadOnlyDictionary<string, string?>?>? NoteTimes;
 
     /// <summary>The host's cached read of an item's description (its proposal's body), when it installed one (see WorkItemsApi.UseDescriptions); null = read the proposal on every call.</summary>
     internal static Func<int, string>? Description;
@@ -67,4 +78,10 @@ internal static class WorkItemsModule
 
     /// <summary>How many times the duplicate-id scan ran (the app only runs it when the set of change folders changed).</summary>
     internal static int DuplicateScans { get => S.DuplicateScans; set => S.DuplicateScans = value; }
+
+    /// <summary>How many items a replay or an adoption of the board's logs looked at (#wi254 2.12: an adoption the reconcile asks looks at the folders it found changed only).</summary>
+    internal static int ReplayVisits { get => S.ReplayVisits; set => S.ReplayVisits = value; }
+
+    /// <summary>How many of those it had to list or read on disk: the folder's stamp was not the store's, or it moved since the last replay (a warm start on an unchanged board: none).</summary>
+    internal static int ReplayFolderReads { get => S.ReplayFolderReads; set => S.ReplayFolderReads = value; }
 }

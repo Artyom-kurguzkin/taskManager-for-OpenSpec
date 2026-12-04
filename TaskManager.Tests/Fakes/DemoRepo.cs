@@ -34,9 +34,37 @@ public sealed class DemoRepo : IDisposable
         return System.IO.Path.Combine(WorkItemsApi.Get(id)!.Path, "events.log");
     }
 
+    private readonly List<string> worktrees = [];
+
+    /// <summary>
+    /// A linked git worktree of this repository, as <c>git worktree add</c> writes it (no git process): this folder becomes the main worktree (a <c>.git</c> folder), the worktree gets a
+    /// <c>.git</c> file naming its admin folder <c>.git/worktrees/&lt;name&gt;</c> (with <c>commondir</c> and <c>gitdir</c>), and a copy of the board as it is now (the branch's own, soon stale). Its path.
+    /// </summary>
+    public string AddWorktree(string name)
+    {
+        string admin = System.IO.Path.Combine(Path, ".git", "worktrees", name);
+        Directory.CreateDirectory(System.IO.Path.Combine(Path, ".git", "objects"));
+        Directory.CreateDirectory(admin);
+        string tree = Path + "-" + name;
+        worktrees.Add(tree);
+        Directory.CreateDirectory(tree);
+        File.WriteAllText(System.IO.Path.Combine(tree, ".git"), "gitdir: " + admin + "\n");
+        File.WriteAllText(System.IO.Path.Combine(admin, "gitdir"), System.IO.Path.Combine(tree, ".git") + "\n");
+        File.WriteAllText(System.IO.Path.Combine(admin, "commondir"), "../..\n");
+        string board = System.IO.Path.Combine(Path, "openspec");
+        foreach (string dir in Directory.EnumerateDirectories(board, "*", SearchOption.AllDirectories).Prepend(board))
+            Directory.CreateDirectory(System.IO.Path.Combine(tree, System.IO.Path.GetRelativePath(Path, dir)));
+        foreach (string file in Directory.EnumerateFiles(board, "*", SearchOption.AllDirectories))
+            File.Copy(file, System.IO.Path.Combine(tree, System.IO.Path.GetRelativePath(Path, file)));
+        return tree;
+    }
+
     public void Dispose()
     {
-        try { Directory.Delete(Path, recursive: true); }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }   // a file still held: the temp folder keeps it
+        foreach (string dir in worktrees.Prepend(Path))
+        {
+            try { Directory.Delete(dir, recursive: true); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }   // a file still held: the temp folder keeps it
+        }
     }
 }

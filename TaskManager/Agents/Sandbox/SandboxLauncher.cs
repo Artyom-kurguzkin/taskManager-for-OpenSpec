@@ -238,7 +238,7 @@ public sealed class SandboxLauncher(ISandboxRunner runner, Func<ChatSettings> se
             if (!ready) Set(SandboxPhase.Working, Starting);   // a recheck of a sandbox that was ready keeps saying so until it knows otherwise
             string name = await EnsureSandboxAsync(repo, CancellationToken.None, text => Set(SandboxPhase.Working, text));
             await Must(["exec", name, "true"], CancellationToken.None, Long);   // exec starts a stopped sandbox, and does nothing to a running one
-            log.LogInformation("The sandbox {Name} is running", name);
+            if (!ready) log.LogInformation("The sandbox {Name} is running", name);   // a recheck (every focus, at most once a minute) that finds it still running has nothing new to say
             Set(SandboxPhase.Ready, "Sandbox ready");
             return name;
         }

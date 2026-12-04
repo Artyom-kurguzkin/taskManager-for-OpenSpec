@@ -38,11 +38,15 @@ internal static class EventLog
         return Write(dir, text => text + string.Concat(lines.Select(l => l + "\n")));
     }
 
-    /// <summary>Puts raw lines in front of what the log holds (a merged item's own created stays last).</summary>
+    /// <summary>Puts raw lines in front of what the log holds (a merged item's own created stays last). The lines are often read from other logs as they are listed: one that cannot be read is a refusal, not an exception (#wi247 1.50).</summary>
     internal static (bool Success, string Message) Prepend(string dir, IEnumerable<string> lines)
     {
-        string[] add = lines.ToArray();
-        return add.Length == 0 ? (true, "") : Write(dir, text => string.Concat(add.Select(l => l + "\n")) + text);
+        try
+        {
+            string[] add = lines.ToArray();
+            return add.Length == 0 ? (true, "") : Write(dir, text => string.Concat(add.Select(l => l + "\n")) + text);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return (false, e.Message); }
     }
 
     /// <summary>The raw lines of several logs together, oldest first (unreadable ones first, in their order, since they have no time); a merge carries these over, those of a source that is not the main item marked as from it (see <see cref="FromSource"/>).</summary>

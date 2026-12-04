@@ -1,0 +1,10 @@
+2026-11-17T07:05:47 | Artyom-kurguzkin | created | New work item
+2026-11-17T07:05:57 | Artyom-kurguzkin | title | New work item -> check for updates
+2026-11-17T07:06:36 | Artyom-kurguzkin | description-edited | proposal.md
+2026-11-17T07:06:45 | Artyom-kurguzkin | feature | none -> general-ux
+2026-11-17T07:06:56 | Artyom-kurguzkin | priority | low -> high
+2026-11-17T07:07:01 | Artyom-kurguzkin | dates | none -> 17 Nov – 23 Nov
+2026-12-03T09:01:22+10:30 | Artyom-kurguzkin | label | {"id":"7849bd-dd9e0e49de","c":"2026-12-02T22:31:22.120Z/0000/7849bd","t":"wi:193","f":{"label":"feature"},"say":"none -> feature","v":1}
+2026-12-03T09:01:40+10:30 | Artyom-kurguzkin | feature | {"id":"7849bd-c2becf8ebc","c":"2026-12-02T22:31:40.300Z/0000/7849bd","t":"wi:193","f":{"features":["maintainability"],"unlinked":[]},"say":"general-ux -> maintainability","v":1}
+2026-12-03T09:01:52+10:30 | Artyom-kurguzkin | status | {"id":"7849bd-fa527ad957","c":"2026-12-02T22:31:52.625Z/0000/7849bd","t":"wi:193","f":{"status":"Completed","moved":"2026-12-03"},"say":"Backlog -> Completed","v":1}
+2026-12-03T09:01:52+10:30 | Artyom-kurguzkin | archived | {"id":"7849bd-18b2cf4d4d","c":"2026-12-02T22:31:52.628Z/0000/7849bd","t":"wi:193","f":{"folder":"archive/2026-12-03-new-work-item-39","from":"new-work-item-39"},"say":"new-work-item-39 -> archive/2026-12-03-new-work-item-39","v":1,"cb":"7849bd-fa527ad957"}

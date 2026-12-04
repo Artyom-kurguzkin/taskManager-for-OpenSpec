@@ -1,0 +1,11 @@
+schema: spec-driven
+skip_specs: true
+created: 2026-12-03
+x-rtm:
+  id: 250
+  title: rename of a subtask
+  status: Planning
+  contributors: [Artyom-kurguzkin]
+  features: [work-feed]
+  label: bug
+  moved: 2026-12-03

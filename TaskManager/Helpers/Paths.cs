@@ -40,7 +40,7 @@ public static class Paths
             return (Logs, $"The logs folder {text} cannot be written ({e.Message}); logging to {Logs} instead.");
         }
     }
-    /// <summary>One file per repository: what the app read of its change folders, so the next start paints the board at once (see AppState/IndexFile.cs).</summary>
+    /// <summary>One SQLite database per repository (and its -wal, -shm): what the app read of its change folders and notes, so the next start paints the board at once and search has an index (see AppState/IndexDb.cs).</summary>
     public static string Index => Path.Combine(Home, "index");
     /// <summary>
     /// The assembly version plus the time this build was made, embedded in the assembly by TaskManager.csproj (AssemblyMetadata "BuildTime"): the version number alone never changes between

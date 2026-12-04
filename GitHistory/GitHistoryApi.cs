@@ -103,7 +103,11 @@ public static class GitHistoryApi
     public static long ChangesFingerprint() => Queries.ChangesFingerprint();
 
     public static bool IsRepository() => Queries.IsRepository();
+    /// <summary>git's user.name in the repository; asked of git once and again only when a config file it reads moved (<see cref="ConfigStamp"/>).</summary>
     public static string? UserName() => Queries.UserName();
+
+    /// <summary>The size and write time of the config files git reads user.name from (the repository's and the global ones): moves when one of them is written. Starts no process.</summary>
+    public static string ConfigStamp() => Queries.ConfigStamp();
 
     /// <summary>Whether git would ignore this repo-relative path, by any rule source (.gitignore files, info/exclude, global excludes); false when not a repository.</summary>
     public static bool IsIgnored(string relativePath) => Queries.IsIgnored(relativePath);
@@ -158,6 +162,9 @@ public static class GitHistoryApi
     /// operation is (rebase, cherry-pick, revert has other meanings of ours and theirs), or the merge has more than two sides.
     /// </summary>
     public static IReadOnlyList<UnmergedFile> UnmergedFiles() => UnmergedReader.Read();
+
+    /// <summary>Whether a merge is open in the configured repository (its MERGE_HEAD exists): one file check, no git process. What decides whether <see cref="UnmergedFiles"/> is worth asking.</summary>
+    public static bool MergeOpen() => Queries.MergeOpen();
 
     /// <summary>Stages the given repo-relative paths (<c>git add</c>); for a file the app resolved in an open merge, which tells git it is resolved. Never commits.</summary>
     public static (bool Success, string Message) Stage(IReadOnlyList<string> paths) => Commands.Stage(paths);

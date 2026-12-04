@@ -44,67 +44,54 @@ public static class GitCache
         return e;
     }
 
-    /// <summary>The changes folder's history (authors, newest commit and touched changes), read again when HEAD moved.</summary>
-    public static ChangeLog Changes()
+    /// <summary>The changes folder's history (authors, newest commit and touched changes), read again when HEAD moved. git runs outside the cache's lock (#wi247 1.42).</summary>
+    public static ChangeLog Changes() => Kept(e => e.Changes, (e, v) => e.Changes = v, GitHistoryApi.ReadChanges, () => new ChangeLog("", [], [], []));
+
+    /// <summary>The newest commits of the current branch, read again when HEAD moved. git runs outside the cache's lock.</summary>
+    public static CommitLog Log() => Kept(e => e.Log, (e, v) => { e.Log = v; e.Singles.Clear(); }, GitHistoryApi.ReadCommitLog, () => new CommitLog("", []));
+
+    /// <summary>
+    /// A value kept under HEAD: the lock is held only to look it up and to store it; git runs between the two, so a slow git command (every author, a long history) holds up no reader of another value
+    /// (#wi247 1.42). Two readers that miss at once may both ask git; the later answer is kept. A folder with no .git of its own answers <paramref name="none"/> and starts no git (#wi247 1.43: HEAD was asked of git on every read).
+    /// </summary>
+    private static T Kept<T>(Func<Entry, (string Head, T Value)?> get, Action<Entry, (string Head, T Value)> set, Func<T> read, Func<T> none)
     {
         State s = Caches.S.Git;
+        if (!GitHistoryApi.IsRepository()) return none();
+        string head = GitHistoryApi.HeadToken();   // outside the lock too: with no watcher it reads git's files (or asks git)
+        Entry e;
         lock (s.Gate)
         {
-            Entry e = EntryOf(s);
-            string head = GitHistoryApi.HeadToken();
-            if (e.Changes is { } known && known.Head == head) return known.Value;
-            ChangeLog read = GitHistoryApi.ReadChanges();
-            e.Changes = (head, read);
-            s.Reads++;
-            return read;
+            e = EntryOf(s);
+            if (get(e) is { } known && known.Head == head) return known.Value;
         }
-    }
-
-    /// <summary>The newest commits of the current branch, read again when HEAD moved.</summary>
-    public static CommitLog Log()
-    {
-        State s = Caches.S.Git;
+        T value = read();
         lock (s.Gate)
         {
-            Entry e = EntryOf(s);
-            string head = GitHistoryApi.HeadToken();
-            if (e.Log is { } known && known.Head == head) return known.Value;
-            CommitLog read = GitHistoryApi.ReadCommitLog();
-            e.Log = (head, read);
-            e.Singles.Clear();
+            set(e, (head, value));
             s.Reads++;
-            return read;
         }
+        return value;
     }
 
-    /// <summary>A commit older than the log, by hash (null = git does not know it); kept until HEAD moves.</summary>
+    /// <summary>A commit older than the log, by hash (null = git does not know it); kept until HEAD moves. git runs outside the cache's lock.</summary>
     public static CommitInfo? Single(string hash)
     {
         State s = Caches.S.Git;
         Log();   // the singles belong to the log's HEAD
+        Entry e;
         lock (s.Gate)
         {
-            Entry e = EntryOf(s);
-            if (!e.Singles.TryGetValue(hash, out CommitInfo? single)) { e.Singles[hash] = single = GitHistoryApi.ReadCommit(hash); s.Reads++; }
-            return single;
+            e = EntryOf(s);
+            if (e.Singles.TryGetValue(hash, out CommitInfo? single)) return single;
         }
+        CommitInfo? read = GitHistoryApi.ReadCommit(hash);
+        lock (s.Gate) { e.Singles[hash] = read; s.Reads++; }
+        return read;
     }
 
-    /// <summary>Every commit author with the canonical name of each variant, read again when HEAD moved.</summary>
-    public static PeopleRead People()
-    {
-        State s = Caches.S.Git;
-        lock (s.Gate)
-        {
-            Entry e = EntryOf(s);
-            string head = GitHistoryApi.HeadToken();
-            if (e.People is { } known && known.Head == head) return known.Value;
-            PeopleRead read = GitHistoryApi.ReadPeople();
-            e.People = (head, read);
-            s.Reads++;
-            return read;
-        }
-    }
+    /// <summary>Every commit author with the canonical name of each variant, read again when HEAD moved. git runs outside the cache's lock.</summary>
+    public static PeopleRead People() => Kept(e => e.People, (e, v) => e.People = v, GitHistoryApi.ReadPeople, () => new PeopleRead("", [], []));
 
     /// <summary>
     /// The changes with files modified, staged, deleted or new in the work tree. Saving a file does not move HEAD, so the answer is kept under HEAD, the index and the board's content version
@@ -115,28 +102,39 @@ public static class GitCache
     public static IReadOnlySet<string> Uncommitted(long? contentVersion)
     {
         State s = Caches.S.Git;
+        if (!GitHistoryApi.IsRepository()) return Clean;   // no .git of its own (a folder inside another repository): HEAD would be asked of git on every read, on the window's thread for the board (#wi247 1.42)
+        string root = GitHistoryApi.RepoRoot ?? "";
+        string head = contentVersion is null ? GitHistoryApi.HeadToken() : $"v:{GitHistoryApi.HeadToken()}|{GitHistoryApi.IndexStamp()}|{(root.Length == 0 ? 0 : GitHistoryApi.HeadVersion(root))}";   // outside the lock: files, and a walk without a content version
+        long fingerprint = contentVersion ?? GitHistoryApi.ChangesFingerprint();
+        Entry e;
         lock (s.Gate)
         {
-            Entry e = EntryOf(s);
-            string root = GitHistoryApi.RepoRoot ?? "";
-            string head = contentVersion is null ? GitHistoryApi.HeadToken() : $"v:{GitHistoryApi.HeadToken()}|{GitHistoryApi.IndexStamp()}|{(root.Length == 0 ? 0 : GitHistoryApi.HeadVersion(root))}";
-            long fingerprint = contentVersion ?? GitHistoryApi.ChangesFingerprint();
-            if (e.Dirty is not { } cached)
-            {
-                IReadOnlySet<string> first = GitHistoryApi.ReadUncommitted();
-                e.Dirty = (head, fingerprint, first);
-                s.Reads++;
-                return first;
-            }
-            if (cached.Head == head && cached.Fingerprint == fingerprint) return cached.Names;
-            e.Wanted = (head, fingerprint);
-            if (!e.Refreshing)
-            {
-                e.Refreshing = true;
-                s.Background(() => RefreshDirty(s, e));
-            }
-            return e.Dirty!.Value.Names;   // the set known so far; a background that already ran (a test's) has made it the new one
+            e = EntryOf(s);
+            if (e.Dirty is not null) return Known(s, e, head, fingerprint);
         }
+        IReadOnlySet<string> first = GitHistoryApi.ReadUncommitted();   // the first read of a repository asks git now, outside the lock (#wi247 1.42)
+        lock (s.Gate)
+        {
+            e.Dirty ??= (head, fingerprint, first);
+            s.Reads++;
+        }
+        return first;
+    }
+
+    private static readonly IReadOnlySet<string> Clean = new HashSet<string>();
+
+    /// <summary>The uncommitted set known so far, under the lock; a moved stamp asks git on the pool.</summary>
+    private static IReadOnlySet<string> Known(State s, Entry e, string head, long fingerprint)
+    {
+        (string Head, long Fingerprint, IReadOnlySet<string> Names) cached = e.Dirty!.Value;
+        if (cached.Head == head && cached.Fingerprint == fingerprint) return cached.Names;
+        e.Wanted = (head, fingerprint);
+        if (!e.Refreshing)
+        {
+            e.Refreshing = true;
+            s.Background(() => RefreshDirty(s, e));
+        }
+        return e.Dirty!.Value.Names;   // the set known so far; a background that already ran (a test's) has made it the new one
     }
 
     /// <summary>Asks git for the uncommitted set until it has caught up with the last stamp asked for; raises GitHistory's Changed when the set differs from the one that was shown.</summary>
@@ -187,15 +185,16 @@ public static class GitCache
     {
         State s = Caches.S.Git;
         if (!GitHistoryApi.IsRepository()) return [];   // no .git to read the head from: HeadToken would start git, on every read, for nothing
+        string head = GitHistoryApi.HeadToken();
+        Entry e;
         lock (s.Gate)
         {
-            Entry e = EntryOf(s);
-            string head = GitHistoryApi.HeadToken();
+            e = EntryOf(s);
             if (e.Mentions.TryGetValue(n, out var hit) && hit.Head == head) return hit.Commits;
-            IReadOnlyList<CommitInfo> found = GitHistoryApi.Mentioning(OpenSpecStore.OpenSpecStoreApi.MentionsItem(n));
-            e.Mentions[n] = (head, found);
-            return found;
         }
+        IReadOnlyList<CommitInfo> found = GitHistoryApi.Mentioning(OpenSpecStore.OpenSpecStoreApi.MentionsItem(n));   // the log, which may ask git: outside the lock
+        lock (s.Gate) e.Mentions[n] = (head, found);
+        return found;
     }
 
     public static IReadOnlyList<string> AllAuthors() => GitHistoryApi.AllAuthors();

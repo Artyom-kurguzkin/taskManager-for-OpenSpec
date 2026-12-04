@@ -110,7 +110,7 @@ internal static class SyncPlanner
 
         // Whole change folders first: one that is gone from a side was archived, merged or renamed (it is followed there); the files below are then read as views in which that has happened.
         // A folder of binary or opaque files (attachments) has no such folders.
-        FolderWork work = await FolderWork.Create(plan, store, fetcher, device, now, whole, ct, realLocal, realBase, realRemote, links);
+        FolderWork work = await FolderWork.Create(plan, store, fetcher, device, now, whole, ct, realLocal, realBase, realRemote, links, options.NextNoteId);
         plan.WaitingFolders.AddRange(work.Waiting);
         plan.IncompleteFolders.AddRange(work.Incomplete);
         Dictionary<string, LocalFile> local = work.Local;

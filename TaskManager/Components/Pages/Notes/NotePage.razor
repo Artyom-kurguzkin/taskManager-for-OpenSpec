@@ -11,7 +11,8 @@
 
 @if (note is null)
 {
-    <NotFound What="@($"#n{Id}")" />
+    @if (!noteRead) { <p class="muted loading">Loading…</p> }   @* the note is being read on the pool *@
+    else { <NotFound What="@($"#n{Id}")" /> }
     return;
 }
 
@@ -24,7 +25,7 @@
         <div class="kv"><label>created</label><span class="num">@Ui.Moment(note.Created)</span></div>
         <div class="kv"><label>last modified</label><span class="num">@Ui.Moment(modified)</span>@if (saving) { <span class="muted"> · saving…</span> }</div>
         <div class="kv"><label>by</label><span>@note.By</span></div>
-        @if (note.AgentUnreviewed) { <div class="kv"><AgentChip By="@note.AgentBy" At="note.AgentAt" OnReview="() => Run(NotesApi.MarkReviewed(note.Id))" /></div> }
+        @if (note.AgentUnreviewed) { <div class="kv"><AgentChip By="@note.AgentBy" At="note.AgentAt" OnReview="() => RunInBackground(() => NotesApi.MarkReviewed(Id))" /></div> }
         <BackButton />
     </div>
     @* the same tiles as the work item page. The note is edited like a work item's description: the rendered markdown, and on
@@ -65,10 +66,10 @@
                 }
                 @foreach (string m in note.ManualLinks) { <div class="link"><span class="k">link</span><span>@m</span></div> }
             </div>
-            @if (GitCache.IsRepository())
+            @if (recentCommits is { } recentShown)
             {
                 <PickerMenu TItem="CommitInfo" Label="Link a commit" ButtonText="+ link commit" Placeholder="Filter commits…"
-                            Items="GitCache.Recent(50).Where(c => commits.All(x => x.Hash != c.Hash))" Text="c => [c.Hash, c.Subject, c.Author]" OnPick="c => LinkCommit(c.Hash)">
+                            Items="recentShown.Where(c => commits.All(x => x.Hash != c.Hash))" Text="c => [c.Hash, c.Subject, c.Author]" OnPick="c => LinkCommit(c.Hash)">
                     <ItemTemplate Context="c"><span class="mono">@c.Hash</span> @c.Subject <span class="muted">· @c.Author</span></ItemTemplate>
                 </PickerMenu>
             }
@@ -87,7 +88,7 @@
                         else if (IsImage(a) && ImageSrc(a) is string src) { <img class="att-img" src="@src" alt="@System.IO.Path.GetFileName(a)" /> }
                         else if (IsImage(a)) { <span class="muted">@System.IO.Path.GetFileName(a)</span> }
                         else { <button class="att-file" data-sk @onclick="() => OpenFile(a)">@System.IO.Path.GetFileName(a)</button> }
-                        <button class="ic att-x" aria-label="Remove attachment" title="Remove" @onclick="() => RunAttachment(NotesApi.RemoveAttachment(Id, a))">×</button>
+                        <button class="ic att-x" aria-label="Remove attachment" title="Remove" @onclick="() => RunAttachment(() => NotesApi.RemoveAttachment(Id, a))">×</button>
                     </div>
                 }
             </div>
@@ -131,18 +132,58 @@
     protected override object? LoadKey => Id;
     protected override string? LogTarget => $"#n{Id}";
 
+    /// <summary>One read of the note: the note, its images, its links, the commits it names or that mention its item, and the commits the picker offers (null: no git repository).</summary>
+    private sealed record NoteRead(Note? Note, Dictionary<string, string?> Images, IReadOnlyList<NoteLink> Links, IReadOnlyList<CommitInfo> Commits, IReadOnlyList<CommitInfo>? Recent);
+
+    private bool noteRead;   // the note of this page's id has been read (on the pool) at least once: until then the page says Loading, not "not found"
+    private int readFor;
+    private IReadOnlyList<CommitInfo>? recentCommits;   // null: not a git repository (no commit picker)
+
+    /// <summary>
+    /// The note, its images, links and commits are files and git: read on the pool (#wi247 1.41: NotesCache.Get on the window's thread stamped and read every notes folder after an outside change).
+    /// The page says Loading until the first read is in; typing not yet on disk is never replaced by what a read brings.
+    /// </summary>
     protected override void Load()
     {
-        note = NotesCache.Get(Id);
+        int id = Id;
+        if (readFor != id) (readFor, noteRead, note) = (id, false, null);
+        string? root = Workspace.Root;
+        ReadOnPool(() =>
+        {
+            Note? n = NotesCache.Get(id);
+            if (n is null) return new NoteRead(null, [], [], [], null);
+            Dictionary<string, string?> images = root is null ? [] : n.Attachments.Where(a => !IsUrl(a) && IsImage(a)).Distinct().ToDictionary(a => a, a => Ui.ImageSrc(root, a));
+            IReadOnlyList<CommitInfo> named = [.. GitCache.Mentioning(OpenSpecStoreApi.MentionsItem(n.WorkItemId)).Concat(GitCache.Commits(n.Commits)).DistinctBy(c => c.Hash)];
+            return new NoteRead(n, images, DocsIndex.ResolveLinks(n.Body), named, GitCache.IsRepository() ? GitCache.Recent(50) : null);
+        }, Show, e => { noteRead = true; Popups.Toast($"Couldn't read #n{id} just now ({e.Message}); it reads again on the next change.", ToastKind.Warning); });
+    }
+
+    private void Show(NoteRead read)
+    {
+        noteRead = true;
+        note = read.Note;
         if (note is null) { Popups.ClearOutline(this); return; }
-        imageSrcs = Workspace.Root is string root
-            ? note.Attachments.Where(a => !IsUrl(a) && IsImage(a)).Distinct().ToDictionary(a => a, a => Ui.ImageSrc(root, a))
-            : [];
+        imageSrcs = read.Images;
+        commits = read.Commits;
+        recentCommits = read.Recent;
+        if (saving) return;   // typing not yet on disk stays: the editor's text is what the save writes
         body = previewBody = note.Body;
         modified = note.Modified;
-        links = NotesApi.ResolveLinks(body);
+        links = read.Links;
         ShowOutline();
-        commits = [.. GitCache.Mentioning(OpenSpecStoreApi.MentionsItem(note.WorkItemId)).Concat(GitCache.Commits(note.Commits)).DistinctBy(c => c.Hash)];
+    }
+
+    /// <summary>The links of <paramref name="text"/>, resolved on the pool (they look up notes, items and documents), shown when they are in if the preview still shows that text.</summary>
+    private void ResolveLinksLater(string text)
+    {
+        string? root = Workspace.Root;
+        _ = Task.Run(() =>
+        {
+            IReadOnlyList<NoteLink> found;
+            try { found = root is null ? DocsIndex.ResolveLinks(text) : Workspace.In(root, () => DocsIndex.ResolveLinks(text)); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return; }   // the next pause in typing resolves them again
+            _ = InvokeAsync(() => { if (previewBody == text) { links = found; StateHasChanged(); } });
+        });
     }
 
     private void OnInput(ChangeEventArgs e)
@@ -154,7 +195,7 @@
         _ = Task.Delay(TimeSpan.FromMilliseconds(250), Time, preview.Token).ContinueWith(t =>
         {
             if (t.IsCanceled) return;
-            InvokeAsync(() => { previewBody = body; links = NotesApi.ResolveLinks(previewBody); ShowOutline(); StateHasChanged(); });
+            InvokeAsync(() => { previewBody = body; ResolveLinksLater(previewBody); ShowOutline(); StateHasChanged(); });
         }, TaskScheduler.Default);
         saving = true;
         pendingSave?.Cancel();
@@ -164,12 +205,14 @@
 
     /// <summary>
     /// Autosave writes the file and nothing else: it must not trigger a reload, because the reload would put the
-    /// saved text back into the editor and drop whatever was typed since. Other pages re-read on navigation.
+    /// saved text back into the editor and drop whatever was typed since (its echo is the page's own write). Other pages re-read on navigation.
+    /// The write runs on the pool, after any write queued before it: the folder's lock may be held by another process (#wi247 1.39).
     /// </summary>
-    private void Save()
+    private async Task Save()
     {
         string saved = body;
-        (bool ok, string message) = NotesApi.SaveBody(Id, saved);
+        int id = Id;
+        (bool ok, string message) = await InWriter("SaveBody", () => NotesApi.SaveBody(id, saved), NoteOwnWrite);
         if (!ok) { saving = false; Popups.Toast(message, ToastKind.Warning); return; }
         modified = Ui.Now(Time);
         LogAction("SaveBody");
@@ -179,28 +222,34 @@
     }
 
     /// <summary>Leaving the editor: save now (the autosave may still be pending) and read the note again.</summary>
-    private void Done()
+    private async Task Done()
     {
         if (!editing) return;
         pendingSave?.Cancel();
         pendingPreview?.Cancel();
         editing = false;
         previewBody = body;
-        links = NotesApi.ResolveLinks(previewBody);
+        ResolveLinksLater(previewBody);
         ShowOutline();
-        Save();
-        PromoteCheckboxes();
+        await Save();
+        await PromoteCheckboxes();
     }
 
     /// <summary>The editor was left: each unticked checkbox in the note becomes a subtask of its work item (the line stays, marked). Not on autosave: a half-typed line must not become one.</summary>
-    private void PromoteCheckboxes()
+    private async Task PromoteCheckboxes()
     {
-        (bool ok, string message, IReadOnlyList<string> made) = NotesApi.PromoteSubtasks(Id);
+        int id = Id;
+        IReadOnlyList<string> made = [];
+        (bool ok, string message) = await InWriter("PromoteSubtasks", () =>   // the project's writer, on the pool: it writes the item's tasks.md under the folder's lock (#wi247 1.39)
+        {
+            (bool promoted, string why, made) = NotesApi.PromoteSubtasks(id);
+            return (promoted, why);
+        });
         if (!ok) Popups.Toast(message, ToastKind.Warning);
         if (made.Count == 0) return;
         Popups.Toast($"Created {made.Count} subtask{(made.Count == 1 ? "" : "s")} from the note", ToastKind.Info);
         LogAction("PromoteSubtasks");
-        Run((true, ""));   // the pages (this one too) read the note and the item again
+        Workspace.Notify();   // the pages (this one too) read the note and the item again
     }
 
     /// <summary>The headings of the text the page shows go to the side menu's Outline, in this page's pane.</summary>
@@ -215,16 +264,21 @@
 
     /// <summary>Called by rtm.pasteImages with a clipboard image: it becomes an attachment, like a picked file.</summary>
     [JSInvokable]
-    public void PastedImage(string name, string base64)
+    public async Task PastedImage(string name, string base64)
     {
-        try { RunAttachment(NotesApi.AttachBytes(Id, name, Convert.FromBase64String(base64))); }
-        catch (FormatException) { Popups.Toast("That image could not be read", ToastKind.Warning); }
+        byte[] bytes;
+        try { bytes = Convert.FromBase64String(base64); }
+        catch (FormatException) { Popups.Toast("That image could not be read", ToastKind.Warning); return; }
+        int id = Id;
+        await RunAttachment(() => NotesApi.AttachBytes(id, name, bytes));
     }
 
-    private void SetTitle(ChangeEventArgs e)
+    private async Task SetTitle(ChangeEventArgs e)
     {
-        if (editing || saving) { pendingSave?.Cancel(); Save(); }   // what is typed goes to disk first: the title rewrites the same file
-        if (!Run(NotesApi.SetTitle(Id, e.Value?.ToString() ?? ""))) titleKey++;
+        if (editing || saving) { pendingSave?.Cancel(); await Save(); }   // what is typed goes to disk first: the title rewrites the same file
+        int id = Id;
+        string title = e.Value?.ToString() ?? "";
+        if (!await RunInBackground(() => NotesApi.SetTitle(id, title))) titleKey++;
     }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
@@ -240,10 +294,11 @@
         try { await editorBox.FocusAsync(); } catch (InvalidOperationException) { }
     }
 
-    private void AddLink()
+    private Task AddLink()
     {
-        Run(NotesApi.AddManualLink(Id, newLink));
+        (int id, string link) = (Id, newLink);
         newLink = "";
+        return RunInBackground(() => NotesApi.AddManualLink(id, link));
     }
 
     private string attachUrl = "";
@@ -267,21 +322,23 @@
         catch (Exception e) when (e is System.ComponentModel.Win32Exception or InvalidOperationException) { Popups.Toast(e.Message, ToastKind.Warning); }
     }
 
-    private void AttachFile(FilePicker pick)
+    private async Task AttachFile(FilePicker pick)
     {
-        if (pick("Attach a file") is string chosen) RunAttachment(NotesApi.AttachFile(Id, chosen));
+        int id = Id;
+        if (pick("Attach a file") is string chosen) await RunAttachment(() => NotesApi.AttachFile(id, chosen));
     }
 
-    private void AddAttachedLink()
+    private async Task AddAttachedLink()
     {
-        if (Run(NotesApi.AttachLink(Id, attachUrl))) attachUrl = "";
+        (int id, string url) = (Id, attachUrl);
+        if (await RunInBackground(() => NotesApi.AttachLink(id, url)) && attachUrl == url) attachUrl = "";
     }
 
     private static string Label(NoteLink l) => l.Kind switch { "item" or "note" => OpenSpecStoreApi.FormatReference(l.Kind, l.Target), _ => l.Target };
 
-    private void LinkCommit(string hash) => Run(NotesApi.SetLinkedCommits(Id, [.. note!.Commits, hash]));
+    private Task LinkCommit(string hash) { (int id, List<string> now) = (Id, [.. note!.Commits, hash]); return RunInBackground(() => NotesApi.SetLinkedCommits(id, now)); }
 
-    private void UnlinkCommit(string hash) => Run(NotesApi.SetLinkedCommits(Id, note!.Commits.Where(h => h != hash)));
+    private Task UnlinkCommit(string hash) { (int id, List<string> now) = (Id, [.. note!.Commits.Where(h => h != hash)]); return RunInBackground(() => NotesApi.SetLinkedCommits(id, now)); }
 
     private async Task EditExternally()
     {

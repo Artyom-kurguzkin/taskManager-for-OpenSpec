@@ -1,4 +1,4 @@
-<!-- repo-tasks-guide v20 plans=DevResources/plans attachments=local/task-tracking -->
+<!-- repo-tasks-guide v22 plans=DevResources/plans attachments=local/task-tracking -->
 # Repo Tasks: conventions for agents
 
 This repository's `openspec/` folder is shown and edited by the **Repo Tasks** app, a board of work items.
@@ -41,7 +41,7 @@ The Repo Tasks app serves this board to agents over MCP (Model Context Protocol)
 - `board_log`: one short progress event on an item's worklog (see "Log as you go").
 - `board_validate`: the OpenSpec validator (`--strict`) plus the app's own warnings (duplicate ids, wrong statuses, test names not in the results), for one item or every open one.
 
-The order is `board_get` the item you were given → `board_update` while you work → `board_note` when a piece of work lands → `board_validate` before you stop. Rules for the calls:
+The order is `board_get` the item you were given → `board_update` while you work → `board_log` as each step lands (`board_note` for a hand-off worth a note file) → `board_validate` before you stop. Rules for the calls:
 
 - Pass the `revision` that `board_get` returned into `board_update` and `board_note`; if the item changed since, the call is refused with the current revision, so read again and retry. Without one the write goes through unchecked.
 - **The owner creates work items and moves them between statuses**; you work inside the item you were given and keep its feed. When you think it should move (for example, the work is done) or that a new item is needed, ask the owner: say so in your reply and, where useful, in a `board_note`. The tools do neither, and you never do it by hand either.
@@ -50,7 +50,7 @@ The order is `board_get` the item you were given → `board_update` while you wo
 
 **Looking through items.** When you are asked to look through the In Progress items (or any set of items), `board_get` each in detailed format and read its worklog, not only its description: the notes, decisions and events added since you last looked are part of the brief; say what is new before acting.
 
-**Log as you go.** An item's page shows its worklog: its notes and a log of events, newest first. Links (commits, tests, `docs`, dependencies) and ticked subtasks are logged for you, under your name, whenever you use these tools, so do not write a note to say them. The supervisor and every subagent write one short `board_note` per event while the work is in progress, not one summary at the end. Two sentences each, for:
+**Log as you go.** An item's page shows its worklog: its notes and a log of events, newest first. Links (commits, tests, `docs`, dependencies) and ticked subtasks are logged for you, under your name, whenever you use these tools, so do not write a note to say them. The supervisor and every subagent post one short `board_log` per event while the work is in progress, not one summary at the end. Two sentences each, for:
 
 - chunk started: what and where;
 - tests red: which ones;
@@ -59,7 +59,7 @@ The order is `board_get` the item you were given → `board_update` while you wo
 - chunk finished: the `Passed!` line;
 - integration done.
 
-A subagent in a worktree passes `repo` = the main repository's path, so its entries land there and not in its copy, and its own name as `agent`. An event (`ran the suite: 525 passed`) goes in `board_log`: multi-line text up to 4,000 characters and an optional `kind` from the event standard (started, found, decision, tests-red, tests-green, verified, blocked, done; the worklog labels it), no note file and no revision, one-line answer; longer text becomes a note by the same call. `board_update`'s `note` writes the hand-off note in the same call as the subtasks, tests and commits. `title` is optional (the first line of the body is used); link documents with `board_update`'s `docs` (repo-relative paths).
+A subagent in a git worktree may pass its own path as `repo` or leave it out: the tools answer from the base checkout's board, one board per repository, so every subagent sees the others' entries, and the worktree's own copy of `openspec/` is git's alone (never edit it). It passes its own name as `agent`. An event (`ran the suite: 525 passed`) goes in `board_log`: multi-line text up to 4,000 characters and an optional `kind` from the event standard (started, found, decision, tests-red, tests-green, verified, blocked, done; the worklog labels it), no note file and no revision, one-line answer; longer text becomes a note by the same call. `board_update`'s `note` writes the hand-off note in the same call as the subtasks, tests and commits. `title` is optional (the first line of the body is used); link documents with `board_update`'s `docs` (repo-relative paths).
 
 **Decisions.** Record each decision as its own decision note: `board_note` with `kind: "decision"` (by hand: `kind: decision` in the note's frontmatter). Keep it clear and brief: line one what was decided, line two why, at most a third line with what it rules out. The app emphasises decision notes in the worklog. For example:
 

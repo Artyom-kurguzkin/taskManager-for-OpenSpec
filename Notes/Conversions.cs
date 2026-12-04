@@ -24,7 +24,7 @@ internal static partial class Conversions
     {
         if (NotesApi.Get(id) is not Note note) return (false, NotFound);
         string? root = Commands.RootOf(note);
-        HashSet<string> shared = [.. NotesApi.GetAll().Where(n => n.Id != id).SelectMany(n => n.Attachments)];
+        HashSet<string> shared = Queries.AttachmentsBut(id);   // the archived items' notes too (not held, #wi254 2.18)
         (bool ok, string message) = OpenSpecStoreApi.DeleteFile(note.Path);
         if (ok) Events.Act(note.WorkItemId, "note-deleted", id, new(), $"n{id}: {note.Title}");   // a tombstone: the sync reads it as the reason the file is gone
         if (!ok || root is null) return (ok, message);
@@ -75,7 +75,7 @@ internal static partial class Conversions
         Dictionary<int, string> last = [];
         foreach (WorkItemEvent e in WorkItemsApi.GetEvents(workItemId))
             if (e.Kind == "converted" && PromotedEvent().Match(e.Text) is { Success: true } m) last[int.Parse(m.Groups["id"].Value)] = m.Groups["number"].Value;
-        HashSet<int> own = [.. NotesApi.GetAll().Where(n => n.WorkItemId == workItemId).Select(n => n.Id)];
+        HashSet<int> own = [.. NotesApi.GetForWorkItem(workItemId).Select(n => n.Id)];
         IEnumerable<int> referred = item.Subtasks.Select(s => SubtaskReference(s.Text).Note).OfType<int>().Where(own.Contains);
         return [.. last.Where(p => numbers.Contains(p.Value)).Select(p => p.Key).Concat(referred).Distinct().Order()];
     }

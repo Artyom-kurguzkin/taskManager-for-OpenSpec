@@ -11,41 +11,76 @@ public static class NotesApi
 {
     // ── The notes as the host's cache reads them (the module keeps no cache of its own) ──
     /// <summary>
-    /// Hands the module the host's cached read of the notes (<paramref name="current"/>) and its hand-over of the renumberings made since the last call (<paramref name="renumbered"/>),
+    /// Hands the module the host's cached read of the notes (<paramref name="current"/>) and the folders that read was assembled from (<paramref name="folders"/>, what the notes repair settles),
     /// for <see cref="GetAll"/> and the module's own rules. Null = read every notes folder afresh on every call.
     /// </summary>
-    public static void UseNotes(Func<NotesRead>? current, Func<IReadOnlyList<(int OldId, int NewId, string Path)>>? renumbered, Func<int, IReadOnlyList<Note>>? forWorkItem = null)
+    public static void UseNotes(Func<NotesRead>? current, Func<IReadOnlyList<NotesFolderRead>>? folders, Func<int, IReadOnlyList<Note>>? forWorkItem = null)
     {
         NotesModule.Reader = current;
-        NotesModule.Drain = renumbered;
+        NotesModule.Folders = folders;
         NotesModule.ForItem = forWorkItem;
     }
 
     /// <summary>One change's notes/ folder read from disk now (nothing is kept).</summary>
-    public static NotesFolderRead ReadFolder(string notesDir, int workItemId) => Queries.ReadFolder(notesDir, workItemId);
-
-    /// <summary>The work item's number moved (a provisional one): the folder read stays, its notes now belong to the new number.</summary>
-    public static void Rebind(NotesFolderRead folder, int workItemId) => Queries.Rebind(folder, workItemId);
+    public static NotesFolderRead ReadFolder(string notesDir, int workItemId, NotesFolderRead? before = null) => Queries.ReadFolder(notesDir, workItemId, before);
 
     /// <summary>
-    /// Brings the folders read to a consistent set: a frontmatter id that disagrees with its file name takes the file name's number, and a note whose number another carries is
-    /// renamed to the next free one (see <see cref="RepairDuplicateIds"/>). Returns the notes and the highest number seen; <paramref name="renumbered"/> lists what was renumbered.
+    /// Hands the module the host's reader of a note's body (#wi254 C8b: notes hold headers only): it answers from the persisted index or the bodies read last, or null to have the file read.
+    /// Null = every <see cref="Note.Body"/> reads the note's file.
     /// </summary>
-    public static NotesRead Settle(IReadOnlyList<NotesFolderRead> folders, out IReadOnlyList<(int OldId, int NewId, string Path)> renumbered) => Queries.Settle(folders, out renumbered, out _);
+    public static void UseBodies(Func<Note, string?>? bodies) => NotesModule.Bodies = bodies;
+
+    /// <summary>The body of the note file at <paramref name="path"/> as it is now (the text after the frontmatter); "" when there is no such file.</summary>
+    public static string ReadBody(string path) => Queries.BodyFromFile(path);
+
+    /// <summary>
+    /// One change's notes/ folder read from disk for the host's persisted index, a file at a time (#wi254 C8b: file to row, nothing kept): for each note file, what the index keeps of it, the note's
+    /// header and its body, handed to <paramref name="row"/> and let go. Returns how many files were read.
+    /// </summary>
+    public static int Stream(string notesDir, int workItemId, Action<SavedNote, Note, string> row, Func<string, bool>? only = null) => Queries.Stream(notesDir, workItemId, row, only);
+
+    /// <summary>A folder read made again from what the persisted index kept (<see cref="Saved"/>), with no file opened: the same notes, owned by <paramref name="workItemId"/>.</summary>
+    public static NotesFolderRead Restore(IReadOnlyList<SavedNote> saved, int workItemId) => Queries.Restore(saved, workItemId);
+
+    /// <summary>The work item's number moved (a provisional one): the folder read stays, its notes now belong to the new number.</summary>
+    public static bool Rebind(NotesFolderRead folder, int workItemId) => Queries.Rebind(folder, workItemId);
+
+    /// <summary>
+    /// The folders read as one set of notes, as the files are, and the highest number seen. Writes nothing (#wi254 C4: readers never write): <see cref="NotesRead.Unsettled"/> names the files
+    /// the repair (<see cref="RepairDuplicateIds"/>, a command of the host's board writer) would change.
+    /// </summary>
+    public static NotesRead Settle(IReadOnlyList<NotesFolderRead> folders) => Queries.Settle(folders);
 
     public static IReadOnlyList<Note> GetAll() => Queries.GetAll();
     /// <summary>One item's notes: from the host's cache of that item's folder when it installed one (nothing of the other items is read), else from all the notes.</summary>
     public static IReadOnlyList<Note> GetForWorkItem(int workItemId) => NotesModule.ForItem?.Invoke(workItemId) ?? Queries.GetAll().Where(n => n.WorkItemId == workItemId).ToList();
     /// <summary>
     /// Settles note ids used twice (two branches or computers each made a note offline, then merged): the note created first keeps its id, every other
-    /// one is renamed to the next free id with its frontmatter and its own #nN references rewritten, and a <c>renumbered</c> event is recorded on its work item.
-    /// Notes are repaired whenever they are read; this reads them now and returns the renumberings made since the last call (empty: nothing to do, nothing written).
+    /// one takes a number from the shared counter with its frontmatter and its own #nN references rewritten, and a <c>renumbered</c> event is recorded on its work item; a frontmatter id that
+    /// disagrees with its file name takes the file name's number. A command: the host runs it in its board writer, a read never does (#wi254 C4). Returns the renumberings made (empty: nothing to do, nothing written).
     /// </summary>
     public static IReadOnlyList<(int OldId, int NewId, string Path)> RepairDuplicateIds() => Queries.RepairDuplicateIds();
-    public static Note? Get(int id) => Queries.GetAll().FirstOrDefault(n => n.Id == id);
+    /// <summary>The note of this number: a held one, else an archived item's, read from the host's index database when asked (#wi254 2.18, see <see cref="UseArchived"/>).</summary>
+    public static Note? Get(int id) => Queries.GetAll().FirstOrDefault(n => n.Id == id) ?? NotesModule.Archived?.Invoke(id);
+
+    /// <summary>Hands the module the host's reader of a note no read holds (an archived item's, #wi254 2.18); null = the notes held are all there is.</summary>
+    public static void UseArchived(Func<int, Note?>? archived) => NotesModule.Archived = archived;
+
+    /// <summary>The folder read made thin (#wi254 2.18): an archived item's notes folder keeps only what the numbering needs; its notes are read when asked.</summary>
+    public static NotesFolderRead Thin(NotesFolderRead folder) => Queries.Thin(folder);
+
+    /// <summary>The thin folders the notes repair must have read whole (they hold a number used twice, or a misnamed note); the others stay thin.</summary>
+    public static IReadOnlyList<NotesFolderRead> ToExpand(IReadOnlyList<NotesFolderRead> folders) => Queries.ToExpand(folders);
 
     /// <summary>Finds [[doc]], #wiN and #nN references in the text, in order, each once.</summary>
     public static IReadOnlyList<NoteLink> ResolveLinks(string text) => Queries.ResolveLinks(text);
+
+    /// <summary>The references of the text, each once, resolved by the caller's lookups (a host's index): nothing is read here.</summary>
+    public static IReadOnlyList<NoteLink> ResolveLinks(string text, Func<int, bool> noteExists, Func<int, bool> itemExists, Func<string, bool> docExists) =>
+        Queries.ResolveLinks(text, noteExists, itemExists, docExists);
+
+    /// <summary>The files a [[doc]] reference may name, relative to the repository's root: the path and path.md, in the root and under docs/.</summary>
+    public static IReadOnlyList<string> DocCandidates(string path) => Queries.DocCandidates(path);
 
     public static (bool Success, string Message, int Id) Create(int workItemId, string by) => Commands.Create(workItemId, by, DateTime.Now);
 

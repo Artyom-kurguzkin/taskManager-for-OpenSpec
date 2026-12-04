@@ -14,9 +14,12 @@ public static class SubtaskTally
     private static readonly ConditionalWeakTable<NotesRead, IReadOnlyDictionary<int, int>> ByNotes = new();
     private static readonly IReadOnlyDictionary<int, int> None = new Dictionary<int, int>();
 
-    /// <summary>The unresolved bugs of each work item (by number) of the repository in scope; the same instance while the notes are the same.</summary>
+    /// <summary>
+    /// The unresolved bugs of each work item (by number) of the repository in scope; the same instance while the notes are the same. From the notes index's snapshot: the board and the cards
+    /// call it on the window's thread, which reads no notes folder (#wi247 1.41); an update the snapshot lacks follows on the pool and the pages read again.
+    /// </summary>
     public static IReadOnlyDictionary<int, int> OpenBugs() =>
-        ByNotes.GetValue(NotesCache.Get(), r => r.Notes.Any(n => n.IsOpenBug)
+        ByNotes.GetValue(NotesCache.Snapshot(), r => r.Notes.Any(n => n.IsOpenBug)
             ? r.Notes.Where(n => n.IsOpenBug).GroupBy(n => n.WorkItemId).ToDictionary(g => g.Key, g => g.Count())
             : None);
 

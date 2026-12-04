@@ -16,6 +16,9 @@ public partial class Analytics
     /// <summary>The worklog events of a work item (the charts over time replay its status moves).</summary>
     [Parameter, EditorRequired] public Func<int, IReadOnlyList<WorkItemEvent>> Events { get; set; } = _ => [];
 
+    /// <summary>Moves when the worklogs <see cref="Events"/> answers from came in (read on the pool, #wi254 2.19): the charts are worked out again.</summary>
+    [Parameter] public int EventsVersion { get; set; }
+
     /// <summary>The board's charts, as saved.</summary>
     [Parameter, EditorRequired] public IReadOnlyList<ChartSpec> Charts { get; set; } = [];
 
@@ -38,6 +41,7 @@ public partial class Analytics
     private IReadOnlyList<WorkItem> seenItems = [];
     private IReadOnlyList<Feature> seenFeatures = [];
     private DateOnly seenDay;
+    private int seenEvents;
     private readonly Dictionary<string, (ChartSpec Spec, ChartData Data)> data = [];
 
     private static bool Same<T>(IReadOnlyList<T> a, IReadOnlyList<T> b) => ReferenceEquals(a, b) || (a.Count == b.Count && a.Zip(b).All(p => ReferenceEquals(p.First, p.Second)));
@@ -45,8 +49,8 @@ public partial class Analytics
     protected override void OnParametersSet()
     {
         DateOnly day = Ui.Today(Ui.ClockOf(Services));
-        if (Same(Items, seenItems) && Same(Features, seenFeatures) && day == seenDay) return;
-        (seenItems, seenFeatures, seenDay) = (Items, Features, day);
+        if (Same(Items, seenItems) && Same(Features, seenFeatures) && day == seenDay && EventsVersion == seenEvents) return;
+        (seenItems, seenFeatures, seenDay, seenEvents) = (Items, Features, day, EventsVersion);
         version++;
         data.Clear();
     }

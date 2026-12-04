@@ -8,21 +8,49 @@ namespace WorkItems;
 
 internal static partial class Queries
 {
+    /// <summary>The open work items (#wi254 2.16: the archived ones are <see cref="Everything"/>'s heads, or <see cref="Archived"/> whole).</summary>
     internal static IReadOnlyList<WorkItem> GetAll(bool includeHidden) => All().Where(w => includeHidden || !w.Hidden).ToList();
 
-    /// <summary>Every work item: from the host's cache of the board when it installed one (see WorkItemsApi.UseBoard), else read afresh.</summary>
+    /// <summary>The open work items: from the host's cache of the board when it installed one (see WorkItemsApi.UseBoard), else read afresh.</summary>
     private static IReadOnlyList<WorkItem> All() => Board().Items;
+
+    /// <summary>The open items and the heads of the archived ones (number, folder, path, title, dates, dependencies, merged folders): what a rule over every item's name or number needs.</summary>
+    internal static IReadOnlyList<WorkItem> Everything(bool includeHidden = true)
+    {
+        BoardRead board = Board();
+        return [.. board.Items.Concat(board.Archived).Where(w => includeHidden || !w.Hidden)];
+    }
+
+    /// <summary>The archived items whole (subtasks, tests, features: no description or worklog), read through the host (its index database) when it installed a reader, else from their folders.</summary>
+    internal static IReadOnlyList<WorkItem> Archived() => [.. Board().Archived.Select(Whole)];
+
+    /// <summary>An item as a whole: an archived head is read (the host's index, else its folder); an open item is already whole.</summary>
+    internal static WorkItem Whole(WorkItem w)
+    {
+        if (!w.Archived) return w;
+        if (WorkItemsModule.Whole?.Invoke(w) is { } whole) return whole;
+        return ReadFolder(w.Path, archived: true) is FolderRead f ? Present(f, w.Id, GetStatuses(), WorkItemsModule.Git?.Invoke()) : w;
+    }
+
+    /// <summary>The head the board keeps of an archived item: what names and numbers it, and its dates and links; none of its lists of content.</summary>
+    public static WorkItem Head(WorkItem w) => w with
+    {
+        Contributors = [], Features = [], Subtasks = [], Lanes = EmptyLanes, Assigned = null, Commits = null, Tests = null, UnlinkedFeatures = null, Docs = null, Plan = null,
+    };
+
+    private static readonly IReadOnlyDictionary<string, string> EmptyLanes = new Dictionary<string, string>();
 
     private static BoardRead Board() => WorkItemsModule.Board?.Invoke() ?? ReadBoard();
 
-    /// <summary>The whole board read from disk now, nothing kept: every change folder parsed, numbered, given its commit authors and a status the project has.</summary>
+    /// <summary>The whole board read from disk now, nothing kept: every change folder parsed, numbered, given its commit authors and a status the project has; the archived ones whole, apart.</summary>
     internal static BoardRead ReadBoard()
     {
         List<FolderRead> folders = [.. ListFolders().Select(f => ReadFolder(f.Dir, f.Archived)).OfType<FolderRead>()];
         IReadOnlyList<int> ids = Number(folders);
         IReadOnlyList<string> statuses = GetStatuses();   // the project's list: an item with a status outside it (a pull brought it) shows in Backlog
         var git = WorkItemsModule.Git?.Invoke();
-        return new BoardRead([.. folders.Select((f, i) => Present(f, ids[i], statuses, git))], folders);
+        List<WorkItem> items = [.. folders.Select((f, i) => Present(f, ids[i], statuses, git))];
+        return new BoardRead([.. items.Where(w => !w.Archived)], [.. folders.Where(f => !f.Archived)]) { Archived = [.. items.Where(w => w.Archived)], ArchivedFolders = [.. folders.Where(f => f.Archived)] };
     }
 
     /// <summary>
@@ -51,8 +79,36 @@ internal static partial class Queries
         ];
     }
 
-    /// <summary>The folder parsed from disk now; null when it is being moved or written (see <see cref="Tolerant{T}"/>).</summary>
-    internal static FolderRead? ReadFolder(string dir, bool archived) => Tolerant(() => Parse(dir, archived));
+    /// <summary>
+    /// The folder parsed from disk now; null when it is being moved or written (see <see cref="Tolerant{T}"/>). A folder whose events.log another program holds is never left out (#wi247 1.50):
+    /// it shows as the board last had it, with a warning (<see cref="LogHeldWarning"/>); when the board never had it, from its other files alone. One read, no retry: the next pass reads the log again.
+    /// </summary>
+    internal static FolderRead? ReadFolder(string dir, bool archived)
+    {
+        try { return Parse(dir, archived); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            if (!Directory.Exists(dir) || LogUnreadable(dir) is not string why) return null;   // being moved or deleted, or another file is held: left out of this read, as before
+            string warning = LogHeldWarning + " (" + why.TrimEnd('.') + "); it shows as it was last known";
+            if (WorkItemsModule.LastSeen?.Invoke()?.Folders.FirstOrDefault(f => string.Equals(f.Dir, dir, StringComparison.OrdinalIgnoreCase) && f.Archived == archived) is { } known) return Marked(known, warning);
+            return Tolerant(() => Marked(Parse(dir, archived, logHeld: true), warning));
+        }
+    }
+
+    /// <summary>What the warning of an item whose events.log could not be read starts with.</summary>
+    internal const string LogHeldWarning = "events.log is held by another program";
+
+    /// <summary>Why the folder's events.log cannot be read now; null when it can (or there is none).</summary>
+    private static string? LogUnreadable(string dir)
+    {
+        try { EventLog.Newest(dir); return null; }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return e.Message; }
+    }
+
+    private static FolderRead Marked(FolderRead folder, string warning) =>
+        folder.Item.Warning?.StartsWith(LogHeldWarning, StringComparison.Ordinal) == true
+            ? folder
+            : new FolderRead { Dir = folder.Dir, Archived = folder.Archived, StoredId = folder.StoredId, Meta = folder.Meta, Item = folder.Item with { Warning = folder.Item.Warning is null ? warning : warning + "; " + folder.Item.Warning } };
 
     /// <summary>The number each folder shows, in the order given: its stored x-rtm.id, else the next free one after the highest stored (provisional until its first edit).</summary>
     internal static IReadOnlyList<int> Number(IReadOnlyList<FolderRead> folders)
@@ -76,7 +132,7 @@ internal static partial class Queries
         return saved with { RevisionOf = new RevisionSource(() => Revision(dir, root)) };
     }
 
-    private static FolderRead Parse(string dir, bool archived)
+    private static FolderRead Parse(string dir, bool archived, bool logHeld = false)
     {
         List<FileInfo> files = [.. new DirectoryInfo(dir).EnumerateFiles("*", SearchOption.AllDirectories)];   // names, sizes and times of the folder in one pass: no file is opened for it
         WorkItemsModule.FolderParses++;
@@ -90,7 +146,7 @@ internal static partial class Queries
             problem = e.Message + "; fix it and the item's fields will show";
             meta = new Rtm { Id = StoredIdIn(yaml) };   // its number, when the line can still be found, so links to #wiN hold
         }
-        WorkItem built = Build(dir, archived, meta, meta.Id ?? 0, files, yaml, problem);
+        WorkItem built = Build(dir, archived, meta, meta.Id ?? 0, files, yaml, problem, logHeld);
         return new FolderRead { Dir = dir, Archived = archived, StoredId = meta.Id, Meta = meta, Item = built };
     }
 
@@ -98,14 +154,20 @@ internal static partial class Queries
     internal static IReadOnlyList<WorkItem> WithoutStoredId()
     {
         BoardRead board = Board();
-        return [.. board.Folders.Select((f, i) => (f, i)).Where(x => x.f.StoredId is null).Select(x => board.Items[x.i])];
+        return [.. board.Folders.Select((f, i) => (f, i)).Where(x => x.f.StoredId is null).Select(x => board.Items[x.i]),
+                .. board.ArchivedFolders.Select((f, i) => (f, i)).Where(x => x.f.StoredId is null).Select(x => board.Archived[x.i])];
     }
 
     /// <summary>Changes whenever a change folder appears, goes, is renamed or archived, or a number moves: what the duplicate-number scan needs to know. Names and numbers only, from the cached items.</summary>
     internal static string FolderStamp() =>
-        string.Join(';', All().Select(w => (w.Archived ? "archive/" : "") + w.Folder + "=" + w.Id).Order(StringComparer.Ordinal));
+        string.Join(';', Everything().Select(w => (w.Archived ? "archive/" : "") + w.Folder + "=" + w.Id).Order(StringComparer.Ordinal));
 
-    internal static WorkItem? Get(int id) => All().FirstOrDefault(w => w.Id == id);
+    /// <summary>The item of that number: an open one as the board holds it, an archived one read whole (#wi254 2.16).</summary>
+    internal static WorkItem? Get(int id)
+    {
+        BoardRead board = Board();
+        return board.Items.FirstOrDefault(w => w.Id == id) ?? (board.Archived.FirstOrDefault(w => w.Id == id) is { } head ? Whole(head) : null);
+    }
 
     /// <summary>
     /// An item's folder, for a step that only needs where to write (the event log right after a command wrote in it): the folder the
@@ -117,9 +179,9 @@ internal static partial class Queries
         return Get(id)?.Path;
     }
 
-    internal static int NextId() => All().Select(w => w.Id).DefaultIfEmpty(0).Max() + 1;
+    internal static int NextId() => Everything().Select(w => w.Id).DefaultIfEmpty(0).Max() + 1;
 
-    /// <summary>The highest stored x-rtm id of any change (archived included) in one worktree; 0 when none. Reads files directly, so a sibling worktree needs no open repository.</summary>
+    /// <summary>The highest stored x-rtm id of any change (archived included) under one root; 0 when none. Reads every .openspec.yaml: only the allocator's fallback for a root the host keeps no index of (#wi254 C1).</summary>
     internal static int MaxIdUnder(string repoRoot)
     {
         string changes = Path.Combine(repoRoot, "openspec", "changes");
@@ -142,11 +204,16 @@ internal static partial class Queries
     /// <summary>Work items whose x-rtm.dependsOn names this one, i.e. what this item is blocking.</summary>
     internal static IReadOnlyList<WorkItem> GetBlocking(int id) => GetAll(includeHidden: true).Where(w => (w.DependsOn ?? []).Contains(id)).ToList();
 
-    internal static IReadOnlyList<string> GetWarnings() =>
-        All().GroupBy(w => w.Id).Where(g => g.Count() > 1)
+    internal static IReadOnlyList<string> GetWarnings() => GetWarnings(All());
+
+    /// <summary>The warnings of the given items (every one, hidden too) and of config.yaml.</summary>
+    internal static IReadOnlyList<string> GetWarnings(IReadOnlyList<WorkItem> all) => GetWarnings(all, GetConfigProblems());
+
+    internal static IReadOnlyList<string> GetWarnings(IReadOnlyList<WorkItem> all, IEnumerable<string> configProblems) =>
+        all.GroupBy(w => w.Id).Where(g => g.Count() > 1)
             .Select(g => $"#wi{g.Key} is used by {string.Join(" and ", g.Select(w => w.Folder))}")
-            .Concat(GetAll(false).Where(w => w.Warning is not null).Select(w => $"#wi{w.Id}: {w.Warning}"))
-            .Concat(GetConfigProblems())
+            .Concat(all.Where(w => !w.Hidden && w.Warning is not null).Select(w => $"#wi{w.Id}: {w.Warning}"))
+            .Concat(configProblems)
             .ToList();
 
     internal static string GetDescription(int id) =>
@@ -207,7 +274,7 @@ internal static partial class Queries
     /// What the board needs of a folder: the header (<c>.openspec.yaml</c>, already read as <paramref name="yaml"/>), <c>tasks.md</c> for the subtask counts, the names of the spec folders (from the file list), and the
     /// worklog's newest time for "updated". The proposal is read only when the header has no title; notes, events and specs are bodies, read when a page asks (see ItemsCache and NotesCache).
     /// </summary>
-    private static WorkItem Build(string dir, bool archived, Rtm meta, int id, IReadOnlyList<FileInfo> files, string yaml, string? problem)
+    private static WorkItem Build(string dir, bool archived, Rtm meta, int id, IReadOnlyList<FileInfo> files, string yaml, string? problem, bool logHeld = false)
     {
         string folder = Path.GetFileName(dir);
         string root = OpenSpecStoreApi.RepoRoot ?? dir;   // the revision is worked out later, perhaps in another repository's scope
@@ -222,7 +289,7 @@ internal static partial class Queries
         features = features.Take(1).ToList();
 
         DateTime created = CreatedLine().Match(yaml) is { Success: true } c && DateTime.TryParse(c.Groups["d"].Value, out DateTime d) ? d : Directory.GetCreationTime(dir);
-        DateTime modified = WorklogChange(dir, files, archived) ?? files.Select(f => f.LastWriteTime).DefaultIfEmpty(created).Max();   // the worklog's last change; a checkout or sync rewrites every file, so file times only stand in when there is no worklog
+        DateTime modified = WorklogChange(dir, files, archived, logHeld) ?? files.Select(f => f.LastWriteTime).DefaultIfEmpty(created).Max();   // the worklog's last change; a checkout or sync rewrites every file, so file times only stand in when there is no worklog
 
         return new WorkItem(
             id, folder, dir,
@@ -271,21 +338,25 @@ internal static partial class Queries
     /// When the worklog last changed: the newest line of events.log or note's <c>created</c> time; null when the change has neither. events.log is read for its times only. A note is never created
     /// after its file was last written (give or take <see cref="CreatedAfterWritten"/>), so the notes are taken newest file first and a note's head is read only while its file is newer than the newest time
     /// found so far: in a repository somebody has been using that is a note or two, not every note. After a checkout wrote every file now, none can be skipped and each head is read, as before.
-    /// An archived change with a log is taken from the log alone (archiving rewrites the folder, so its file times say nothing).
+    /// An archived change with a log is taken from the log alone (archiving rewrites the folder, so its file times say nothing). A note the host's index knows (<see cref="WorkItemsModule.NoteTimes"/>)
+    /// is not opened: its created time is the index's (#wi254 2.18: after a copy or a checkout every head was read, ~50 ms a folder at 50 times the owner's board).
     /// </summary>
-    private static DateTime? WorklogChange(string dir, IReadOnlyList<FileInfo> files, bool archived)
+    private static DateTime? WorklogChange(string dir, IReadOnlyList<FileInfo> files, bool archived, bool logHeld)
     {
-        DateTime? last = EventLog.Newest(dir);
+        DateTime? last = logHeld ? null : EventLog.Newest(dir);   // logHeld: the log cannot be read now (see ReadFolder)
         if (archived && last is not null) return last;   // an archived change's files were all written when it was moved: its log says when it last changed, and its notes are not opened for the board
+        IReadOnlyDictionary<string, string?>? known = null;
+        bool asked = false;
         foreach (FileInfo f in files.Where(f => f.Extension == ".md" && f.Directory?.Name == "notes").OrderByDescending(f => f.LastWriteTime))
         {
             if (last is DateTime best && f.LastWriteTime < best - CreatedAfterWritten) break;   // this and every older file: no note in them can be newer
-            try
-            {
-                string head = OpenSpecStoreApi.ReadHead(f.FullName, 10) ?? "";
-                if (NoteCreated().Match(head) is { Success: true } m && DateTime.TryParse(m.Groups["d"].Value, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out DateTime at) && at > (last ?? DateTime.MinValue)) last = at;
-            }
-            catch (IOException) { }
+            if (!asked) (known, asked) = (WorkItemsModule.NoteTimes?.Invoke(dir), true);   // asked once, and only when a note is to be looked at
+            string? created;
+            if (known is not null && known.TryGetValue(f.Name, out string? held)) created = held;   // the index's row: the file is not opened
+            else
+                try { created = NoteCreated().Match(OpenSpecStoreApi.ReadHead(f.FullName, 10) ?? "") is { Success: true } m ? m.Groups["d"].Value : null; }
+                catch (IOException) { continue; }
+            if (DateTime.TryParse(created, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out DateTime at) && at > (last ?? DateTime.MinValue)) last = at;
         }
         return last;
     }

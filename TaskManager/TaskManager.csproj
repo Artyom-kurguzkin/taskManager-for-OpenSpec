@@ -22,6 +22,9 @@
     <PackageReference Include="ModelContextProtocol.AspNetCore" Version="2.4.0" />
     <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="10.0.5" />   <!-- the connected storage's secret: Windows per-user protection (DPAPI) -->
     <PackageReference Include="Microsoft.Win32.SystemEvents" Version="10.0.5" />   <!-- SessionEnding: a Windows shutdown or sign-out is named in the run marker, not guessed as a crash -->
+    <PackageReference Include="Microsoft.Diagnostics.Runtime" Version="3.1.512801" />   <!-- the watchdog's 2 s warning names the window thread's top frames, read from a snapshot of the process (#wi247 1.39) -->
+    <PackageReference Include="Microsoft.Data.Sqlite" Version="11.0.0" />   <!-- the persisted index (#wi254 C8, decision 5): one SQLite database per repository, WAL, FTS5 for search -->
+    <PackageReference Include="SQLitePCLRaw.bundle_e_sqlite3" Version="3.0.5" />   <!-- its native e_sqlite3 (2 MB, win-x64), published beside the exe (IncludeNativeLibrariesForSelfExtract=false) -->
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../OpenSpecStore/OpenSpecStore.csproj" />

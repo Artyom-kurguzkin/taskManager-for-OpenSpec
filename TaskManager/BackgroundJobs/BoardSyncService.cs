@@ -80,13 +80,16 @@ public sealed class BoardSyncService : IDisposable
         public DateTime? FirstChangeAt;     // the first change no pass has taken yet: the wait never ends later than MaxWait after it
         public Timer? Idle;                 // the idle check: a conditional request for the manifest, a pass only when it moved
         public DateTime? IdleDue;
-        public Dictionary<string, (long Length, long Ticks)>? Echo;   // the board's files (size, time) as the last pass that wrote files left them: a change report that finds them as they are was caused by that pass
+        public bool AppWrote;             // the app wrote in the board since the settle wait last looked: set by whichever look (Absorb) saw it first, taken by Settled, cleared when a pass gathers its edits
+        public long OwnVersion = -1;      // the store's version of the project right after the sync's own last command in the writer (#wi254 C6): a change report at that version is the sync's own echo
+        public Task? AdoptWaiting;        // an AdoptEdits the reconcile asked for, queued and not started yet: asking again joins it
+        public readonly HashSet<string> AdoptFolders = new(StringComparer.OrdinalIgnoreCase);   // the change folders it looks at (#wi254 2.12): what the reconciles found changed meanwhile
+        public bool AdoptAll;               // an ask with no folders named: every item
         public bool Running, Dropped;
         public TaskCompletionSource<SyncReport?>? Again;   // a trigger arrived while a pass ran: the one more pass that follows, and who waits for it
         public Task Pass = Task.CompletedTask;             // the last pass started (it also covers the "again" pass that follows it)
         public readonly HashSet<string> Edited = new(StringComparer.Ordinal);   // board-relative paths the app wrote since the last sync that succeeded
         public long Cursor;
-        public bool ReplayWrote;   // the replay after the last pass rewrote item files from the logs: those are the sync's own writes, like downloads (#wi246 C8)
         public SyncReport? Last;
         public SyncReport? LastAtt;         // the last attachments sync (null: none yet, off, or no folder to sync)
         public readonly Dictionary<string, (long Length, long Ticks)> OwnWrites = new(StringComparer.Ordinal);   // files a pass wrote itself (downloads, merges): "b:" board-relative or "a:" attachments-relative path, as it left them; such a file is not "written inside the window" by anyone else
@@ -100,6 +103,8 @@ public sealed class BoardSyncService : IDisposable
         public string? SkippedToasted;          // the set of skipped links a toast was shown for: one toast per set, not one per sync
         public string EditedFile = "";          // where Edited is kept between runs of the app
         public string? SeenDir;                 // the attachments folder (repository-relative) this computer last had in effect for the project; kept in attachments-dir.txt
+        public bool SeenLoaded;                 // SeenDir was read from its file (inside the first FollowAttachments command, #wi254 2.12) or set here
+        public bool StatusSeeded, BoardSeeded;  // the seeds' memory said done: no command needed for them any more
         public readonly object SaveLock = new();
         public string? LastPause;               // what the status last showed as the git pause: shown again when the sync state cannot be read at that moment
     }
@@ -127,6 +132,49 @@ public sealed class BoardSyncService : IDisposable
 
     /// <summary>Runs work inside a project (the workspace switches the module state to it). The default runs it as it is.</summary>
     public Action<string, Action> InProject { get; set; } = (_, work) => work();
+
+    /// <summary>
+    /// #wi254 C6: runs a named command of the project in its board writer's queue (the workspace sets it): the sync's every write of the board (the apply of a pass, the replay, the adoption
+    /// of hand edits, the marker repair, the seeds, the notes and conflicts it records) is strictly ordered with the pages', the agents' and the reconcile's, and the index takes it in as the
+    /// app's own. The task ends when the command ran (or was dropped because the project closed). null: the work runs inside the project at once (<see cref="InProject"/>).
+    /// </summary>
+    public Func<string, string, Action, Task>? InWriter { get; set; }
+
+    /// <summary>A test seam: called with the file's name before the sync reads one of its memory files in the project's data folder (status-events.json, board-events.json, attachments-dir.txt, ...). Null in the app.</summary>
+    internal Action<string>? MemoryReading { get; set; }
+
+    /// <summary>One board command of the sync, in the project's writer (or inside the project, with none); what the work throws is thrown here.</summary>
+    private async Task Command(Link l, string name, Action work)
+    {
+        if (InWriter is not { } writer) { InProject(l.Root, () => { work(); NoteOwnVersion(l); }); return; }
+        System.Runtime.ExceptionServices.ExceptionDispatchInfo? failed = null;
+        await writer(l.Root, name, () =>
+        {
+            try { work(); }
+            catch (Exception e) { failed = System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(e); }
+            NoteOwnVersion(l);   // inside the command: nothing else of this project wrote between the work and this
+        }).ConfigureAwait(false);
+        failed?.Throw();
+    }
+
+    /// <summary><see cref="Command"/> waited for, for a step that is not async (what a report asks for after the pass: its conflicts and notes). Runs on the pass's thread, never the writer's.</summary>
+    private void CommandNow(Link l, string name, Action work) => Command(l, name, work).GetAwaiter().GetResult();
+
+    /// <summary>The project's store version as the sync's own command left it (read in the project; the writer's scope or <see cref="InProject"/>'s).</summary>
+    private static void NoteOwnVersion(Link l)
+    {
+        long version = OpenSpecStoreApi.Version;
+        lock (l) l.OwnVersion = version;
+    }
+
+    /// <summary>The project's store version now; -2 when it cannot be read (closed meanwhile).</summary>
+    private long VersionOf(Link l)
+    {
+        long version = -2;
+        try { InProject(l.Root, () => version = OpenSpecStoreApi.Version); }
+        catch (InvalidOperationException) { }
+        return version;
+    }
 
     /// <summary>
     /// The app attached or removed a file: it counts as a change, the wait restarts. The attachments folder is not watched (there is no change feed
@@ -206,9 +254,8 @@ public sealed class BoardSyncService : IDisposable
             }
             else if (link is null)
             {
-                links[key] = link = new Link(root) { Cursor = OpenSpecStoreApi.ChangesSince(long.MaxValue).Cursor, EditedFile = Path.Combine(settings.ProjectFolder(root), EditedFileName) };
-                LoadEdited(link);
-                link.SeenDir = ReadMemory(root, SeenDirFile);
+                links[key] = link = new Link(root) { Cursor = OpenSpecStoreApi.OwnChangesSince(long.MaxValue).Cursor, EditedFile = Path.Combine(settings.ProjectFolder(root), EditedFileName) };
+                LoadEdited(link);   // the attachments folder this computer last had is read by the first pass, in its FollowAttachments command (#wi254 2.12)
                 created = true;
             }
         }
@@ -239,7 +286,6 @@ public sealed class BoardSyncService : IDisposable
             l.QuietDue = null;
             l.FirstChangeAt = null;
             l.IdleDue = null;
-            l.Echo = null;
             l.Again?.TrySetResult(null);
             l.Again = null;
         }
@@ -291,7 +337,9 @@ public sealed class BoardSyncService : IDisposable
         foreach (Link l in all)
         {
             bool wroteByApp = Absorb(l);
-            if (!wroteByApp && IsEchoOfTheSync(l)) continue;   // the watcher saw the sync's own writes: nothing here is unsynced, so no second pass (the pages still redraw, the workspace does that itself)
+            long own;
+            lock (l) own = l.OwnVersion;
+            if (!wroteByApp && own >= 0 && VersionOf(l) == own) continue;   // #wi254 C6: the sync's own commands in the writer and nothing since (their stamps are the app's, so no watcher news either): no second pass
             Schedule(l);
         }
     }
@@ -317,49 +365,59 @@ public sealed class BoardSyncService : IDisposable
         }
     }
 
-    // ── the sync's own writes are not changes to sync ──
+    // ── the sync's own writes are not changes to sync (#wi254 C6: they are commands of the board writer, which takes their stamps as the app's own; see BoardChanged) ──
 
     /// <summary>
-    /// After a pass that wrote files here (downloads, merges, deletions, replaced copies) the board's files are noted as that pass left them. The watcher reports those writes a moment later
-    /// (the store's version moves after its debounce, so it cannot be read at the end of the pass); a report that finds every file as noted, with nothing the app wrote itself, has no news.
-    /// Nothing is noted while the app has unsent edits: those need their pass anyway.
+    /// The pass's apply, as a command of the project's board writer (#wi254 C6): the engine scanned, planned and transferred off the writer; this queues the apply once the app's writes have
+    /// been quiet for the settle window (<see cref="Settled"/>), and in the command the files are written (each hash checked again: one written meanwhile, by an agent's command queued ahead,
+    /// is left and planned again next pass), taken into the store as the app's own (the index patches their folders, the walk and the watcher find no news, the writer's sequence moves) and
+    /// kept out of the app's unsent edits.
     /// </summary>
-    private void NoteSyncWrites(Link l, SyncReport report)
+    private async Task ApplyRemote(Link l, Func<IReadOnlyList<string>> apply)
     {
-        bool wrote = report.Downloaded.Count + report.Merged.Count + report.DeletedHere.Count + report.Replaced.Count > 0;
-        lock (l)
+        await Settled(l).ConfigureAwait(false);
+        await Command(l, "ApplyRemote", () =>
         {
-            wrote |= l.ReplayWrote;
-            l.ReplayWrote = false;
-            if (l.Dropped) return;
-            if (l.Edited.Count > 0) { l.Echo = null; return; }
-            if (wrote) l.Echo = StampOf(Path.Combine(l.Root, "openspec", "changes"));
+            if (Absorb(l)) lock (l) { if (!l.Dropped) Schedule(l); }   // what the app wrote since the pass gathered its edits is the app's: it goes up with the next pass
+            IReadOnlyList<string> written = apply();
+            OpenSpecStoreApi.MarkOwnChanges(written);
+            TakeSyncWrites(l);
+            // a folder, an item file or a note from another computer may carry a number used here: the duplicate repair, queued after this command (the app's own writes never move the
+            // store's shape, so the reconcile that used to find these files no longer asks for it)
+            if (written.Any(p => !string.Equals(Path.GetFileName(p), "events.log", StringComparison.OrdinalIgnoreCase))) Caches.AskRepair(l.Root, BoardWriter.RepairDuplicates);
+        }).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// #wi170's settle window and postponement cap as queue order (#wi254 C6; the store lock it had is the writer's queue now): while the app keeps writing (an agent's burst: what the store
+    /// recorded since the last look grew), the apply is not queued yet; it waits one settle window at a time, on the service's clock, and is queued once a window passed with no write, or
+    /// <see cref="SettleCap"/> after it first waited. The writes it waited for go up with another pass.
+    /// </summary>
+    private async Task Settled(Link l)
+    {
+        if (setup.SettleWindow <= TimeSpan.Zero) return;
+        DateTime start = UtcNow();
+        while (AppWroteSinceLastLook(l) && UtcNow() - start < SettleCap)
+        {
+            lock (l) { if (l.Dropped) return; Schedule(l); }
+            await setup.Wait(setup.SettleWindow, CancellationToken.None).ConfigureAwait(false);
         }
     }
 
-    private static bool IsEchoOfTheSync(Link l)
+    /// <summary>
+    /// Whether the app wrote in the board since the settle wait last asked. Any look at the store's record moves the cursor (the change report's timer, a pass gathering edits), so the news is kept
+    /// on the link: a look that took it first would otherwise leave the wait seeing a quiet board and the apply landing in the middle of a burst.
+    /// </summary>
+    private static bool AppWroteSinceLastLook(Link l)
     {
-        lock (l)
-        {
-            if (l.Echo is not { } noted) return false;
-            Dictionary<string, (long Length, long Ticks)>? now = StampOf(Path.Combine(l.Root, "openspec", "changes"));
-            if (now is not null && now.Count == noted.Count && now.All(f => noted.TryGetValue(f.Key, out var was) && was == f.Value)) return true;
-            l.Echo = null;   // something else changed: the next pass that writes notes the files again
-            return false;
-        }
+        Absorb(l);
+        lock (l) { bool wrote = l.AppWrote; l.AppWrote = false; return wrote; }
     }
 
-    /// <summary>Every file of the board with its size and write time: a stat walk, no bytes read; null when it could not be done.</summary>
-    private static Dictionary<string, (long Length, long Ticks)>? StampOf(string local)
+    /// <summary>The paths the sync's own command just wrote are passed over in the store's record of the app's writes: they are not edits to send.</summary>
+    private static void TakeSyncWrites(Link l)
     {
-        try
-        {
-            Dictionary<string, (long Length, long Ticks)> stamp = new(StringComparer.Ordinal);
-            if (Directory.Exists(local))
-                foreach (FileInfo f in new DirectoryInfo(local).EnumerateFiles("*", SearchOption.AllDirectories)) stamp[f.FullName] = (f.Length, f.LastWriteTimeUtc.Ticks);
-            return stamp;
-        }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }
+        lock (l) l.Cursor = OpenSpecStoreApi.OwnChangesSince(l.Cursor).Cursor;
     }
 
     // ── the idle check ──
@@ -636,16 +694,21 @@ public sealed class BoardSyncService : IDisposable
         FollowAttachmentsFolder(l);               // before anything syncs: a folder that moved on another computer is moved here first, so the board brings notes that already say so
         settings.KeepStateForThisAddress(root);   // the sync's memory belongs to one storage: another address starts over, for the board and the attachments
         string? git = GitFolder(root);
-        RepairMarkers(l, git);                    // before the pause for markers is looked at: a file git left half merged is rebuilt here, the pause is for what cannot be
-        SeedStatusEvents(l);                      // before the pass: the events it writes go up with this one
-        SeedBoardEvents(l);                       // the same for every item, subtask and note no event describes yet (#wi246): once, and two computers with the same files write the same lines
-        AdoptBoardEdits(l);                       // a file edited without an event (an editor, a pull) becomes this computer's events, which go up with this pass
+        // #wi254 C6: each step that writes the board is a command of the project's writer, in this order (the engine's scan, plan and transfer run off it):
+        await RepairMarkers(l, git);              // before the pause for markers is looked at: a file git left half merged is rebuilt here, the pause is for what cannot be
+        await SeedStatusEvents(l);                // before the pass: the events it writes go up with this one
+        await SeedBoardEvents(l);                 // the same for every item, subtask and note no event describes yet (#wi246): once, and two computers with the same files write the same lines
+        await AdoptBoardEdits(l);                 // a file edited without an event (an editor, a pull) becomes this computer's events, which go up with this pass
         HashSet<string> sent = GatherEdited(l);
         string? project;
         using (GitHistoryApi.InRepo(root)) project = git is null ? null : GitHistoryApi.FirstCommit();      // the project's name: the first commit's hash; none without git
         SyncOptions options = new(Path.Combine(root, "openspec", "changes"), settings.StateFolder(root), storage, settings.DeviceId(), setup.UtcNow, sent, git, SettleWindow: setup.SettleWindow,
             ProjectId: project, CommittedContent: git is null ? null : rel => InWorkingLineEndings(root, rel, () => { using (GitHistoryApi.InRepo(root)) return GitHistoryApi.CommittedText("openspec/changes/" + rel); }))
-        { Projected = SyncOptions.EveryProjectedFile };   // the item files are rebuilt from the logs after the pass (ReplayBoard): the sync carries them, it never merges them
+        {
+            Projected = SyncOptions.EveryProjectedFile,   // the item files are rebuilt from the logs after the pass (ReplayBoard): the sync carries them, it never merges them
+            NextNoteId = seen => OpenSpecStoreApi.Allocate(root, OpenSpecStoreApi.NoteCounter, OpenSpecStoreApi.MaxNoteNameUnder, seen),   // #wi254 C1: the sync's clash and carry notes take their numbers from the shared counter
+            ApplyThrough = apply => ApplyRemote(l, apply),   // #wi254 C6: the apply is a command of the project's writer
+        };
         Changed?.Invoke();
         string key = SettingsStore.Key(root);
         SyncReport report;
@@ -656,10 +719,9 @@ public sealed class BoardSyncService : IDisposable
             if (report.Message is { Length: > 0 } message) report = report with { Message = settings.Scrub(root, message) };   // a key id is only ever shown as its last four characters
             SyncReport? attachments = report.Outcome is SyncOutcome.Synced or SyncOutcome.NothingToDo ? await SyncAttachments(l, storage) : null;   // after a board sync that did not fail or pause
             if (report.Outcome is SyncOutcome.Synced or SyncOutcome.NothingToDo) await SyncChats(l, storage);   // #wi247: the agent chats, whole files, after the attachments
-            if (report.Outcome is SyncOutcome.Synced or SyncOutcome.NothingToDo) ReplayStatusEvents(l);   // after the items: a status an item arrived with is on the list
-            if (report.Outcome is SyncOutcome.Synced or SyncOutcome.NothingToDo) ReplayBoard(l, report);  // then every item's log and the project's: the files say what the events say
+            if (report.Outcome is SyncOutcome.Synced or SyncOutcome.NothingToDo) await ReplayStatusEvents(l);   // after the items: a status an item arrived with is on the list
+            if (report.Outcome is SyncOutcome.Synced or SyncOutcome.NothingToDo) await ReplayBoard(l, report);  // then every item's log and the project's: the files say what the events say
             Handle(l, report, sent, attachments, attachmentsRan: report.Outcome is SyncOutcome.Synced or SyncOutcome.NothingToDo);
-            NoteSyncWrites(l, report);
             NoteOwnWrites(l, report, attachments);
             RecordNotes(l, report, attachments);
             if (setup.SettleWindow > TimeSpan.Zero && report.Settling.Count + (attachments?.Settling.Count ?? 0) > 0) Schedule(l, setup.SettleWindow);   // files were written too recently to take: one more pass once they have settled
@@ -680,6 +742,7 @@ public sealed class BoardSyncService : IDisposable
 
     private StatusMemory ReadStatusMemory(string root)
     {
+        MemoryReading?.Invoke("status-events.json");
         try { return JsonSerializer.Deserialize<StatusMemory>(File.ReadAllBytes(StatusMemoryFile(root))) ?? new(); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException) { return new(); }
     }
@@ -691,27 +754,43 @@ public sealed class BoardSyncService : IDisposable
     }
 
     /// <summary>Once per project on this computer: a list set before the log existed (Research added on a laptop that did not have it yet) is written as events, so the other computers get it.</summary>
-    private void SeedStatusEvents(Link l)
+    /// The memory is read and kept inside the command (#wi254 2.12: nothing reads the sync's state beside a write); once it said done, no command is queued for it again.
+    private async Task SeedStatusEvents(Link l)
     {
         string root = l.Root;
-        StatusMemory memory = ReadStatusMemory(root);
-        if (memory.Seeded) return;
-        try { InProject(root, () => WorkItemsApi.SeedStatusEvents()); }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return; }
-        memory.Seeded = true;
-        SaveStatusMemory(root, memory);
+        lock (l) if (l.StatusSeeded) return;
+        try
+        {
+            await Command(l, "SeedEvents", () =>
+            {
+                StatusMemory memory = ReadStatusMemory(root);
+                if (!memory.Seeded)
+                {
+                    WorkItemsApi.SeedStatusEvents();
+                    memory.Seeded = true;
+                    SaveStatusMemory(root, memory);
+                }
+                lock (l) l.StatusSeeded = true;
+            });
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }   // not recorded: seeded at the next pass
     }
 
     /// <summary>Replays the status events the other computers wrote, each once (the ids are remembered on this computer), on the project's list; the items a removal moved are the app's writes and go up with the next pass.</summary>
-    private void ReplayStatusEvents(Link l)
+    private async Task ReplayStatusEvents(Link l)
     {
         string root = l.Root;
-        StatusMemory memory = ReadStatusMemory(root);
-        IReadOnlyList<string> done = [];
         bool changed = false;
-        try { InProject(root, () => (done, changed) = WorkItemsApi.ReplayStatusEvents(new HashSet<string>(memory.Applied))); }
+        try
+        {
+            await Command(l, "ReplayStatusEvents", () =>   // the memory is read and kept inside the command (#wi254 2.12)
+            {
+                StatusMemory memory = ReadStatusMemory(root);
+                (IReadOnlyList<string> done, changed) = WorkItemsApi.ReplayStatusEvents(new HashSet<string>(memory.Applied));
+                if (done.Count > 0) { memory.Applied.AddRange(done); SaveStatusMemory(root, memory); }
+            });
+        }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return; }
-        if (done.Count > 0) { memory.Applied.AddRange(done); SaveStatusMemory(root, memory); }
         if (!changed) return;
         Touched?.Invoke();
         lock (l) { if (!l.Dropped) Schedule(l); }
@@ -723,6 +802,7 @@ public sealed class BoardSyncService : IDisposable
 
     private BoardReplayMemory ReadBoardMemory(string root)
     {
+        MemoryReading?.Invoke("board-events.json");
         try { return JsonSerializer.Deserialize<BoardReplayMemory>(File.ReadAllBytes(BoardMemoryFile(root))) ?? new(); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException) { return new(); }   // lost or unreadable: one full replay
     }
@@ -741,43 +821,91 @@ public sealed class BoardSyncService : IDisposable
     };
 
     /// <summary>Once per project on this computer, before its first pass: what the files hold and no event says yet is written as imported events, which go up with that pass.</summary>
-    private void SeedBoardEvents(Link l)
+    /// The memory is read and kept inside the command (#wi254 2.12); once it said done, no command is queued for it again.
+    private async Task SeedBoardEvents(Link l)
     {
         string root = l.Root;
-        BoardReplayMemory memory = ReadBoardMemory(root);
-        if (memory.Seeded) return;
-        try { InProject(root, () => WorkItemsApi.SeedBoardEvents(HooksFor(root))); }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return; }
-        memory.Seeded = true;
-        SaveBoardMemory(root, memory);
+        lock (l) if (l.BoardSeeded) return;
+        try
+        {
+            await Command(l, "SeedEvents", () =>
+            {
+                BoardReplayMemory memory = ReadBoardMemory(root);
+                if (!memory.Seeded)
+                {
+                    WorkItemsApi.SeedBoardEvents(HooksFor(root));
+                    memory.Seeded = true;
+                    SaveBoardMemory(root, memory);
+                }
+                lock (l) l.BoardSeeded = true;
+            });
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }   // not recorded: seeded at the next pass
     }
 
-    private void AdoptBoardEdits(Link l)
+    /// <summary>
+    /// The files edited without an event become this computer's events, as a command of the project's writer: before each pass, and whenever the writer's reconcile found an item file changed
+    /// from outside (#wi246 decision 3, #wi254 C6). The memory is read and kept inside the command, so the pass's replay and this never interleave. Nothing before the seed.
+    /// </summary>
+    private Task AdoptBoardEdits(Link l, bool asked = false) => Command(l, BoardWriter.AdoptEdits, () =>
     {
+        IReadOnlyCollection<string>? folders = null;   // the pass's adoption: every item (an unchanged folder is passed over by its stamp)
+        if (asked)
+            lock (l)
+            {
+                l.AdoptWaiting = null;   // running: a later ask queues another
+                if (!l.AdoptAll) folders = [.. l.AdoptFolders];
+                l.AdoptFolders.Clear();
+                l.AdoptAll = false;
+            }
         string root = l.Root;
         BoardReplayMemory memory = ReadBoardMemory(root);
         if (!memory.Seeded) return;
-        try { InProject(root, () => WorkItemsApi.AdoptBoardEdits(memory, HooksFor(root))); }
+        // a file git left with conflict markers is not an edit to adopt: the next pass repairs it first, then adopts
+        if (asked && BoardSyncApi.MarkedFiles(Path.Combine(root, "openspec", "changes"), settings.StateFolder(root)).Count > 0) return;
+        try { WorkItemsApi.AdoptBoardEdits(memory, HooksFor(root), folders); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return; }
         SaveBoardMemory(root, memory);
+    });
+
+    /// <summary>
+    /// The writer's reconcile found an item's file changed with no event (#wi254 C6): the adoption is queued on the project's writer, once while one waits. Not while a pass runs: the files it
+    /// is about to download and replay are not this computer's edits, and the pass adopts first anyway (the edit also schedules one). Completed at once for a project that does not sync.
+    /// </summary>
+    public Task AdoptEdits(string root, IReadOnlyCollection<string>? folders = null)
+    {
+        if (LinkOf(root) is not { } l) return Task.CompletedTask;
+        lock (l)
+        {
+            if (l.Dropped || l.Running) return Task.CompletedTask;
+            if (folders is null) l.AdoptAll = true;
+            else l.AdoptFolders.UnionWith(folders);   // #wi254 2.12: only the folders the reconciles found changed are looked at
+            return l.AdoptWaiting ??= AdoptBoardEdits(l, asked: true);
+        }
     }
 
     /// <summary>
     /// After a pass: the logs are folded and the files made to say what they say (another computer's events), with no new events; what was edited here without an event becomes this computer's events,
     /// which go up with the next pass. The pages redraw when anything was written; a storage address another computer proposed is shown once, never applied.
     /// </summary>
-    private void ReplayBoard(Link l, SyncReport report)
+    private async Task ReplayBoard(Link l, SyncReport report)
     {
         string root = l.Root;
-        BoardReplayMemory memory = ReadBoardMemory(root);
-        foreach (string path in report.ArrivedProjected) if (!memory.Arrived.Contains(path)) memory.Arrived.Add(path);   // another computer's copies: written over from the logs, never adopted
-        if (report.ArrivedProjected.Count > 0) SaveBoardMemory(root, memory);   // kept even if the replay below fails, so the next adoption does not take them for edits
         BoardReplayResult? result = null;
-        Absorb(l);   // what the app wrote before the replay is the app's
-        try { InProject(root, () => result = WorkItemsApi.ReplayBoard(memory, HooksFor(root))); }
+        try
+        {
+            await Command(l, "ReplayEvents", () =>
+            {
+                BoardReplayMemory memory = ReadBoardMemory(root);
+                foreach (string path in report.ArrivedProjected) if (!memory.Arrived.Contains(path)) memory.Arrived.Add(path);   // another computer's copies: written over from the logs, never adopted
+                if (report.ArrivedProjected.Count > 0) SaveBoardMemory(root, memory);   // kept even if the replay below fails, so the next adoption does not take them for edits
+                if (Absorb(l)) lock (l) { if (!l.Dropped) Schedule(l); }   // what the app wrote before the replay is the app's
+                try { result = WorkItemsApi.ReplayBoard(memory, HooksFor(root)); }
+                finally { TakeReplayWrites(l); }
+                SaveBoardMemory(root, memory);
+            });
+        }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return; }
-        finally { TakeReplayWrites(l); }
-        SaveBoardMemory(root, memory);
         if (result is null) return;
         if (result.Proposal is { } proposal)
             ui.Toast($"Another computer moved the board storage ({string.Join(" ", proposal.Address.Values.Where(v => v.Length > 0))}). Confirm it in Settings, Board storage: nothing is synced there until you allow it on this computer.", ToastKind.Warning);
@@ -796,16 +924,14 @@ public sealed class BoardSyncService : IDisposable
         List<string> files = [];
         lock (l)
         {
-            (IReadOnlyList<string> paths, long cursor) = OpenSpecStoreApi.ChangesSince(l.Cursor);
+            (IReadOnlyList<string> paths, long cursor) = OpenSpecStoreApi.OwnChangesSince(l.Cursor);
             l.Cursor = cursor;
             List<string> logs = [.. paths.Where(p => Path.GetFileName(p) == "events.log")];
             if (AddEdited(l, logs)) ScheduleSave(l);
             files.AddRange(paths.Except(logs).Where(File.Exists));
             string changes = Path.Combine(l.Root, "openspec", "changes");
             files.RemoveAll(f => Path.GetRelativePath(changes, f) is var rel && (rel.StartsWith("..", StringComparison.Ordinal) || Path.IsPathRooted(rel)));
-            if (files.Count == 0) return;
-            l.ReplayWrote = true;
-            if (setup.SettleWindow <= TimeSpan.Zero) return;
+            if (files.Count == 0 || setup.SettleWindow <= TimeSpan.Zero) return;
             foreach (string full in files)
                 try { FileInfo f = new(full); l.OwnWrites["b:" + Path.GetRelativePath(changes, full).Replace('\\', '/')] = (f.Length, f.LastWriteTimeUtc.Ticks); }
                 catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException) { }
@@ -820,16 +946,20 @@ public sealed class BoardSyncService : IDisposable
     /// both changed. It writes the working tree only (never stages or commits), counts as an edit of the app so the sync uploads it, and puts one sync-conflict event per lost change on the item.
     /// A file that cannot be rebuilt stays as it is and pauses the sync, as does a merge that is still open: git owns that state, the sync goes on when it is finished.
     /// </summary>
-    private void RepairMarkers(Link l, string? git)
+    private async Task RepairMarkers(Link l, string? git)
     {
         if (git is null) return;
         string root = l.Root, local = Path.Combine(root, "openspec", "changes");
         List<(string Path, MarkerRepair Repair)> repaired = [];
-        InProject(root, () =>
+        IReadOnlyList<string> marked;
+        try { marked = [.. BoardSyncApi.MarkedFiles(local, settings.StateFolder(root))]; }   // a look, off the writer: nothing to repair costs no command
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return; }
+        if (!marked.Any(BoardSyncApi.CanRepairMarkers)) return;
+        await Command(l, "RepairMarkers", () =>
         {
             try
             {
-                foreach (string rel in BoardSyncApi.MarkedFiles(local, settings.StateFolder(root)))
+                foreach (string rel in marked)
                 {
                     if (!BoardSyncApi.CanRepairMarkers(rel)) continue;
                     string full = Path.Combine(local, rel.Replace('/', Path.DirectorySeparatorChar));
@@ -837,14 +967,15 @@ public sealed class BoardSyncService : IDisposable
                     if (text is null) continue;
                     ConflictSides? sides = GitHistoryApi.ConflictSides("openspec/changes/" + rel, text);
                     if (BoardSyncApi.RepairMarkers(rel, text, sides?.Base, sides?.Ours, sides?.Theirs, sides?.TheirsIsNewer ?? false) is not { } repair) continue;
-                    DataFile.WriteAtomic(full, repair.Text);
+                    string? found = null;
+                    (bool written, _) = OpenSpecStoreApi.UpdateText(full, now => (found = now) == text ? repair.Text : now);   // through the store: its lock, its stamps (no echo, no blanket re-read)
+                    if (!written || found != text) continue;   // changed since it was read: left for the next pass
                     lock (l) if (AddEdited(l, [full])) ScheduleSave(l);
                     repaired.Add((rel, repair));
                 }
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }   // what could not be written still has its markers: the sync pauses for it
             if (repaired.Count == 0) return;
-            OpenSpecStoreApi.Refresh();       // files were rewritten: the store reads them again before anything is written beside them
             foreach ((string path, MarkerRepair repair) in repaired)
                 foreach (MergeConflict c in repair.Conflicts)
                 {
@@ -879,9 +1010,8 @@ public sealed class BoardSyncService : IDisposable
         if (notes.Count == 0) return;
         string local = Path.Combine(l.Root, "openspec", "changes");
         bool wrote = false;
-        InProject(l.Root, () =>
+        CommandNow(l, "RecordSyncNotes", () =>   // after the apply in the same writer: the index already has what it wrote (a folder put back is found)
         {
-            OpenSpecStoreApi.Refresh();      // the sync just wrote files (a folder put back, a file downloaded) that the watcher has not reported yet: the items are read again, or an item it brought back is "not found" and says nothing
             foreach (SyncNote note in notes)
             {
                 int? id = note.ItemId ?? (note.Folder.Length > 0 && ItemOf(local, note.Folder + "/events.log") is { } found ? found.Item.Id : null);
@@ -904,7 +1034,7 @@ public sealed class BoardSyncService : IDisposable
         HashSet<string> removed = new(StringComparer.Ordinal);
         InProject(root, () =>
         {
-            foreach (WorkItem item in WorkItemsApi.GetAll(includeHidden: true))
+            foreach (WorkItem item in WorkItemsApi.GetEverything())
                 foreach (WorkItemEvent e in WorkItemsApi.GetEvents(item.Id))
                     if (e.Kind == "attachment-removed" && e.Text.IndexOf(": ", StringComparison.Ordinal) is > 0 and int colon)
                         removed.Add($"wi{item.Id}/{e.Text[..colon]}/{e.Text[(colon + 2)..]}");
@@ -981,6 +1111,7 @@ public sealed class BoardSyncService : IDisposable
 
     private string? ReadMemory(string root, string name)
     {
+        MemoryReading?.Invoke(name);
         try { return DataFile.ReadText(Path.Combine(settings.ProjectFolder(root), name))?.Trim() is { Length: > 0 } text ? text : null; }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }
     }
@@ -1001,16 +1132,25 @@ public sealed class BoardSyncService : IDisposable
     {
         if (app is null) return;
         string root = l.Root, current = app.AttachmentsDir(root);
-        string? seen;
-        lock (l) { seen = l.SeenDir; l.SeenDir = current; }
-        if (seen == current) return;
-        WriteMemory(root, SeenDirFile, current);
-        if (seen is null) return;   // the first look at this project: nothing to follow from
+        lock (l) if (l.SeenLoaded && l.SeenDir == current) return;   // nothing moved: no command
         AttachmentsMoveResult? result = null;
-        InProject(root, () =>
+        CommandNow(l, "FollowAttachments", () =>   // it rewrites the notes' links: a writer command; the memory of the folder is read and kept inside it too (#wi254 2.12)
         {
+            bool loaded;
+            lock (l) loaded = l.SeenLoaded;
+            string? read = loaded ? null : ReadMemory(root, SeenDirFile), seen;
+            lock (l)
+            {
+                if (!l.SeenLoaded) (l.SeenDir, l.SeenLoaded) = (read, true);
+                seen = l.SeenDir;
+                l.SeenDir = current;
+            }
+            if (seen == current) return;
+            WriteMemory(root, SeenDirFile, current);
+            if (seen is null) return;   // the first look at this project: nothing to follow from
             try { if (NotesApi.CountAttachmentFiles(root, seen) > 0) result = NotesApi.MoveAttachments(root, seen, current); }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { result = new AttachmentsMoveResult(false, e.Message); }
+            if (result is { Success: true }) WriteMemory(root, StateDirFile, current);   // the moved files are the same set: the attachments sync's memory is about the new place now
         });
         if (result is null) return;   // nothing in the old folder: this computer has nothing to move (the attachments sync brings what the storage holds)
         if (!result.Success)
@@ -1018,7 +1158,6 @@ public sealed class BoardSyncService : IDisposable
             ui.Toast($"Attachments could not be moved to {current} to follow the project's settings: {result.Message}", ToastKind.Warning);
             return;
         }
-        WriteMemory(root, StateDirFile, current);   // the moved files are the same set: the attachments sync's memory is about the new place now
         ui.Toast($"Attachments moved to {current} to follow the project's settings: {result.Message}", ToastKind.Info);
         Touched?.Invoke();
         lock (l) { if (!l.Dropped) Schedule(l); }   // the notes the move rewrote are the app's writes
@@ -1032,7 +1171,7 @@ public sealed class BoardSyncService : IDisposable
     public void AttachmentsFolderChangingHere(string root, string newDir, bool moved)
     {
         if (LinkOf(root) is not { } l) return;
-        lock (l) l.SeenDir = newDir;
+        lock (l) (l.SeenDir, l.SeenLoaded) = (newDir, true);
         WriteMemory(root, SeenDirFile, newDir);
         if (moved) WriteMemory(root, StateDirFile, newDir);
     }
@@ -1072,20 +1211,28 @@ public sealed class BoardSyncService : IDisposable
         lock (l)
         {
             Absorb(l);
+            l.AppWrote = false;   // what was written before this gather goes up with this pass: the settle wait waits only for writes after it
             return [.. l.Edited];
         }
     }
 
-    /// <summary>Takes what the store recorded since the last look into the set (the app wrote it) and keeps the set on disk.</summary>
+    /// <summary>
+    /// Takes what the store recorded of the app's own writes since the last look into the set and keeps the set on disk: the record of the writer's own writes (the module commands, the sync's
+    /// apply and replay, an adoption's events), never what a walk found changed from outside (#wi254 2.12: a checkout that put older content back is not the app's edit, so the planner's
+    /// stale rule keeps it from going up; a hand edit goes up once an adoption made it this computer's events, which are own writes). True when the app wrote in the project's board since the last look, a file
+    /// already in the set included (an agent's burst writes the same files again: #wi254 C6's settle wait counts those).
+    /// </summary>
     private static bool Absorb(Link l)
     {
         lock (l)
         {
-            (IReadOnlyList<string> paths, long cursor) = OpenSpecStoreApi.ChangesSince(l.Cursor);
+            (IReadOnlyList<string> paths, long cursor) = OpenSpecStoreApi.OwnChangesSince(l.Cursor);
             l.Cursor = cursor;
-            bool grew = AddEdited(l, paths);
-            if (grew) ScheduleSave(l);
-            return grew;
+            if (AddEdited(l, paths)) ScheduleSave(l);
+            string local = Path.Combine(l.Root, "openspec", "changes");
+            bool wrote = paths.Any(p => Path.GetRelativePath(local, p) is var rel && !rel.StartsWith("..", StringComparison.Ordinal) && !Path.IsPathRooted(rel));
+            if (wrote) l.AppWrote = true;
+            return wrote;
         }
     }
 
@@ -1325,7 +1472,7 @@ public sealed class BoardSyncService : IDisposable
             ? $"Attachment {conflicts[0].Path} changed on both computers: the newer copy was kept, the other is in the trash"
             : $"{conflicts.Count} attachments changed on both computers: the newer copies were kept, the others are in the trash. {string.Join(", ", conflicts.Take(3).Select(c => c.Path))}{(conflicts.Count > 3 ? "…" : "")}", ToastKind.Warning);
         bool logged = false;
-        InProject(l.Root, () =>
+        CommandNow(l, "RecordConflicts", () =>
         {
             foreach (SyncConflict c in conflicts)
             {
@@ -1373,9 +1520,8 @@ public sealed class BoardSyncService : IDisposable
         string local = Path.Combine(l.Root, "openspec", "changes");
         List<(SyncConflict Conflict, string Why)> toFile = [];
         int recorded = 0;
-        InProject(l.Root, () =>
+        CommandNow(l, "RecordConflicts", () =>   // after the apply in the same writer: the store and the index already have what it wrote
         {
-            OpenSpecStoreApi.Refresh();   // the sync rewrote files: the store reads them again before anything is written beside them
             foreach (SyncConflict c in conflicts)
             {
                 try { if (OnItem(local, c)) { recorded++; continue; } }
@@ -1406,7 +1552,7 @@ public sealed class BoardSyncService : IDisposable
         string folder = Path.GetFullPath(Path.Combine(local, string.Join('/', segments.Take(depth))));
         string file = string.Join('/', segments.Skip(depth));
         if (file.Length == 0) return null;
-        WorkItem? item = ItemsCache.All(includeHidden: true).FirstOrDefault(w => string.Equals(Path.GetFullPath(w.Path).TrimEnd('\\', '/'), folder.TrimEnd('\\', '/'), StringComparison.OrdinalIgnoreCase));
+        WorkItem? item = ItemsCache.All(includeHidden: true).Concat(ItemsCache.Board().Archived).FirstOrDefault(w => string.Equals(Path.GetFullPath(w.Path).TrimEnd('\\', '/'), folder.TrimEnd('\\', '/'), StringComparison.OrdinalIgnoreCase));
         return item is null || !Directory.Exists(item.Path) ? null : (item, file);
     }
 
@@ -1467,14 +1613,28 @@ public sealed class BoardSyncService : IDisposable
         int unsent;
         lock (l)
         {
-            HashSet<string> pending = new(l.Edited, StringComparer.Ordinal);
-            foreach (string full in OpenSpecStoreApi.ChangesSince(l.Cursor).Paths)
-                if (Path.GetRelativePath(local, full) is { } rel && !rel.StartsWith("..", StringComparison.Ordinal) && !Path.IsPathRooted(rel)) pending.Add(rel.Replace('\\', '/'));
-            unsent = pending.Count;
+            unsent = Pending(l).Count;
             string line = Line(l, unsent, paused);
             return new(true, line, l.Running && l.Last is null, unsent, trash, null, l.Last is { SkippedLinks.Count: > 0 } last ? SkippedText(last.SkippedLinks) : null,
                 l.Last is { } board ? TooLargeText(board, l.LastAtt) : null);
         }
+    }
+
+    /// <summary>The board-relative paths the next pass sends as the app's edits: the kept set and what the app wrote since the last look. Call it holding <paramref name="l"/>.</summary>
+    private static HashSet<string> Pending(Link l)
+    {
+        string local = Path.Combine(l.Root, "openspec", "changes");
+        HashSet<string> pending = new(l.Edited, StringComparer.Ordinal);
+        foreach (string full in OpenSpecStoreApi.OwnChangesSince(l.Cursor).Paths)
+            if (Path.GetRelativePath(local, full) is { } rel && !rel.StartsWith("..", StringComparison.Ordinal) && !Path.IsPathRooted(rel)) pending.Add(rel.Replace('\\', '/'));
+        return pending;
+    }
+
+    /// <summary>What <see cref="Status"/> counts as not sent yet (a test reads the paths).</summary>
+    internal IReadOnlySet<string> Unsent(string root)
+    {
+        if (LinkOf(root) is not { } l) return new HashSet<string>();
+        lock (l) return Pending(l);
     }
 
     private string Line(Link l, int unsent, string? paused)

@@ -21,7 +21,7 @@ internal static class Feed
     /// <summary>The items that changed in the period: by their own files, their creation, or an event or note of their worklog.</summary>
     internal static IReadOnlySet<int> ChangedIn(IReadOnlyList<WorkItem> items, DateOnly from, DateOnly to, TimeOnly? fromTime, TimeOnly? toTime)
     {
-        ILookup<int, DateTime> notes = Queries.GetAll().ToLookup(n => n.WorkItemId, n => n.Created);
+        ILookup<int, DateTime> notes = Queries.CreatedByItem();   // the archived items' notes too (not held, #wi254 2.18)
         return WorkItemsApi.ChangedIn(items, i => WorkItemsApi.GetEvents(i.Id).Select(e => e.At).Concat(notes[i.Id]), from, to, fromTime, toTime,
             i => WorkItemsApi.GetEvents(i.Id).Any(e => e.Kind == "created"));
     }
@@ -106,7 +106,7 @@ internal static class Feed
     {
         string[] parts = attachmentPath.Split('/', 2);
         if (parts.Length != 2 || !parts[0].StartsWith("wi", StringComparison.Ordinal) || !int.TryParse(parts[0].AsSpan(2), out int id)) return false;
-        if (WorkItemsApi.GetAll(includeHidden: true).All(w => w.Id != id)) return false;
+        if (WorkItemsApi.GetEverything().All(w => w.Id != id)) return false;
         return WorkItemsApi.LogEvent(id, "sync-conflict", $"attachment {parts[1]}: the newer copy was kept, the other is in the trash").Success;
     }
 }

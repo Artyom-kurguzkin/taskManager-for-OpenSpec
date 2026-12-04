@@ -39,7 +39,17 @@ internal static class Program
         // The handlers right after the log, before anything else can fail: an exception that reaches no catch, a task nobody observed, the window's dispatcher. Each logs first and none blocks (the message box is shown from another thread).
         using Failures failures = Failures.Install(LogCrash, text => { if (mainWindow is { } w && WindowIsUp(w)) w.MainWindow.ShowMessage("Error", text); });
         OpenSpecStoreApi.BackgroundFault = e => LogCrash("The file watcher's timer caught an exception; the app goes on.\n" + e);   // a pool thread's throw would end the process
+        OpenSpecStoreApi.Warning = text => AppLog.Logger("OpenSpecStore").LogWarning("A write was refused: {Text}", text);   // #wi247 1.48: a step that could not write a file and has no page to say so on
         log.LogInformation("Starting with args [{Args}] in {Cwd}; settings {Settings}", string.Join(' ', args), Environment.CurrentDirectory, Environment.GetEnvironmentVariable("RTM_SETTINGS") ?? "default");
+
+        // Decision 3 (#wi254, #n973): one instance per user and app folder. A second start asks the running one to come to the front over its agent endpoint and exits; the mutex is held for this process's life.
+        if (SingleInstance.Decide(SingleInstance.MutexName(Paths.Home), out Mutex? onlyInstance) == "activate")
+        {
+            bool reached = SingleInstance.ActivateAsync(Paths.Home, Paths.Token()).GetAwaiter().GetResult();
+            log.LogInformation("Another Repo Tasks instance runs for {Home}: {Outcome}; this start exits", Paths.Home, reached ? "it was asked to come to the front" : "its agent endpoint could not be reached");
+            Environment.ExitCode = 0;
+            return;
+        }
 
         AppState.Caches.Install();   // the modules answer from the app's caches (AppState/), here and in the agent endpoint the app hosts
         AppState.ItemsCache.UseIndex(Paths.Index);   // what the app read of each repository is kept here between runs: the next start paints the board from it
@@ -92,13 +102,14 @@ internal static class Program
         updates.RestartRequested += () => main.MainWindow.Invoke(() => main.MainWindow.Close());   // "Restart now": the helper is waiting for this process to end
         log.LogInformation("The window's dispatcher is {Watched}", failures.WatchDispatcher(main.Services.GetService<Microsoft.AspNetCore.Components.Dispatcher>()) ? "watched" : "not watchable (Photino exposes no event)");
 
-        // A window that stops answering is noticed 30 s later (log and dump); a Windows shutdown or sign-out is named, so the next start does not call it a kill.
+        // A window that stops answering is noticed 2 s later (a warning naming its thread's top frames) and 30 s later (log and dump); a Windows shutdown or sign-out is named, so the next start does not call it a kill.
         UiWatchdog? watchdog = null;
         main.MainWindow.WindowCreated += (_, _) =>
         {
             AppLog.Mark("window-created");
             ILogger watch = AppLog.Logger("Watchdog");
-            watchdog = new UiWatchdog(TimeProvider.System, UiWatchdog.PingThrough(ack => main.MainWindow.Invoke(ack)), text => watch.LogError("{Text}", text), () => UiWatchdog.WriteDump(AppLog.Folder, TimeProvider.System), text => watch.LogInformation("{Text}", text));
+            watchdog = new UiWatchdog(TimeProvider.System, UiWatchdog.PingThrough(ack => main.MainWindow.Invoke(ack)), text => watch.LogError("{Text}", text), () => UiWatchdog.WriteDump(AppLog.Folder, TimeProvider.System), text => watch.LogInformation("{Text}", text),
+                text => watch.LogWarning("{Text}", text), thread => UiWatchdog.FramesOf(thread));
             watchdog.Start();
             _ = Task.Run(() => updates.CheckAsync());   // after the window shows; never throws, never waited for
 #if DEBUG
@@ -157,7 +168,15 @@ internal static class Program
         Task starting = Task.Run(async () =>
         {
             Task load = registered ? workspace.LoadAsync(start!) : Task.CompletedTask;
-            try { agents = await AgentEndpoint.StartAsync(new AgentEndpointOptions(Paths.Port, Paths.Home, Paths.Token(), Paths.Version) { AfterWrite = workspace.NotifyWritten, BeforeCall = () => workspace.WaitLoaded(TimeSpan.FromSeconds(60)) }); }
+            try
+            {
+                agents = await AgentEndpoint.StartAsync(new AgentEndpointOptions(Paths.Port, Paths.Home, Paths.Token(), Paths.Version)
+                {
+                    AfterWrite = workspace.NotifyWritten,
+                    BeforeCall = () => workspace.WaitLoaded(TimeSpan.FromSeconds(60)),
+                    Activate = () => { log.LogInformation("activated: another start of the app asked this window to come to the front"); main.MainWindow.Invoke(() => SingleInstance.BringToFront(main.MainWindow)); },
+                });
+            }
             catch (Exception e) { LogCrash("Starting the agent endpoint failed; the app goes on without serving agents.\n" + e); }
             try { foreach (string lost in RunMarker.Begin(Paths.Logs, Environment.ProcessId)) log.LogWarning("{Text}", lost); }   // how the last run ended, named as far as there is evidence
             catch (Exception) { }
@@ -191,6 +210,7 @@ internal static class Program
         catch (Exception e) { LogCrash("Waiting for the last writes on exit failed; the app closes anyway. " + e); }
         try { workspace.SaveIndexes(); }   // the last writes are in the board: what the app read and changed is kept for the next start
         catch (Exception e) { LogCrash("Saving the index on exit failed; the app closes anyway. " + e); }
+        WriterLock.ReleaseAll();   // the boards' writer locks: another instance waiting on one takes it within 5 s (the OS would let go at the process's end anyway)
         try { agents?.DisposeAsync().AsTask().Wait(TimeSpan.FromSeconds(5)); }
         catch (Exception e) { LogCrash("Stopping the agent endpoint failed; the app closes anyway. " + e); }
         try { main.Services.GetService<BoardSyncService>()?.SyncOnExit().GetAwaiter().GetResult(); }   // what has not been synced yet goes now, for at most 15 seconds
@@ -198,6 +218,7 @@ internal static class Program
         RunMarker.End(Paths.Logs, Environment.ProcessId);
         OpenSpecStoreApi.Close();
         log.LogInformation("Exited cleanly");
+        GC.KeepAlive(onlyInstance);   // held to the end: the next start is the first again only once this one has gone
     }
 
     /// <summary>
@@ -257,4 +278,79 @@ internal static class Program
         AppLog.Logger("Crash").LogError("{Text}", text);   // the run's log too: the crash file stays for what a run's log cannot hold (a run that never started one)
         AppLog.WriteCrashNote(text, DateTime.Now);
     }
+}
+
+/// <summary>
+/// Decision 3 (#wi254, #n973): one app instance per user and app folder (<see cref="Paths.Home"/>, which RTM_HOME moves for demos and tests). The first start holds a named mutex for its life; a later
+/// start finds it held, asks the running instance to come to the front over its agent endpoint (POST /activate with the token, found through server.json) and exits. The OS lets go of a crashed
+/// holder's mutex. The --mcp relay is not an instance and never asks.
+/// </summary>
+internal static partial class SingleInstance
+{
+    /// <summary><c>Global\RepoTasks-</c> and the start of the SHA-256 of the app folder's full path (lower case, no trailing separator): the folder is under the user's profile unless RTM_HOME moves it.</summary>
+    public static string MutexName(string home)
+    {
+        string key = Path.GetFullPath(home).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar).ToLowerInvariant();
+        return @"Global\RepoTasks-" + Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(key)))[..16].ToLowerInvariant();
+    }
+
+    /// <summary>"first": this start made the mutex and holds it (<paramref name="held"/>, kept for the process's life); "activate": another instance holds it. A mutex that cannot be opened at all is no reason not to start ("first", nothing held).</summary>
+    public static string Decide(string name, out Mutex? held)
+    {
+        held = null;
+        try
+        {
+            Mutex mutex = new(initiallyOwned: true, name, out bool created);
+            if (created) { held = mutex; return "first"; }
+            mutex.Dispose();
+            return "activate";
+        }
+        catch (Exception e) when (e is UnauthorizedAccessException or IOException or WaitHandleCannotBeOpenedException) { return "first"; }
+    }
+
+    /// <summary>Asks the instance that serves <paramref name="home"/> (its server.json) to bring its window to the front; false when it cannot be reached or refused the token.</summary>
+    public static async Task<bool> ActivateAsync(string home, string token)
+    {
+        if (Paths.ReadServerJson(home) is not { } server) return false;
+        if (OperatingSystem.IsWindows()) AllowSetForegroundWindow(server.Pid);   // Windows lets the running instance take the foreground from this start
+        using HttpClient http = new() { Timeout = TimeSpan.FromSeconds(5) };
+        using HttpRequestMessage request = new(HttpMethod.Post, $"http://127.0.0.1:{server.Port}/activate");
+        request.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
+        try
+        {
+            using HttpResponseMessage answer = await http.SendAsync(request).ConfigureAwait(false);
+            return answer.IsSuccessStatusCode;
+        }
+        catch (Exception e) when (e is HttpRequestException or TaskCanceledException) { return false; }
+    }
+
+    /// <summary>The main window comes to the front: restored when minimized, raised over the others (a top-most toggle) and given the foreground. On the window's thread.</summary>
+    public static void BringToFront(Photino.NET.PhotinoWindow window)
+    {
+        try
+        {
+            IntPtr handle = window.WindowHandle;
+            if (OperatingSystem.IsWindows() && handle != IntPtr.Zero && IsIconic(handle)) ShowWindow(handle, 9);   // SW_RESTORE
+            window.SetTopMost(true);
+            window.SetTopMost(false);
+            if (OperatingSystem.IsWindows() && handle != IntPtr.Zero) SetForegroundWindow(handle);
+        }
+        catch (Exception e) { AppLog.Logger("Program").LogWarning(e, "Bringing the window to the front failed"); }
+    }
+
+    [System.Runtime.InteropServices.LibraryImport("user32.dll")]
+    [return: System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.Bool)]
+    private static partial bool AllowSetForegroundWindow(int processId);
+
+    [System.Runtime.InteropServices.LibraryImport("user32.dll")]
+    [return: System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.Bool)]
+    private static partial bool SetForegroundWindow(IntPtr window);
+
+    [System.Runtime.InteropServices.LibraryImport("user32.dll")]
+    [return: System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.Bool)]
+    private static partial bool IsIconic(IntPtr window);
+
+    [System.Runtime.InteropServices.LibraryImport("user32.dll")]
+    [return: System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.Bool)]
+    private static partial bool ShowWindow(IntPtr window, int command);
 }

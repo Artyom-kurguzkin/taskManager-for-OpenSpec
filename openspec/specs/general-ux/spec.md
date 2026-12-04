@@ -250,3 +250,66 @@ Ctrl+Shift+> SHALL open and close a right panel: an empty column of the window's
 #### Scenario: A narrow window has no right panel
 - **WHEN** the window is narrower than the width at which panes sit side by side
 - **THEN** the right panel is not shown
+
+### Requirement: List column headers show their controls only on hover
+A list column header SHALL show only the column's name at rest, plus a mark for what is on (sort arrow, filled funnel). While the pointer is over it, a control in it has keyboard focus, or its filter panel is open, the name SHALL hide and the filter, sort and hide controls SHALL share its width, each at least 24 by 24 pixels with a gap. The header SHALL show a grab or drag cursor only during a drag.
+
+#### Scenario: A header at rest
+- **WHEN** the pointer is not over a list column header and no sort or filter is on for that column
+- **THEN** the header shows only the column's name
+
+#### Scenario: A sorted column at rest
+- **WHEN** the list is sorted by a column and the pointer is elsewhere
+- **THEN** that header shows its name and the sort arrow
+
+#### Scenario: Pointing at a header
+- **WHEN** the pointer is over a column header
+- **THEN** the name is hidden and the filter, sort and hide controls are spread across the header, each at least 24 by 24 pixels
+- **AND** the pointer shows no grab or drag cursor
+
+#### Scenario: Clicking a header and moving on
+- **WHEN** the user clicks a column header and then moves the pointer without pressing
+- **THEN** the cursor stays the normal one over the page and no drag state is set
+
+### Requirement: Settings are tabs
+
+The Settings page SHALL show a row of tabs: General, then one per open project named after it. General SHALL hold every setting that is not per project; a project's tab SHALL hold its Location, Plans, Images, Board storage and Statuses, in that order. The chosen tab SHALL be remembered in the window and SHALL NOT be saved in the settings file.
+
+#### Scenario: Opening Settings
+
+- **WHEN** the user opens Settings in a window that has not chosen a tab
+- **THEN** the tabs are General and one per open project, General is chosen, and its rows are the settings that are not per project
+
+#### Scenario: Choosing a project's tab
+
+- **WHEN** the user chooses a project's tab
+- **THEN** only that project's rows are shown, in the order Location, Plans, Images, Board storage, Statuses, and General's rows and the other projects' rows are not
+
+#### Scenario: Coming back
+
+- **WHEN** the user leaves Settings from a project's tab and opens Settings again in the same window
+- **THEN** that project's tab is chosen; if the project is no longer open, General is
+
+### Requirement: Every setting is a table row
+
+Inside a tab every setting SHALL be one row of a two-column table, the label on the left and the control on the right, under the tab title with at most one short line of help. A setting SHALL NOT sit in a card or frame.
+
+#### Scenario: A row
+
+- **WHEN** a tab is shown
+- **THEN** each setting is one row with its label in the left cell and its control in the right cell, and no card surrounds a setting
+
+### Requirement: The side menu keeps secondary views behind icons
+The side menu SHALL open the saved arrangements from an icon on the Organise header and show the colour legend only after its icon next to the colour dropdown is clicked; opening the current log file SHALL be an action of the Settings page's Logs folder row, not of the side menu.
+
+#### Scenario: Saved arrangements from the Organise header
+- **WHEN** the user clicks the arrangements icon on the Organise header
+- **THEN** a popup lists the saved arrangements with open, delete, and a name box with save as
+
+#### Scenario: The colour legend
+- **WHEN** the board is coloured by a property
+- **THEN** the legend is hidden until the icon next to the colour dropdown is clicked, and a second click hides it
+
+#### Scenario: Opening the log
+- **WHEN** the user opens Settings
+- **THEN** the Logs folder row has Open current log and the side menu has no such entry

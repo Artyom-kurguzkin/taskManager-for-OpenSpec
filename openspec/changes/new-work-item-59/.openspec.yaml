@@ -1,0 +1,12 @@
+schema: spec-driven
+skip_specs: true
+created: 2026-12-03
+x-rtm:
+  id: 251
+  title: sync logs show up in work item feed
+  status: Planning
+  priority: high
+  contributors: [Artyom-kurguzkin]
+  features: [work-feed]
+  label: bug
+  moved: 2026-12-03

@@ -5,7 +5,8 @@ namespace TaskManager.Components.Chat;
 
 /// <summary>
 /// What the chat's column shows (#wi247 C6, plan 2.7), shared by the panel, the prompt strip and the overlay: the live chat or a stored one, the prompts selected, the event types
-/// and the words. With nothing selected every prompt is searched. Not a service: one per panel; the event types are kept per computer by the overlay.
+/// and the words. With nothing selected every prompt is searched. One per window, kept by its <see cref="ChatSession"/> (<see cref="ChatSession.Finder"/>), so closing the panel keeps
+/// a stored chat shown; the event types are kept per computer by the overlay.
 /// </summary>
 public sealed class PromptFinder
 {
@@ -17,7 +18,7 @@ public sealed class PromptFinder
     ];
 
     public bool Open { get; set; }
-    /// <summary>The event types kept on this computer were read (once per panel).</summary>
+    /// <summary>The event types kept on this computer were read (once per window).</summary>
     public bool Primed { get; set; }
     /// <summary>The stored chat shown instead of the live one, or null.</summary>
     public StoredChat? Stored { get; private set; }

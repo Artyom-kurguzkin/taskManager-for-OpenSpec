@@ -175,9 +175,16 @@ else
         if (narrow != narrowWindow) { narrowWindow = narrow; Popups.SetNarrowWindow(narrow); }
         int reported = await Js.InvokeAsync<int>("rtm.watchFit", self);
         fit = reported > 0 ? reported : int.MaxValue;
+        scriptReady = true;
         StateHasChanged();
         await ApplyTheme();
     }
+
+    /// <summary>
+    /// The first render's calls into the page's script came back: from here on a change of the settings is sent to it. Before that one is not (the page's scripts may still be loading; the first
+    /// render applies the settings as they are then), so no call fails for want of <c>rtm</c> (#wi254 C8b).
+    /// </summary>
+    private bool scriptReady;
 
     /// <summary>A drag of a splitter ended or an Alt+[ / Alt+] settled: the side menu's and the right panel's widths (null = the default) are saved. Pane widths are not.</summary>
     [JSInvokable]
@@ -199,9 +206,11 @@ else
         return InvokeAsync(ApplyTheme);
     }
 
-    private void OnSettings() => InvokeAsync(async () =>
+    private void OnSettings() => _ = InvokeAsync(async () =>
     {
-        await ApplyTheme();
+        if (!scriptReady) return;   // the first render applies them
+        try { await ApplyTheme(); }
+        catch (Exception e) when (e is JSException or JSDisconnectedException or TaskCanceledException) { }   // the window is closing: nothing to theme
     });
 
     /// <summary>Theme comes from Settings (System or one of <see cref="Themes"/>); the script resolves it to a concrete

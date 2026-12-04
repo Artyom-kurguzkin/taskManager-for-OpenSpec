@@ -69,11 +69,13 @@ internal static class Commands
         OpenSpecStoreModule.LastSeen.Clear();
     }
 
-    /// <summary>Creates a folder and the missing ones above it, each marked as the app's own: the watcher reports every folder that appears, and an unmarked one reloads every open page 300 ms after the save.</summary>
+    /// <summary>Creates a folder and the missing ones above it, each taken into the walk's stamps as the app's own (#wi254 C5): the next look, and the watcher's report of it, are no news.</summary>
     internal static void CreateOwnedDirectory(string dir)
     {
-        for (string? d = Path.GetFullPath(dir); d is not null && !Directory.Exists(d); d = Path.GetDirectoryName(d)) OpenSpecStoreModule.Own(d);
+        List<string> made = [];
+        for (string? d = Path.GetFullPath(dir); d is not null && !Directory.Exists(d); d = Path.GetDirectoryName(d)) made.Add(d);
         Directory.CreateDirectory(dir);
+        if (made.Count > 0 && OpenSpecStoreModule.Current is { } repo) Verification.Adopt(repo, made);
     }
 
     /// <summary>
@@ -102,7 +104,6 @@ internal static class Commands
         {
             string tail = Path.GetFileName(temp)[name.Length..];   // ".tmp" or ".<8 hex>.tmp"
             if (tail != ".tmp" && !(tail.Length == 13 && tail[0] == '.' && tail[1..9].All(Uri.IsHexDigit))) continue;
-            OpenSpecStoreModule.Own(temp);
             try { File.Delete(temp); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }   // still open somewhere: the next write tries again
         }
     }
@@ -127,7 +128,11 @@ internal static class Commands
         public void Dispose() => Interlocked.Exchange(ref gate, null)?.Release();
     }
 
-    /// <summary>Writes the file if what the app last read of it is still on disk. The change folder is locked from the check to the move, so another process cannot slip a write in between; a lock that is not released in time is a refusal with its reason.</summary>
+    /// <summary>
+    /// Writes the file if what the app last read of it is still on disk. The change folder is locked from the check to the move, so another process cannot slip a write in between; a lock that is
+    /// not released in time is a refusal with its reason, and so is a file another program holds (not readable, or not replaceable after <see cref="MoveOver"/>'s retries): never an exception,
+    /// because many callers run on a pool thread, where one would end the app (#wi247 1.48).
+    /// </summary>
     internal static (bool Success, string Message) WriteText(string path, string content)
     {
         string full = Path.GetFullPath(path);
@@ -137,7 +142,12 @@ internal static class Commands
             using (FolderLock.ForPath(full)) return WriteLocked(full, content);
         }
         catch (TimeoutException e) { return (false, e.Message); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return Unwritable(full, e); }
     }
+
+    /// <summary>The refusal for a file another program holds: which file, and the system's reason.</summary>
+    private static (bool Success, string Message) Unwritable(string full, Exception e) =>
+        (false, $"{Path.GetFileName(Path.GetDirectoryName(full))}/{Path.GetFileName(full)} could not be written ({e.Message.TrimEnd('.')})");
 
     /// <summary>
     /// Reads the file as it is now (under the folder's lock), lets <paramref name="edit"/> change it and writes the result: no stale refusal, because the
@@ -152,6 +162,7 @@ internal static class Commands
             using (FolderLock.ForPath(full)) return WriteLocked(full, edit(Queries.ReadTextHeld(full)));
         }
         catch (TimeoutException e) { return (false, e.Message); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return Unwritable(full, e); }
     }
 
     private static (bool Success, string Message) WriteLocked(string full, string content)
@@ -159,19 +170,17 @@ internal static class Commands
         string? onDisk = Queries.ReadShared(full);
         // Only files the app has read are guarded. A file that has since been moved or deleted (an archived change folder
         // whose name a new change reuses) is not a conflict: writing there overwrites nothing.
-        if (OpenSpecStoreModule.LastSeen.TryGetValue(full, out string? seen) && onDisk is not null && seen != onDisk) return (false, StaleMessage);
+        if (OpenSpecStoreModule.LastSeen.TryGetValue(full, out Seen seen) && onDisk is not null && !seen.Holds(onDisk)) return (false, StaleMessage);
         CreateOwnedDirectory(Path.GetDirectoryName(full)!);
-        OpenSpecStoreModule.Own(full);
         RemoveLeftoverTemps(full);
-        string tmp = TempName(full);   // write beside, then swap in: a reader or a crash never sees half a file
-        OpenSpecStoreModule.Own(tmp);   // the watcher would report the temp file otherwise
+        string tmp = TempName(full);   // write beside, then swap in: a reader or a crash never sees half a file (the watcher's report of it is no news: gone, and never in the stamps)
         try
         {
             File.WriteAllText(tmp, content);
             MoveOver(tmp, full);
         }
         catch { try { File.Delete(tmp); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { } throw; }
-        OpenSpecStoreModule.LastSeen[full] = content;
+        OpenSpecStoreModule.See(full, content);
         OpenSpecStoreModule.Remember(full, content);   // what was written and the stamp it left: readers and the watcher's echo go by it (a write that failed above never gets here)
         OpenSpecStoreModule.Touch(full);   // this write's one version bump, after it, so a cache rebuilt meanwhile still counts as stale
         return (true, "");
@@ -180,16 +189,28 @@ internal static class Commands
     internal static (bool Success, string Message) WriteRtmBlock(string yamlPath, string blockYaml)
     {
         string full = Path.GetFullPath(yamlPath);
-        string current = OpenSpecStoreModule.LastSeen.TryGetValue(full, out string? seen) ? seen ?? "" : Queries.ReadText(full);
+        (string? current, Exception? error) = LastSeenOrRead(full);
+        if (current is null) return Unwritable(full, error!);
         return WriteText(full, RtmBlock.Replace(current, blockYaml));
     }
 
     internal static (bool Success, string Message) WriteRtmSection(string yamlPath, string key, string? sectionYaml)
     {
         string full = Path.GetFullPath(yamlPath);
-        string current = OpenSpecStoreModule.LastSeen.TryGetValue(full, out string? seen) ? seen ?? "" : Queries.ReadText(full);
+        (string? current, Exception? error) = LastSeenOrRead(full);
+        if (current is null) return Unwritable(full, error!);
         string block = RtmBlock.Replace(RtmBlock.Extract(current) ?? "", key, sectionYaml);
         return WriteText(full, RtmBlock.Replace(current, RtmBlock.Root, block.Trim().Length == 0 ? null : block));
+    }
+
+    /// <summary>
+    /// The file's text to edit: as it is now, not recorded again when the app saw it before (#wi254 2.16: the record keeps a hash, not the text), so the write that follows is still checked against what
+    /// the app saw (a file changed since is refused as stale); a file the app never read is read and recorded. A file another program holds is the error instead (the write is refused with it, never thrown).
+    /// </summary>
+    private static (string? Text, Exception? Error) LastSeenOrRead(string full)
+    {
+        try { return (OpenSpecStoreModule.LastSeen.ContainsKey(full) ? Queries.ReadUnrecorded(full) ?? "" : Queries.ReadText(full), null); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return (null, e); }
     }
 
     /// <summary>Replaces one section of the project's config.yaml with <paramref name="value"/> (lists as [a, b] when asked); null removes it. Everything else in the file stays as it was.</summary>
@@ -207,37 +228,50 @@ internal static class Commands
     {
         if (Queries.ConfigFileOf(repoRoot) is not string file) return (false, "No repository is open");
         string full = Path.GetFullPath(file);
-        string current = Queries.ReadText(full);
-        string? line = value is null ? null : YamlText.Writer(model: false, flowLists: false).Serialize(new Dictionary<string, string> { [key] = value }).Replace("\r\n", "\n").TrimEnd('\n');
-        string block = RtmBlock.ReplaceInline(RtmBlock.Extract(current) ?? "", key, line);
-        return WriteText(full, RtmBlock.Replace(current, RtmBlock.Root, block.Trim().Length == 0 ? null : block));
+        try
+        {
+            string current = Queries.ReadText(full);
+            string? line = value is null ? null : YamlText.Writer(model: false, flowLists: false).Serialize(new Dictionary<string, string> { [key] = value }).Replace("\r\n", "\n").TrimEnd('\n');
+            string block = RtmBlock.ReplaceInline(RtmBlock.Extract(current) ?? "", key, line);
+            return WriteText(full, RtmBlock.Replace(current, RtmBlock.Root, block.Trim().Length == 0 ? null : block));
+        }
+        // The file is held by another program (not readable, or not replaceable after MoveOver's retries): a refusal like the lock's timeout, never an exception, because the board sync calls this on a pool thread, where one would end the app.
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return (false, $"openspec/config.yaml could not be written ({e.Message.TrimEnd('.')})"); }
     }
 
+    /// <summary>The refusal for a delete or a move that a file or folder another program holds (or a permission) stops: what, and the system's reason; never an exception (#wi247 1.49, as <see cref="WriteText"/>).</summary>
+    private static (bool Success, string Message) Stuck(string what, string full, Exception e) =>
+        (false, $"{Path.GetFileName(full)} could not be {what} ({e.Message.TrimEnd('.')})");
+
+    /// <summary>
+    /// Deletes the folder with everything in it. A lock not given in time, or a file in it another program holds, is a refusal with its reason; files that were not held may be gone by then,
+    /// so what the app remembers of the folder is dropped either way.
+    /// </summary>
     internal static (bool Success, string Message) DeleteFolder(string path)
     {
         string full = Path.GetFullPath(path);
         if (!Directory.Exists(full)) return (true, "");
+        (bool Success, string Message) refused = (true, "");
         try
         {
             using (FolderLock.ForPath(full))
             {
-                OpenSpecStoreModule.Own(full);
-                foreach (string entry in Directory.EnumerateFileSystemEntries(full, "*", SearchOption.AllDirectories)) OpenSpecStoreModule.Own(entry);   // the watcher reports each file inside
                 Directory.Delete(full, recursive: true);
             }
         }
         catch (TimeoutException e) { return (false, e.Message); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { refused = Stuck("deleted", full, e); }
         OpenSpecStoreModule.DropWritten(full);
         OpenSpecStoreModule.Touch(full);
-        return (true, "");
+        return refused;
     }
 
     internal static (bool Success, string Message) DeleteFile(string path)
     {
         string full = Path.GetFullPath(path);
         if (!File.Exists(full)) return (true, "");
-        OpenSpecStoreModule.Own(full);
-        File.Delete(full);
+        try { File.Delete(full); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return Stuck("deleted", full, e); }
         OpenSpecStoreModule.LastSeen.TryRemove(full, out _);
         OpenSpecStoreModule.DropWritten(full);
         OpenSpecStoreModule.Touch(full);
@@ -249,12 +283,13 @@ internal static class Commands
         string src = Path.GetFullPath(from), dst = Path.GetFullPath(to);
         if (!Directory.Exists(src)) return (false, "That folder no longer exists");
         if (Directory.Exists(dst)) return (false, $"{Path.GetFileName(dst)} already exists");
-        OpenSpecStoreModule.Own(src);
-        foreach (string entry in Directory.EnumerateFileSystemEntries(src, "*", SearchOption.AllDirectories)) OpenSpecStoreModule.Own(entry);
-        CreateOwnedDirectory(Path.GetDirectoryName(dst)!);
-        Directory.Move(src, dst);
-        OpenSpecStoreModule.Own(dst);
-        foreach (string entry in Directory.EnumerateFileSystemEntries(dst, "*", SearchOption.AllDirectories)) OpenSpecStoreModule.Own(entry);
+        try
+        {
+            CreateOwnedDirectory(Path.GetDirectoryName(dst)!);
+            Directory.Move(src, dst);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return Stuck("moved", src, e); }   // a file in it is held by another program: the folder stays where it was
+        // The folder has moved: nothing from here on is a refusal (the folder is at dst, not at src). Its stamps are taken as the app's own by Touch; one that cannot be listed is found by the next look (#wi247 1.50).
         OpenSpecStoreModule.DropWritten(src);
         OpenSpecStoreModule.DropWritten(dst);
         OpenSpecStoreModule.Touch(src, dst);

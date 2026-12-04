@@ -40,7 +40,7 @@
 @code {
     // The board hands its own answer in (TestsFailing, Today): a card that is drawn reads no service, no results file and no clock. Standing alone
     // (no value given) it asks: any linked test failed in the newest results file (LinkedTestRuns caches the file).
-    private bool Failing => TestsFailing ?? (Item.Tests is { Count: > 0 } links && TestResultsCache.Get().Results.Any(r => r.Outcome == "failed" && links.Any(t => t.Suite == r.Suite && t.Test == r.Test)));
+    private bool Failing => TestsFailing ?? (Item.Tests is { Count: > 0 } links && TestResultsCache.Known().Results.Any(r => r.Outcome == "failed" && links.Any(t => t.Suite == r.Suite && t.Test == r.Test)));
 
     /// <summary>The day by the page's clock (a registered <see cref="TimeProvider"/>, the system's otherwise): a test moves it by hand.</summary>
     private DateOnly Day => Today ?? Ui.Today(Ui.ClockOf(Services));

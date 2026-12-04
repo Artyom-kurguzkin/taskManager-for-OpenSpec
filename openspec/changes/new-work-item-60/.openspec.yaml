@@ -1,0 +1,11 @@
+schema: spec-driven
+skip_specs: true
+created: 2026-12-03
+x-rtm:
+  id: 252
+  title: work item metadata should be shown in context menu
+  status: Planning
+  contributors: [Artyom-kurguzkin]
+  features: [work-feed]
+  label: enhancement
+  moved: 2026-12-03

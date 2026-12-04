@@ -17,6 +17,7 @@ internal static partial class Commands
     /// <summary>Loads the item's x-rtm block, applies <paramref name="change"/>, and writes it back (stamping a provisional id).</summary>
     internal static (bool Success, string Message) Update(int id, Action<Rtm> change, bool syncSkipSpecs = true)
     {
+        ProjectLog.WarnUnfinishedMoves(id);   // decision 7: a merge, archive or fold of this item that never finished is named in the log
         if (Queries.Get(id) is not WorkItem item) return (false, NotFound);
         string yaml = Queries.Yaml(item.Path);
         Rtm meta;
@@ -35,7 +36,7 @@ internal static partial class Commands
     internal static int RewritePaths(Func<string, string?> newPath)
     {
         int count = 0;
-        foreach (WorkItem w in Queries.GetAll(includeHidden: true).ToList())
+        foreach (WorkItem w in Queries.GetAll(includeHidden: true).Concat(Queries.Archived()).ToList())   // the archived ones whole: their plan and documents
         {
             string? plan = w.Plan is { Length: > 0 } p ? newPath(p) : null;
             List<string> docs = [.. (w.Docs ?? []).Select(d => newPath(d) ?? d)];
@@ -94,13 +95,17 @@ internal static partial class Commands
     /// <summary>
     /// Appends one event to the log in <paramref name="dir"/>. <paramref name="session"/>: a repeatable edit (a field set again soon after, by the same computer and actor) replaces its own latest event instead of adding one.
     /// </summary>
-    private static BoardEvent? Emit(string dir, string kind, string target, JsonObject fields, string say, bool session = false, string? causedBy = null)
+    private static BoardEvent? Emit(string dir, string kind, string target, JsonObject fields, string say, bool session = false, string? causedBy = null) =>
+        EmitResult(dir, kind, target, fields, say, session, causedBy).Event;
+
+    /// <summary><see cref="Emit(string, string, string, JsonObject, string, bool, string?)"/> that says whether the event was written (a muted log counts as written), for a step that must stop when its log was refused (#wi247 1.49: Merge).</summary>
+    private static (bool Success, string Message, BoardEvent? Event) EmitResult(string dir, string kind, string target, JsonObject fields, string say, bool session = false, string? causedBy = null)
     {
         try
         {
-            return (session ? EventLog.AppendSessionEvent(dir, Actor(), kind, target, fields, say, causedBy: causedBy) : EventLog.AppendEvent(dir, Actor(), kind, target, fields, say, causedBy: causedBy)).Event;
+            return session ? EventLog.AppendSessionEvent(dir, Actor(), kind, target, fields, say, causedBy: causedBy) : EventLog.AppendEvent(dir, Actor(), kind, target, fields, say, causedBy: causedBy);
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException) { return null; }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException) { return (false, e.Message, null); }
     }
 
     /// <summary>An event of the item <paramref name="id"/> in its own log (<c>wi:&lt;id&gt;</c>).</summary>
@@ -284,6 +289,17 @@ internal static partial class Commands
         (bool ok, string message) = Update(id, m => { if (item.Status != status) m.Moved = Today(); });
         if (!ok) return (ok, message);
         if (RefreshDeltas(item.Path) is { Success: false } stale) return stale;   // before the CLI sees them
+        // Decision 7 (#wi254 C3): the archive's intent goes in the project's log before the folder moves; one that cannot be written stops it with the folder where it is.
+        (bool intended, string notIntended, string? begun) = ProjectLog.MoveBegun("archive", [id], [item.Path], $"archive/{DateTime.Today:yyyy-MM-dd}-{item.Folder}");
+        if (!intended) return (false, $"{item.Folder} was not archived: the project's event log could not be written ({notIntended.TrimEnd('.')}).");
+        (bool Success, string Message) archivedResult = Archive(id, item, status);
+        ProjectLog.MoveEnded(begun, "archive", archivedResult.Success, archivedResult.Message);
+        return archivedResult;
+    }
+
+    /// <summary>The archive's moves, after its intent is in the project's log: a free folder name when today's is taken, then the OpenSpec CLI (with fewer checks when it refuses), then the item's events.</summary>
+    private static (bool Success, string Message) Archive(int id, WorkItem item, string status)
+    {
         string folder = item.Folder;
         if (Directory.Exists(Path.Combine(OpenSpecStoreApi.OpenSpecRoot!, "changes", "archive", $"{DateTime.Today:yyyy-MM-dd}-{folder}")))
         {   // the CLI names the archive <today>-<folder> and refuses to overwrite: take a free name first
@@ -304,11 +320,15 @@ internal static partial class Commands
             if (archived && i == 2) NoteSpecsNotMerged(folder, first);
         }
         OpenSpecStoreApi.MarkOwnChange(item.Path);   // the CLI moved folders: invalidate cached reads
+        if (archived && OpenSpecStoreApi.OpenSpecRoot is string openspec) OpenSpecStoreApi.MarkOwnChange(Path.Combine(openspec, "specs"));   // and merged the item's deltas into the main specs
         if (archived)   // into the archived folder, where the item lives now
         {
             BoardEvent? moved = Emit(id, "status", new JsonObject { ["status"] = status, ["moved"] = Today() }, $"{item.Status} -> {status}");
             if (ArchivedDir(folder) is string dir)   // where the folder went, for a sync that finds it gone
+            {
+                OpenSpecStoreApi.MarkOwnChange(dir);   // the CLI made it: its stamps are the app's own, not an outside change (#wi254 C5)
                 Emit(id, "archived", new JsonObject { ["folder"] = $"archive/{Path.GetFileName(dir)}", ["from"] = item.Folder }, $"{item.Folder} -> archive/{Path.GetFileName(dir)}", causedBy: moved?.Id);
+            }
         }
         return archived ? (true, "") : (false, first);
     }
@@ -332,7 +352,7 @@ internal static partial class Commands
         string note = $"---\nid: {noteId}\nby: App\ncreated: {created}\n---\n# Archived without merging its specs\n\n"
             + "The OpenSpec CLI refused to merge this item's specs into `openspec/specs`, so the item was archived with its specs left in its own `specs/` folder. The CLI said:\n\n"
             + $"```\n{why}\n```\n";
-        OpenSpecStoreApi.WriteText(Path.Combine(dir, "notes", $"n{noteId}.md"), note);
+        OpenSpecStoreApi.WriteText(Path.Combine(dir, "notes", $"n{noteId}.md"), note).Warned($"Archiving {folder}: the note that says its specs were not merged");
         OpenSpecStoreApi.MarkOwnChange(dir);
     }
 
@@ -421,7 +441,7 @@ internal static partial class Commands
     /// <summary>Renames a feature and carries every work item along: delta spec folders for it move, x-rtm links are renamed.</summary>
     internal static (bool Success, string Message, string? NewPath) RenameFeature(string path, string name)
     {
-        List<WorkItem> items = Queries.GetAll(includeHidden: true).ToList();
+        List<WorkItem> items = [.. Queries.GetAll(includeHidden: true), .. Queries.Archived()];   // the archived ones whole: their feature links
         (bool ok, string message, string? newPath) = Features.FeaturesApi.RenameFeature(path, name);
         if (!ok || newPath == path) return (ok, message, newPath);
         string Rel(string p) => p.Replace('/', Path.DirectorySeparatorChar);
@@ -618,7 +638,7 @@ internal static partial class Commands
         HashSet<string> used = new(StringComparer.OrdinalIgnoreCase);
         if (Directory.Exists(changes)) used.UnionWith(Directory.EnumerateDirectories(changes).Select(d => Path.GetFileName(d)));
         if (Directory.Exists(archive)) used.UnionWith(Directory.EnumerateDirectories(archive).Select(d => DatePrefix().Replace(Path.GetFileName(d), "")));
-        used.UnionWith(Queries.GetAll(includeHidden: true).SelectMany(w => w.MergedFolders ?? []));   // a merge deletes its sources' folders, but git remembers them
+        used.UnionWith(Queries.Everything().SelectMany(w => w.MergedFolders ?? []));   // a merge deletes its sources' folders, but git remembers them
         return used;
     }
 
@@ -660,7 +680,7 @@ internal static partial class Commands
         if (OpenSpecStoreApi.OpenSpecRoot is not string root) return (false, "No repository is open", 0);
         if (string.IsNullOrWhiteSpace(title)) return (false, "Give the work item a title", 0);
         StampProvisionalIds();
-        int id = OpenSpecStoreApi.Allocate("work-item", roots => roots.Max(r => Queries.MaxIdUnder(r)));
+        int id = OpenSpecStoreApi.Allocate(OpenSpecStoreApi.ItemCounter, Queries.MaxIdUnder);
         string basePath = inArchive ? Path.Combine("changes", "archive") : "changes";
         string slug = FreeFolderName(folder ?? Proposal.Slug(title));
         string name = inArchive ? $"{DateTime.Today:yyyy-MM-dd}-{slug}" : slug;
@@ -699,6 +719,8 @@ internal static partial class Commands
     /// (#wiN in its proposal, tasks, notes, events and title) follows it, and its worklog records the renumbering. References other
     /// items hold to the number stay as they are: they most likely meant the keeper. With nothing duplicated nothing is read
     /// again and nothing is written. Returns what was renumbered.
+    /// #wi244: a twin with the keeper's folder name (an archive's day aside) that is the same item (see <see cref="SameItem"/>) is not another change but the item
+    /// archived on one computer and still open on another: it is folded into the keeper (<see cref="FoldInto"/>), not renumbered; and copies an earlier scan renumbered are folded back first.
     /// </summary>
     internal static IReadOnlyList<(int OldId, int NewId, string Folder)> ResolveDuplicateIds()
     {
@@ -706,7 +728,8 @@ internal static partial class Commands
         if (OpenSpecStoreApi.OpenSpecRoot is null) return [];
         lock (RepairGate)
         {
-            static List<List<WorkItem>> Twins() => [.. Queries.GetAll(includeHidden: true).GroupBy(w => w.Id).Where(g => g.Count() > 1).Select(g => g.OrderBy(w => w.Archived ? 0 : 1).ThenBy(w => w.Created).ThenBy(w => w.Folder, StringComparer.Ordinal).ToList())];
+            static List<List<WorkItem>> Twins() => [.. Queries.Everything().GroupBy(w => w.Id).Where(g => g.Count() > 1).Select(g => g.Select(Queries.Whole).OrderBy(w => w.Archived ? 0 : 1).ThenBy(w => w.Created).ThenBy(w => w.Folder, StringComparer.Ordinal).ToList())];
+            foreach ((WorkItem copy, WorkItem keeper) in SplitCopies()) FoldInto(copy, keeper);   // #wi244: what an earlier scan split into two numbers is one item again
             List<List<WorkItem>> groups = Twins();
             if (groups.Count == 0) return [];
             StampProvisionalIds();   // before a new number is handed out, which would shift the provisional ones
@@ -714,10 +737,11 @@ internal static partial class Commands
             foreach (List<WorkItem> twins in groups)
             foreach (WorkItem w in twins.Skip(1))
             {
+                if (SameItem(twins[0], w)) { FoldInto(w, twins[0]); continue; }   // #wi244: one item in two folders (archived here, still open there): one item, not two numbers
                 string yaml = Queries.Yaml(w.Path);
                 Rtm meta = Metadata.TryRead<Rtm>(yaml, out string? problem);
                 if (problem is not null) continue;   // does not parse: left as it is until fixed, and the warning stays
-                int newId = OpenSpecStoreApi.Allocate("work-item", roots => roots.Max(r => Queries.MaxIdUnder(r)));
+                int newId = OpenSpecStoreApi.Allocate(OpenSpecStoreApi.ItemCounter, Queries.MaxIdUnder);
                 FollowId(w.Path, w.Id, newId);
                 meta.Id = newId;
                 if (meta.Title is not null) meta.Title = OpenSpecStoreApi.RenameReference(meta.Title, "item", w.Id, newId);
@@ -737,13 +761,14 @@ internal static partial class Commands
         {
             if (!File.Exists(file)) continue;
             string text = OpenSpecStoreApi.ReadText(file), now = OpenSpecStoreApi.RenameReference(text, "item", oldId, newId);
-            if (now != text) OpenSpecStoreApi.WriteText(file, now);
+            if (now != text) OpenSpecStoreApi.WriteText(file, now).Warned($"Renumbering #wi{oldId} to #wi{newId}: {Path.GetFileName(file)} still says #wi{oldId}");
         }
     }
 
     /// <summary>
     /// Provisional numbers are "highest stored + n", so storing a new number would shift them. Before allocating,
-    /// write every provisional number into its change so links like #wi125 never start pointing elsewhere.
+    /// write every provisional number into its change so links like #wi125 never start pointing elsewhere. The number is claimed from the shared counter (#wi254 C4):
+    /// it is kept while no worktree or process took it; one the counter already handed out is replaced by the counter's next, and what the change says about itself follows it, with a renumbered event.
     /// </summary>
     private static void StampProvisionalIds()
     {
@@ -752,8 +777,15 @@ internal static partial class Commands
             string yaml = Queries.Yaml(w.Path);
             Rtm meta = Metadata.TryRead<Rtm>(yaml, out string? problem);
             if (problem is not null || meta.Id is not null) continue;
-            meta.Id = w.Id;
-            Metadata.Write(yaml, meta);
+            int id = OpenSpecStoreApi.Claim(OpenSpecStoreApi.ItemCounter, w.Id, Queries.MaxIdUnder);
+            if (id != w.Id)
+            {
+                FollowId(w.Path, w.Id, id);
+                if (meta.Title is not null) meta.Title = OpenSpecStoreApi.RenameReference(meta.Title, "item", w.Id, id);
+            }
+            meta.Id = id;
+            if (!Metadata.Write(yaml, meta).Warned($"Stamping #wi{id} into {w.Folder}/.openspec.yaml: its number is still provisional").Success || id == w.Id) continue;
+            Emit(w.Path, "renumbered", $"wi:{id}", new JsonObject { ["from"] = w.Id, ["to"] = id }, $"#wi{w.Id} -> #wi{id}: the provisional number was taken through the shared counter");
         }
     }
 
@@ -834,7 +866,19 @@ internal static partial class Commands
     /// <summary>Merges the items into one that keeps the title and description of <paramref name="into"/>; the other descriptions become notes on it.</summary>
     internal static (bool Success, string Message, int Id) Merge(IReadOnlyList<int> ids, int into)
     {
-        lock (OpenSpecStoreApi.StepsGate) return MergeSteps(ids, into);   // readers that repair note ids wait: halfway through, a note is in two folders
+        lock (OpenSpecStoreApi.StepsGate)   // readers that repair note ids wait: halfway through, a note is in two folders
+        {
+            string? begun = null;   // decision 7: the intent written before the first file moved
+            (bool Success, string Message, int Id) result;
+            try { result = MergeSteps(ids, into, ref begun); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)   // #wi247 1.49: a file read on the way (a source's event log, a note) that another program holds: nothing of the sources is dropped before the end
+            {
+                (false, e.Message).Warned("Merging");
+                result = (false, $"The merge stopped: a file could not be read ({e.Message.TrimEnd('.')}). The merged items were kept as they were; if a new item was made, delete it and merge again.", 0);
+            }
+            ProjectLog.MoveEnded(begun, "merge", result.Success, result.Message);
+            return result;
+        }
     }
 
     /// <summary>
@@ -853,8 +897,13 @@ internal static partial class Commands
         return $"#wi{a.Id} and #wi{b.Id} have different features that no longer exist ({pa} and {pb}): move one of them to an existing feature first";
     }
 
-    private static (bool Success, string Message, int Id) MergeSteps(IReadOnlyList<int> ids, int into)
+    /// <summary>The system's reason inside a store refusal ("X could not be deleted (reason)"); the whole message when it has no such part.</summary>
+    private static string ReasonOf(string refusal) =>
+        refusal.IndexOf(" (", StringComparison.Ordinal) is int open and >= 0 && refusal.EndsWith(')') ? refusal[(open + 2)..^1] : refusal.TrimEnd('.');
+
+    private static (bool Success, string Message, int Id) MergeSteps(IReadOnlyList<int> ids, int into, ref string? begun)
     {
+        foreach (int id0 in ids) ProjectLog.WarnUnfinishedMoves(id0);
         List<WorkItem> items = ids.Select(Queries.Get).OfType<WorkItem>().ToList();
         if (items.Count < 2) return (false, "Select at least two work items to merge", 0);
         if (items.FirstOrDefault(i => i.Id == into) is not WorkItem main) return (false, $"#wi{into} is not one of the work items to merge", 0);
@@ -879,6 +928,15 @@ internal static partial class Commands
             }
             // ponytail: plain concatenation can repeat "## ADDED Requirements" headers; OpenSpec accepts it, tidy by hand if wanted.
             deltas[cap] = deltas.TryGetValue(cap, out string? prev) ? prev.TrimEnd() + "\n\n" + text : text;
+        }
+
+        // Decision 7 (#wi254 C3): the merge's intent goes in the project's log before any folder is made or moved; one that cannot be written stops the merge with nothing changed.
+        string target = (allArchived ? "archive/" : "") + "merge-" + string.Join("-", items.Select(i => $"wi{i.Id}"));
+        (bool intended, string notIntended, begun) = ProjectLog.MoveBegun("merge", items.Select(i => i.Id), items.Select(i => i.Path), target, into: main.Id);
+        if (!intended)
+        {
+            (false, notIntended).Warned("Merging: the project's event log");
+            return (false, $"The merge was not started: the project's event log could not be written ({notIntended.TrimEnd('.')}). Nothing was changed.", 0);
         }
 
         string status = items.FirstOrDefault(i => !i.Archived)?.Status ?? items[0].Status;
@@ -908,41 +966,119 @@ internal static partial class Commands
         if (!ok) return (ok, message, 0);
 
         // Nothing but the folders is dropped: notes and any other files move over, and items that waited on a source now wait on this one.
-        string merged = Queries.Get(id)!.Path;
-        EventLog.Prepend(merged, EventLog.SortedLines(items.Select(i => (i.Path, i.Id == main.Id ? (int?)null : i.Id))));   // every source's events, oldest first, a source's that is not the main item's marked "from #wiN"; then the merged item's own created
-        foreach (WorkItem it in items.Where(i => i.Id != main.Id)) Emit(merged, "merged-from", $"wi:{id}", new JsonObject { ["from"] = it.Id }, $"#wi{it.Id} {it.Title}");   // one per item merged into the main one
-        foreach (WorkItem it in items) Emit(merged, "removed", $"wi:{it.Id}", new JsonObject { ["into"] = id }, $"merged into #wi{id}");   // each source is gone for good; its log lives on in this one
-        foreach (WorkItem it in items) CopyExtras(it.Path, merged, it.Id, keepSpecs: it.Archived && !allArchived, stampNotes: it.Id == main.Id ? null : mergedOn);
+        // #wi247 1.49: the sources are dropped only when the merged item has everything of theirs, its event log included: a log another program holds stops the merge here, with the sources as they were.
+        string Kept(string problem) => $"#wi{id} was made, but {problem} (another program holds a file), so the merged items were kept as they were: nothing was lost. Delete #wi{id} and merge again.";
+        if (Queries.Get(id)?.Path is not string merged)   // the board leaves out a folder it cannot read right now (its log held): the new item is not there to write into
+        {
+            (false, "the new item cannot be read").Warned($"Merging into #wi{id}");
+            return (false, Kept("it could not be read back"), 0);
+        }
+        (bool Success, string Message) logged = EventLog.Prepend(merged, EventLog.SortedLines(items.Select(i => (i.Path, i.Id == main.Id ? (int?)null : i.Id))));   // every source's events, oldest first, a source's that is not the main item's marked "from #wiN"; then the merged item's own created
+        foreach (WorkItem it in items.Where(i => i.Id != main.Id))   // one per item merged into the main one
+        {
+            if (!logged.Success) break;
+            (logged.Success, logged.Message, _) = EmitResult(merged, "merged-from", $"wi:{id}", new JsonObject { ["from"] = it.Id }, $"#wi{it.Id} {it.Title}");
+        }
+        foreach (WorkItem it in items)   // each source is gone for good; its log lives on in this one
+        {
+            if (!logged.Success) break;
+            (logged.Success, logged.Message, _) = EmitResult(merged, "removed", $"wi:{it.Id}", new JsonObject { ["into"] = id }, $"merged into #wi{id}");
+        }
+        if (!logged.Success)
+        {
+            logged.Warned($"Merging into #wi{id}: {EventLog.FileName}");
+            return (false, Kept($"{EventLog.FileName} could not be written into it"), 0);
+        }
+        List<string> unwritten = [];   // #wi247 1.48: a file another program holds is a refusal now, not an exception: the sources are kept when anything of theirs did not arrive
+        foreach (WorkItem it in items) CopyExtras(it.Path, merged, it.Id, keepSpecs: it.Archived && !allArchived, unwritten, stampNotes: it.Id == main.Id ? null : mergedOn);
         // Note numbers are repository-wide and WorkItems can't reference Notes (Notes references WorkItems), so the files are written here in the notes format.
-        int noteId = NextNoteId();
         foreach (WorkItem it in items.Where(i => i.Id != main.Id))
         {
+            int noteId = NextNoteId();
             string created = DateTime.Now.ToString("s", System.Globalization.CultureInfo.InvariantCulture);
             string note = $"---\nid: {noteId}\nby: Merge\ncreated: {created}\nmergedFrom: {it.Id}\nmergedAt: {mergedOn}\n---\n# Merged from #wi{it.Id} {it.Title}\n\n{Queries.GetDescription(it.Id).Trim()}\n";
-            OpenSpecStoreApi.WriteText(Path.Combine(merged, "notes", $"n{noteId++}.md"), note);
+            string noteFile = $"n{noteId}.md";
+            if (!OpenSpecStoreApi.WriteText(Path.Combine(merged, "notes", noteFile), note).Warned($"Merging into #wi{id}: notes/{noteFile}").Success) unwritten.Add("notes/" + noteFile);
         }
-        foreach (WorkItem w in Queries.GetAll(includeHidden: true).Where(w => !sources.Contains(w.Id) && (w.DependsOn ?? []).Any(sources.Contains)).ToList())
+        if (unwritten.Count > 0) return (false, Kept($"{string.Join(", ", unwritten)} could not be written into it"), 0);
+        foreach (WorkItem w in Queries.Everything().Where(w => !sources.Contains(w.Id) && (w.DependsOn ?? []).Any(sources.Contains)).ToList())
         {
             List<int> was = [.. w.DependsOn ?? []], now = [];
             if (Update(w.Id, m => m.DependsOn = now = [.. m.DependsOn!.Select(d => sources.Contains(d) ? id : d).Distinct()]).Success) EmitDependencies(w.Id, was, now);   // it waited on a source and now waits on the merged item
         }
-        foreach (WorkItem it in items) OpenSpecStoreApi.DeleteFolder(it.Path);
-        return (true, "", id);
+        // #wi247 1.49: what is left of a source is deleted by hand. #wi247 1.50: the merged item is made, so the result says so (success) and names each leftover folder, which the page shows.
+        List<string> leftovers = [];
+        foreach (WorkItem it in items)
+        {
+            (bool deleted, string why) = OpenSpecStoreApi.DeleteFolder(it.Path).Warned($"Merging into #wi{id}: the folder of #wi{it.Id} ({it.Folder}) was not deleted");
+            if (!deleted) leftovers.Add($"the old folder {it.Folder} could not be removed ({ReasonOf(why)}): delete it by hand");
+        }
+        return (true, leftovers.Count == 0 ? "" : $"#wi{id} was made; " + string.Join("; ", leftovers), id);
     }
 
-    /// <summary>The highest note number over every notes/n*.md in the repository (archived changes included), plus one.</summary>
-    private static int NextNoteId()
+    /// <summary>
+    /// Decision 7, second half (#wi254 C5): every merge, archive or fold in the project's log that wrote its intent and never its end, whose source folders are still there (a crash or a kill
+    /// half-way), and that began at least <paramref name="olderThan"/> ago, is completed through the same command bodies, which skip what is already done: a merge whose sources are all there drops
+    /// the half-made new folder and merges again (one whose sources were partly deleted already made its item: the rest of them go), an archive archives again, a fold folds again. Its end is written,
+    /// marked as completed. Answers one line per move completed or refused, for the log.
+    /// </summary>
+    internal static IReadOnlyList<string> CompleteMoves(TimeSpan olderThan)
     {
-        if (OpenSpecStoreApi.OpenSpecRoot is not string root || !Directory.Exists(Path.Combine(root, "changes"))) return 1;
-        int max = 0;
-        foreach (string file in Directory.EnumerateFiles(Path.Combine(root, "changes"), "n*.md", SearchOption.AllDirectories))
+        if (ProjectLog.Folder() is not string folder) return [];
+        List<string> said = [];
+        foreach (BoardEvent open in ProjectLog.Unfinished(folder))
         {
-            if (Path.GetFileName(Path.GetDirectoryName(file)) != "notes") continue;
-            if (int.TryParse(Path.GetFileNameWithoutExtension(file)[1..], out int n)) max = Math.Max(max, n);
-            if (Regex.Match(OpenSpecStoreApi.ReadText(file).Replace("\r\n", "\n"), @"\A---\n(?:.*\n)*?id:\s*(\d+)") is { Success: true } m && int.TryParse(m.Groups[1].Value, out int fm)) max = Math.Max(max, fm);
+            if (olderThan > TimeSpan.Zero && DateTime.Now - open.At.ToLocalTime() < olderThan) continue;   // maybe still running, in another process
+            string op = open.Fields["op"]?.ToString() ?? "";
+            int[] items = ProjectLog.Items(open);
+            string[] from = ProjectLog.From(open), present = [.. from.Where(f => Directory.Exists(Path.Combine(folder, f.Replace('/', Path.DirectorySeparatorChar))))];
+            if (present.Length == 0) continue;   // the move got through; only its end was not written
+            (bool done, string why) result;
+            ProjectLog.Completing(open.Id!);
+            try
+            {
+                result = op switch
+                {
+                    "merge" => ResumeMerge(folder, open, items, from.Length, present),
+                    "archive" when items.Length == 1 => SetStatus(items[0], "Completed", ignoreDependencies: true),
+                    "fold" => ResumeFold(folder, present),
+                    _ => (false, $"a {op} cannot be completed by the app"),
+                };
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { result = (false, e.Message); }
+            ProjectLog.MoveEnded(open.Id, op, result.done, result.why, completed: true);
+            said.Add($"{op} of {string.Join(", ", items.Select(i => "#wi" + i))} ({open.Say}, event {open.Id}): " + (result.done ? "completed" : "not completed: " + result.why));
         }
-        return max + 1;
+        return said;
     }
+
+    private static (bool Success, string Message) ResumeMerge(string folder, BoardEvent open, int[] items, int sources, string[] present)
+    {
+        if (present.Length < sources)   // the merged item was made in full (sources are deleted last): the rest of them go
+        {
+            foreach (string f in present)
+                if (OpenSpecStoreApi.DeleteFolder(Path.Combine(folder, f.Replace('/', Path.DirectorySeparatorChar))) is { Success: false } kept) return kept;
+            return (true, "");
+        }
+        string target = Path.Combine(folder, (open.Fields["to"]?.ToString() ?? "").Replace('/', Path.DirectorySeparatorChar));
+        if (target.TrimEnd(Path.DirectorySeparatorChar) != folder.TrimEnd(Path.DirectorySeparatorChar) && Directory.Exists(target) && Directory.GetCreationTimeUtc(target) >= open.At.ToUniversalTime().AddSeconds(-5)
+            && OpenSpecStoreApi.DeleteFolder(target) is { Success: false } stuck) return stuck;   // half made by the merge that was interrupted: its sources still hold everything
+        int into = open.Fields["into"] is JsonValue v && v.TryGetValue(out int keep) ? keep : items[0];
+        (bool ok, string message, _) = Merge(items, into);
+        return (ok, message);
+    }
+
+    private static (bool Success, string Message) ResumeFold(string folder, string[] present)
+    {
+        ResolveDuplicateIds();
+        return present.Any(f => Directory.Exists(Path.Combine(folder, f.Replace('/', Path.DirectorySeparatorChar)))) ? (false, "the copy's folder is still there; the next scan folds it") : (true, "");
+    }
+
+    /// <summary>
+    /// A new note number, from the shared counter and the board's highest note number (the host's index; one scan of this root's note file names without it), as a new note of the Notes module
+    /// takes it: merge, archive and fold notes never share a number with a note made elsewhere at the same time, and no note file is opened (#wi254 C1).
+    /// </summary>
+    private static int NextNoteId() => OpenSpecStoreApi.Allocate(OpenSpecStoreApi.NoteCounter, OpenSpecStoreApi.MaxNoteNameUnder);
 
     private static string GroupName(string group) => Regex.Replace(group, @"^\d+\.\s*", "").Trim();
 
@@ -996,7 +1132,7 @@ internal static partial class Commands
     }
 
     /// <summary>Copies a source's notes into the merged change as they are, and its other files under from-wi&lt;id&gt;/.</summary>
-    private static void CopyExtras(string from, string to, int id, bool keepSpecs, string? stampNotes = null)
+    private static void CopyExtras(string from, string to, int id, bool keepSpecs, List<string> unwritten, string? stampNotes = null)
     {
         string[] own = [".openspec.yaml", "proposal.md", "tasks.md", EventLog.FileName];
         foreach (string file in Directory.EnumerateFiles(from, "*", SearchOption.AllDirectories))
@@ -1007,8 +1143,20 @@ internal static partial class Commands
             string target = top == "notes" ? Path.Combine(to, rel) : Path.Combine(to, $"from-wi{id}", rel);
             if (File.Exists(target)) continue;
             OpenSpecStoreApi.CreateFolder(Path.GetDirectoryName(target)!);
-            if (top == "notes" && stampNotes is not null && rel.EndsWith(".md")) OpenSpecStoreApi.WriteText(target, StampMerged(OpenSpecStoreApi.ReadText(file), id, stampNotes));   // a note a merge moves in says from where and when
-            else File.Copy(file, target);
+            string shown = rel.Replace(Path.DirectorySeparatorChar, '/');
+            try
+            {
+                if (top == "notes" && stampNotes is not null && rel.EndsWith(".md"))   // a note a merge moves in says from where and when
+                {
+                    if (!OpenSpecStoreApi.WriteText(target, StampMerged(OpenSpecStoreApi.ReadText(file), id, stampNotes)).Warned($"Merging #wi{id}: {shown}").Success) unwritten.Add(shown);
+                }
+                else File.Copy(file, target);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)   // #wi247 1.49: a file another program holds cannot be read or copied: the merge keeps its sources, as for a refused write
+            {
+                (false, e.Message).Warned($"Merging #wi{id}: {shown} could not be copied");
+                unwritten.Add(shown);
+            }
         }
     }
 

@@ -5,13 +5,18 @@
    one). The input pane under its drag line and the bottom bar are ChatInput and ChatBottomBar (C7: Enter sends, Shift+Enter is a newline, Esc cancels a running turn; a permission
    waiting keeps the input taking text, and Enter does not send while the turn runs). *@
 <div class="chat">
+    @if (ChatRoot is { } project)
+    {
+        @* the project the chat is about: it keeps it while the owner browses others, so it is named *@
+        <div class="chat-project muted" title="@project">@System.IO.Path.GetFileName(System.IO.Path.TrimEndingDirectorySeparator(project))</div>
+    }
     <div class="chat-main">
         @{ IReadOnlyList<ChatSession.Turn> shown = finder.Filter(finder.Source(Chat.Turns)); }
-        <ChatStream Turns="shown" Running="Chat.Running" Live="finder.Stored is null" Root="@Workspace.Root" EmptyText="@(Workspace.Root is not null && finder.Stored is null && Chat.Turns.Count == 0 ? "Type a message and press Enter." : null)" OnAnswer="Answer" OnRetry="Retry" OnLogIn="LogIn" />
+        <ChatStream Turns="shown" Running="Chat.Running" Live="finder.Stored is null" Root="@ChatRoot" EmptyText="@(ChatRoot is not null && finder.Stored is null && Chat.Turns.Count == 0 ? "Type a message and press Enter." : null)" OnAnswer="Answer" OnRetry="Retry" OnLogIn="LogIn" />
         <PromptStrip Turns="shown" Finder="finder" />
-        <ChatOverlay Finder="finder" />
+        <ChatOverlay Finder="finder" Root="@ChatRoot" />
     </div>
-    <ChatInput Root="@Workspace.Root" />
+    <ChatInput Root="@ChatRoot" />
 </div>
 
 @code {
@@ -20,19 +25,20 @@
     [Inject] private UiService Popups { get; set; } = default!;
     [Inject] private IServiceProvider Services { get; set; } = default!;
 
-    private readonly PromptFinder finder = new();   // C6: what the column shows (the strip and its overlay)
+    private PromptFinder finder => Chat.Finder;   // C6: what the column shows (the strip and its overlay); the window's, so a stored chat stays shown when the panel closes and opens again
 
     private TaskManager.Agents.Sandbox.SandboxLauncher? Launcher => Services.GetService(typeof(TaskManager.Agents.IAgentLauncher)) as TaskManager.Agents.Sandbox.SandboxLauncher;
 
     protected override void OnInitialized()
     {
+        finder.Open = false;   // the panel opens with its overlay closed, on the chat it showed
         Chat.Changed += OnChanged;
         finder.Changed += OnChanged;
-        Workspace.Changed += OnReady;   // another project became the active one
+        Workspace.Changed += OnChanged;   // another project became the active one: an empty chat follows it
         if (Launcher is { } launcher)
         {
             launcher.StatusChanged += OnReady;   // the sandbox became ready
-            if (Workspace.Root is { } root) launcher.Recheck(root);   // the panel opened: is the sandbox still running?
+            if (ChatRoot is { } root) launcher.Recheck(root);   // the panel opened: is the sandbox still running?
         }
         OpenAhead();
     }
@@ -41,14 +47,21 @@
     private void OnReady() => InvokeAsync(OpenAhead);
 
     /// <summary>
-    /// The agent's session is opened as soon as the panel shows a project whose launcher is ready (its sandbox ready, or unsandboxed), so model and mode can be picked before the first prompt.
-    /// Not while a stored chat is shown, nor while a turn runs; ChatSession.CanOpen keeps it to one session. The chat belongs to one project: when another becomes the active one,
-    /// the chat starts over for it (a running turn of the old one is cancelled and kept in that project's chat file).
+    /// The chat's project. A chat keeps the project it was started in (its sandbox, its folder, its board tools, its file) until the owner starts a new chat (the overlay's
+    /// New chat): browsing, choosing another project's tab, opening its cards or changing items never touch it. An empty chat (nothing sent yet) is the project the owner chose
+    /// by its tab (<see cref="Workspace.ViewRoot"/>), so a new chat starts there.
+    /// </summary>
+    private string? ChatRoot => Chat.Turns.Count > 0 ? Chat.Project ?? Workspace.ViewRoot : Workspace.ViewRoot;
+
+    /// <summary>
+    /// The agent's session is opened ahead of the first prompt, as soon as an empty chat's project has its launcher ready (its sandbox ready, or unsandboxed), so model and mode can
+    /// be picked before anything is sent. Only for an empty chat (a chat with turns keeps its own session; after its agent died the next prompt starts one), not while a stored chat
+    /// is shown; ChatSession.CanOpen keeps it to one session. An empty chat whose session was opened for another project gives that session up and opens the chosen project's.
     /// </summary>
     private void OpenAhead()
     {
-        if (Workspace.Root is not { } root) return;
-        if (!Chat.BelongsTo(root)) { _ = Chat.NewChatAsync(); return; }   // another project became the active one: its own, new chat (the old one stays in the chats list); its Changed brings us back here
+        if (Chat.Turns.Count > 0 || Workspace.ViewRoot is not { } root) return;
+        if (!Chat.BelongsTo(root)) { _ = Chat.NewChatAsync(); return; }   // nothing was sent: the unused session goes, and its Changed brings us back here for the chosen project
         if (finder.Stored is not null || !Chat.CanOpen(root)) return;
         if (Launcher is { } launcher && !Chat.Settings().Unsandboxed && launcher.StatusOf(root)?.Phase != TaskManager.Agents.Sandbox.SandboxPhase.Ready) return;
         _ = Chat.OpenAsync(root);
@@ -59,13 +72,13 @@
     /// <summary>Try again on a failed turn: the same prompt, sent again (a new turn).</summary>
     private async Task Retry(ChatSession.Turn turn)
     {
-        if (Workspace.Root is { } root) await Chat.SendAsync(turn.Prompt, root);
+        if (ChatRoot is { } root) await Chat.SendAsync(turn.Prompt, root);
     }
 
     /// <summary>Log in on a turn the agent refused for login: the visible terminal of this project's sandbox (the same as Settings' Log in; the app never sees the credential).</summary>
     private async Task LogIn(ChatSession.Turn turn)
     {
-        if ((turn.Repo ?? Workspace.Root) is not { } root) return;   // the project the turn was sent for (the open one may have changed since)
+        if ((turn.Repo ?? ChatRoot) is not { } root) return;   // the project the turn was sent for (the open one may have changed since)
         TaskManager.Agents.Sandbox.LoginTerminal open = Services.GetService(typeof(TaskManager.Agents.Sandbox.LoginTerminal)) as TaskManager.Agents.Sandbox.LoginTerminal ?? TaskManager.Agents.Sandbox.SandboxLauncher.OpenLoginTerminal;
         string? why = Services.GetService(typeof(TaskManager.Agents.IAgentLauncher)) is TaskManager.Agents.Sandbox.SandboxLauncher launcher   // the sandbox is made first when there is none
             ? await launcher.LogInAsync(root, open, null, CancellationToken.None)
@@ -77,7 +90,7 @@
     {
         Chat.Changed -= OnChanged;
         finder.Changed -= OnChanged;
-        Workspace.Changed -= OnReady;
+        Workspace.Changed -= OnChanged;
         if (Launcher is { } launcher) launcher.StatusChanged -= OnReady;
     }
 }
