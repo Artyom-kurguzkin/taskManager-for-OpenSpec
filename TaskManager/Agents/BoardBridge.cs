@@ -19,13 +19,13 @@ namespace TaskManager.Agents;
 
 /// <summary>
 /// Who a chat's board call is for: the repository (on this computer) and the agent's name, the chat and the prompt in flight (<paramref name="PromptNo"/> from 1; 0 outside a prompt),
-/// and the board tools the session may use (null: all of them; C7's Settings will set them per project); <paramref name="Model"/>: the model the chat runs, signed as <c>agent [model]</c> when the agent gives a person's name (#wi217).
+/// and the board tools the session may use (null: all of them; C7's Settings will set them per project). <paramref name="Agent"/> is what the bridge passes as a write's required `agent` when the model left it out (#wi217): the chat agent's own name, never a person's.
 /// </summary>
-public sealed record BoardSession(string Repo, string Agent, string? ChatId = null, int PromptNo = 0, IReadOnlySet<string>? Tools = null, string? Model = null);
+public sealed record BoardSession(string Repo, string Agent, string? ChatId = null, int PromptNo = 0, IReadOnlySet<string>? Tools = null);
 
 /// <summary>
 /// The board served to a chat's agent over its own ACP pipe (#wi247 C3, route 1 of the plan's 2.2): the agent's MCP requests arrive as <c>mcp/message</c> and are answered here,
-/// in this process, by the same seven tools the HTTP endpoint serves (<see cref="BoardMcp.AddBoardTools"/>). Nothing listens and no token is handed out.
+/// in this process, by the same nine tools the HTTP endpoint serves (<see cref="BoardMcp.AddBoardTools"/>). Nothing listens and no token is handed out.
 /// The inner protocol is MCP 2026-07-28, the only one the adapter's bridge speaks: no initialize; <c>server/discover</c>, <c>tools/list</c>, <c>tools/call</c> (and ping).
 /// Each call runs as the session's caller with its prompt set (<see cref="BoardMcp.Session"/>), so every event it writes carries <c>via</c>; a tool the session is not allowed is neither listed nor run.
 /// </summary>
@@ -93,10 +93,16 @@ public sealed class BoardBridge
         if (session.Tools is { } allowed && !allowed.Contains(call.Name))
             return McpResponse.Fail(-32602, $"The board tool {call.Name} is not allowed in this chat: the project's chat settings switch it off.");
 
-        // This call's caller and prompt (AsyncLocals: they flow into the tool and end with this method).
-        BoardMcp.Caller.Value = (session.Repo, session.Agent);
+        // #wi217: a write is signed by its required `agent`; the chat's agent is the caller here, so a call the model left unsigned is signed with the session's agent name. A name the model gives is
+        // passed on as it is, and the tool refuses a person's.
+        if (Signs(tool) && !(call.Arguments?.TryGetValue("agent", out JsonElement given) == true && given.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(given.GetString())))
+        {
+            call.Arguments = new Dictionary<string, JsonElement>(call.Arguments ?? new Dictionary<string, JsonElement>()) { ["agent"] = JsonSerializer.SerializeToElement(session.Agent) };
+            request = request with { Params = JsonSerializer.SerializeToNode(call, McpJsonUtilities.DefaultOptions) as JsonObject };
+        }
+        // This call's working directory and prompt (AsyncLocals: they flow into the tool and end with this method).
+        BoardMcp.CallerRepo.Value = session.Repo;
         BoardMcp.Session.Value = (session.ChatId, session.PromptNo);
-        BoardMcp.Model.Value = session.Model;
         RequestContext<CallToolRequestParams> context = new(server.Value, new JsonRpcRequest { Id = new RequestId(request.RequestId), Method = RequestMethods.ToolsCall, Params = request.Params }, call) { Services = services };
         CallToolResult result;
         try { result = await tool.InvokeAsync(context, ct); }
@@ -109,6 +115,10 @@ public sealed class BoardBridge
         }
         return Ok(result);
     }
+
+    /// <summary>The tool writes, so it takes the required `agent`.</summary>
+    private static bool Signs(McpServerTool tool) =>
+        tool.ProtocolTool.InputSchema.TryGetProperty("properties", out JsonElement properties) && properties.TryGetProperty("agent", out _);
 
     private static CallToolResult Failed(string message) => new() { IsError = true, Content = [new TextContentBlock { Text = message }] };
 

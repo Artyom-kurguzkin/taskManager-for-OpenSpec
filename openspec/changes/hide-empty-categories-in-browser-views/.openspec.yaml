@@ -10,6 +10,5 @@ x-rtm:
   started: 2026-11-29
   moved: 2026-11-29
   plan: DevResources/plans/hide-empty-categories-2026-11-29.md
-  tests: [{suite: HidingEmptyCategoriesTests, test: Empty status columns are not drawn by default}, {suite: HidingEmptyCategoriesTests, test: Show empty draws the empty columns again}, {suite: HidingEmptyCategoriesTests, test: A column empty in one project but not another is kept}, {suite: HidingEmptyCategoriesTests, test: Empty swimlane rows are not drawn}, {suite: HidingEmptyCategoriesTests, test: Empty list groups are not drawn}, {suite: HidingEmptyCategoriesTests, test: Empty columns are not listed as hidden}, {suite: HidingEmptyCategoriesTests, test: A list group empty in its own project is not drawn}, {suite: HidingEmptyCategoriesTests, test: A calendar group empty in its own project is not drawn}, {suite: HidingEmptyCategoriesTests, test: A project with nothing shown is not drawn}, {suite: HidingEmptyCategoriesTests, test: Show empty draws empty projects and groups again}]
-  agentBy: Claude
-  agentAt: 2026-11-29T11:01:05
+  agentBy: Claude wi254s3
+  agentAt: 2026-12-04T16:30:32

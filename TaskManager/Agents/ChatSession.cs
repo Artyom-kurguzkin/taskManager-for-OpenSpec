@@ -171,6 +171,14 @@ public sealed partial class ChatSession(IAgentLauncher launcher, BoardBridge? bo
     /// <summary>The project this chat belongs to (its first prompt's or its session's), or null for a new, empty chat.</summary>
     public string? Project => project;
 
+    private string? seed;
+
+    /// <summary>#wi255 n990, New chat from this: text for the chat's message box, not sent; the input takes it (<see cref="TakeSeed"/>) when it hears <see cref="Changed"/>.</summary>
+    public void Seed(string text) { seed = text; Raise(); }
+
+    /// <summary>The text <see cref="Seed"/> left for the message box, once; null when there is none.</summary>
+    public string? TakeSeed() => Interlocked.Exchange(ref seed, null);
+
     /// <summary>Whether the chat is <paramref name="cwd"/>'s, or a new one that any project may take.</summary>
     public bool BelongsTo(string cwd) => project is null || Same(project, cwd);
 
@@ -360,7 +368,7 @@ public sealed partial class ChatSession(IAgentLauncher launcher, BoardBridge? bo
             {
                 Turn? asking = current;
                 if (r.Method == "tools/call" && r.ToolCallId is { } call && asking is not null) HideTool(asking, call);   // a board call shows as its events
-                BoardSession s = new(cwd, AgentName, Id, currentNo, BoardTools ?? AllowedTools(b, cwd), ModelChosen());   // read now: the chat file exists by the time the agent calls a tool, and Settings may have changed
+                BoardSession s = new(cwd, AgentName, Id, currentNo, BoardTools ?? AllowedTools(b, cwd));   // read now: the chat file exists by the time the agent calls a tool, and Settings may have changed
                 McpResponse answer = await b.AnswerAsync(r, s);
                 if (r.Method == "tools/call" && asking is not null && BoardMcp.ViaOf((s.ChatId, s.PromptNo)) is { } via) ShowEvents(asking, cwd, via, r, answer);
                 return answer;
@@ -465,7 +473,8 @@ public sealed partial class ChatSession(IAgentLauncher launcher, BoardBridge? bo
         List<string>? paths = locations is null && diffs is null ? null
             : [.. (locations ?? []).OfType<JsonObject>().Select(l => (string?)l["path"]).Concat((diffs ?? []).Select(d => d.Path)).OfType<string>().Where(p => p.Length > 0).Distinct()];
         return new ToolPart(id, (string?)u["title"] ?? old?.Title, (string?)u["kind"] ?? old?.Kind, (string?)u["status"] ?? old?.Status,
-            paths is { Count: > 0 } ? paths : old?.Paths ?? [], diffs is { Count: > 0 } ? diffs : old?.Diffs ?? []);
+            paths is { Count: > 0 } ? paths : old?.Paths ?? [], diffs is { Count: > 0 } ? diffs : old?.Diffs ?? [],
+            Output(u) ?? old?.Output, (string?)u["_meta"]?["claudeCode"]?["toolName"] ?? old?.Tool) { At = old?.At ?? DateTime.Now };   // #wi255 n991: its output and the tool's name for the bubble; the time it began
     }
 
     /// <summary>The text a tool's update carries (its <c>content</c> blocks), for the file; null when none.</summary>

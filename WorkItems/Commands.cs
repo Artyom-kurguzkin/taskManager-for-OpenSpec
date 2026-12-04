@@ -615,8 +615,10 @@ internal static partial class Commands
         return OpenSpecStoreApi.WriteText(path, edit(OpenSpecStoreApi.ReadText(path)));
     }
 
-    internal static (bool Success, string Message, int Id) Create(string title, string status, IEnumerable<string>? features, IEnumerable<string>? contributors, string? folder = null) =>
-        CreateFolder(title, status, features, contributors, priority: null, proposalBody: "", tasks: "# Tasks\n\n## 1. Tasks\n\n", deltas: new Dictionary<string, string>(), folder: folder, more: m => m.Moved = Today());
+    /// <summary>A new item; <paramref name="datedToday"/> (#wi258 n1000: the app's and an agent's new items, NewItems) starts it and makes it due today, the creating computer's local day.</summary>
+    internal static (bool Success, string Message, int Id) Create(string title, string status, IEnumerable<string>? features, IEnumerable<string>? contributors, string? folder = null, bool datedToday = false) =>
+        CreateFolder(title, status, features, contributors, priority: null, proposalBody: "", tasks: "# Tasks\n\n## 1. Tasks\n\n", deltas: new Dictionary<string, string>(), folder: folder,
+            more: m => { m.Moved = Today(); if (datedToday) m.Started = m.Due = Today(); });
 
     /// <summary>
     /// A folder name no change has ever had: not under changes/ and not under changes/archive/ either (there with its

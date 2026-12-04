@@ -15,6 +15,8 @@ public sealed class Pane
     public string Kind => IsChat ? Panes.ChatKind : Panes.BrowserKind;
     /// <summary>The width the user dragged it to, in px (its share of the panes' row); null: an equal share.</summary>
     public double? Width { get; internal set; }
+    /// <summary>#wi259 n1007: the addresses the pane showed before, the last one last; its own way back (the window's one history cannot hold several panes').</summary>
+    internal List<string> Trail { get; } = [];
 }
 
 /// <summary>
@@ -45,6 +47,12 @@ public sealed class Panes
 
     /// <summary>Adds a pane to the right of the active one, showing the same page, and makes it active.</summary>
     public Pane Split() => Open(Active.Path);
+
+    /// <summary>The address a new browser view opens on: the board (#wi259 n1007: never the tracked pane's work item).</summary>
+    public const string BrowserHome = "";
+
+    /// <summary>The command palette's Browser view: a new pane on the board beside the tracked one (<see cref="Open"/>).</summary>
+    public Pane OpenBrowser() => Open(BrowserHome);
 
     /// <summary>A NEW pane right of the active (tracked) one, on <paramref name="path"/>, made active. The other panes keep their widths; the new one takes half of the tracked pane's (a window of equal shares stays equal).</summary>
     public Pane Open(string path)
@@ -113,8 +121,8 @@ public sealed class Panes
         foreach ((string kind, double? width) in layout)
         {
             bool chat = kind == ChatKind;
-            Pane pane = new(nextId++, chat ? ChatPath : first is null ? start : "") { Width = width };
-            if (!chat) first ??= pane;
+            Pane pane = new(nextId++, chat ? ChatPath : first is null ? start : BrowserHome) { Width = width };
+            if (!chat && first is null) { first = pane; pane.Trail.AddRange(Active.Trail); }   // it takes the active pane's address, and its way back
             panes.Add(pane);
         }
         all.Clear();
@@ -149,8 +157,29 @@ public sealed class Panes
     public void Navigate(Pane pane, string path)
     {
         if (pane.Path == path || !all.Contains(pane)) return;
+        pane.Trail.Add(pane.Path);
+        if (pane.Trail.Count > MaxTrail) pane.Trail.RemoveAt(0);
         pane.Path = path;
         Changed?.Invoke();
+    }
+
+    private const int MaxTrail = 100;
+
+    /// <summary>
+    /// Back in <paramref name="pane"/> (#wi259 n1007): the address it showed before; with none, a browser view off the board goes to the board. False when there is nowhere to go
+    /// (a chat, or the board with no way back).
+    /// </summary>
+    public bool Back(Pane pane)
+    {
+        if (!all.Contains(pane) || pane.IsChat) return false;
+        string to;
+        if (pane.Trail.Count > 0) { to = pane.Trail[^1]; pane.Trail.RemoveAt(pane.Trail.Count - 1); }
+        else if (pane.Path != BrowserHome) to = BrowserHome;
+        else return false;
+        if (to == pane.Path) return Back(pane);   // the same address twice in a row: further back
+        pane.Path = to;
+        Changed?.Invoke();
+        return true;
     }
 
     /// <summary>The pane an item opened from a board or list in <paramref name="from"/> goes to: its right neighbour, else its left one, never a chat; with neither, that pane itself.</summary>

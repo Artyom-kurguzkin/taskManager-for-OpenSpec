@@ -4,8 +4,9 @@ created: 2026-10-18
 x-rtm:
   id: 18
   title: bug reports through github issues
-  status: Backlog
+  status: Research
   priority: high
   contributors: [Artyom-kurguzkin]
   features: [track-work-items]
   label: feature
+  moved: 2026-12-04

@@ -24,7 +24,6 @@ public sealed record AppSettings(
     int? MenuWidth = null,         // the expanded side menu's width in px, as dragged; null = the default; read clamped to PanelWidths' limits
     int? RightPanelWidth = null,   // the right panel's width in px, the same
     List<string>? ChatKinds = null,    // #wi247 C6: the chat overlay's event-type filter (PromptFinder kinds); null = every kind
-    int? ChatOverlaySplit = null,      // the chat overlay's divider: the height of its prompts list in px; null = the default
     List<string>? RightMenuSections = null,   // #wi255 1.3: the side menu's sections (MenuSectionHead's Sec) the user dragged to the right menu; null = every section on the left
     List<SavedPane>? PaneLayout = null);      // #wi255 1.2: the window's panes left to right (kind and width); null = one browser view
 

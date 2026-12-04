@@ -9,6 +9,7 @@ x-rtm:
   features: [integration-with-agents]
   label: bug
   started: 2026-12-02
+  due: 2026-12-04
   moved: 2026-12-03
   agentBy: Claude
   agentAt: 2026-12-02T11:03:40

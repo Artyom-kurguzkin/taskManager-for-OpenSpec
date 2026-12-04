@@ -7,6 +7,7 @@ internal sealed class WorkItemsState
     public int GitEpoch;
     public Func<(string Token, Func<string, IReadOnlyList<string>> AuthorsOf)?>? Git;
     public Func<string?>? Actor;
+    public Func<string, bool>? IsPerson;
     public Func<PublicDTOs.BoardRead?>? SeenOverride;
     public int FolderParses, DuplicateScans, ReplayVisits, ReplayFolderReads;
 }
@@ -52,6 +53,9 @@ internal static class WorkItemsModule
 
     /// <summary>Git commit authors per change folder, with a token that changes on every commit; null outside git.</summary>
     internal static Func<(string Token, Func<string, IReadOnlyList<string>> AuthorsOf)?>? Git { get => S.Git; set => S.Git = value; }
+
+    /// <summary>#wi217: whether a name is a person (the host: GitHistoryApi.IsPerson); an agent's name among the saved contributors is not shown. Null = all shown.</summary>
+    internal static Func<string, bool>? IsPerson { get => S.IsPerson; set => S.IsPerson = value; }
 
     /// <summary>Who an event is recorded as (the host sets it); null = nobody configured.</summary>
     internal static Func<string?>? Actor { get => ScopedActor.Value ?? S.Actor; set => S.Actor = value; }

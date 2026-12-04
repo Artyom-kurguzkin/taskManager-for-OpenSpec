@@ -4,6 +4,7 @@ namespace Notes;
 internal sealed class NotesState
 {
     public int FolderReads;
+    public List<string>? Parsed;
 }
 
 /// <summary>
@@ -36,4 +37,7 @@ internal static class NotesModule
 
     /// <summary>How many change folders' notes were read from disk (tests use it to prove an edit re-reads only its own folder).</summary>
     internal static int FolderReads { get => S.FolderReads; set => S.FolderReads = value; }
+
+    /// <summary>A test seam: when set, every note file parsed (its frontmatter read) is added here; null in the app.</summary>
+    internal static List<string>? Parsed { get => S.Parsed; set => S.Parsed = value; }
 }

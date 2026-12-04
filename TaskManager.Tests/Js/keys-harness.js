@@ -1,0 +1,209 @@
+// #wi255 #n982: runs wwwroot/js/app.js over a small fake DOM and presses one key on one element, to see who gets it.
+// node keys-harness.js <app.js> <scenario>: prints { menu: [keys the menu list got], board: [keys re-sent to the board's wrapper] } as JSON.
+// The DOM: two panes, the board (pane 1, a selected card) and the chat settings page (pane 2, a MenuList and a checkbox); a 1-pane layout is a plain <main>.
+"use strict";
+const fs = require("fs");
+const [appPath, scenario] = process.argv.slice(2);
+
+function splitTop(sel) {   // on commas outside () and []
+  const out = []; let depth = 0, cur = "";
+  for (const c of sel) { if (c === "(" || c === "[") depth++; if (c === ")" || c === "]") depth--; if (c === "," && !depth) { out.push(cur); cur = ""; } else cur += c; }
+  out.push(cur); return out.map(s => s.trim()).filter(Boolean);
+}
+function tokens(sel) {     // compounds and the > combinator, split on spaces outside () and []
+  const out = []; let depth = 0, cur = "";
+  for (const c of sel.replace(/\s*>\s*/g, " > ")) { if (c === "(" || c === "[") depth++; if (c === ")" || c === "]") depth--; if (c === " " && !depth) { if (cur) out.push(cur); cur = ""; } else cur += c; }
+  if (cur) out.push(cur); return out;
+}
+function matchCompound(el, s) {
+  let rest = s;
+  const tag = /^([a-zA-Z*][\w-]*)/.exec(rest);
+  if (tag) { if (tag[1] !== "*" && tag[1].toLowerCase() !== el.localName) return false; rest = rest.slice(tag[1].length); }
+  while (rest) {
+    let m;
+    if ((m = /^\.([\w-]+)/.exec(rest))) { if (!el.classList.contains(m[1])) return false; }
+    else if ((m = /^#([\w-]+)/.exec(rest))) { if (el.getAttribute("id") !== m[1]) return false; }
+    else if ((m = /^\[([\w-]+)(?:=(?:'([^']*)'|"([^"]*)"|([^\]]*)))?\]/.exec(rest))) {
+      if (!el.hasAttribute(m[1])) return false;
+      const v = m[2] ?? m[3] ?? m[4];
+      if (v !== undefined && el.getAttribute(m[1]) !== v) return false;
+    }
+    else if ((m = /^:not\(((?:[^()]|\([^()]*\))*)\)/.exec(rest))) { if (el.matches(m[1])) return false; }
+    else if ((m = /^:scope/.exec(rest))) { }
+    else return false;   // an unknown pseudo-class: no match
+    rest = rest.slice(m[0].length);
+  }
+  return true;
+}
+function matchComplex(el, sel) {
+  const t = tokens(sel);
+  const at = (e, i) => {   // e matches t[i], and what is left of it matches e's ancestors
+    if (!e || !matchCompound(e, t[i])) return false;
+    if (i === 0) return true;
+    if (t[i - 1] === ">") return at(e.parentElement, i - 2);
+    for (let a = e.parentElement; a; a = a.parentElement) if (at(a, i - 1)) return true;
+    return false;
+  };
+  return at(el, t.length - 1);
+}
+
+class El {
+  constructor(tag, attrs = {}, kids = []) {
+    this.localName = tag; this.tagName = tag.toUpperCase(); this.attrs = new Map(Object.entries(attrs)); this.parentElement = null; this.children = [];
+    this.listeners = []; this.got = []; this.rect = null; this.style = { props: {}, setProperty(k, v) { this.props[k] = String(v); }, removeProperty(k) { delete this.props[k]; }, getPropertyValue(k) { return this.props[k] ?? ""; } };
+    const name = (k) => "data-" + k.replace(/[A-Z]/g, c => "-" + c.toLowerCase());
+    this.dataset = new Proxy({}, { get: (_, k) => this.attrs.get(name(String(k))), set: (_, k, v) => (this.attrs.set(name(String(k)), String(v)), true) });
+    kids.forEach(k => this.append(k));
+  }
+  append(k) { k.parentElement = this; this.children.push(k); return k; }
+  appendChild(k) { return this.append(k); }
+  get classList() { const s = new Set((this.attrs.get("class") ?? "").split(/\s+/).filter(Boolean)); return { contains: c => s.has(c), add() { }, remove() { }, toggle() { } }; }
+  get type() { return this.attrs.get("type") ?? "text"; }
+  get isConnected() { return true; }
+  getAttribute(n) { return this.attrs.has(n) ? this.attrs.get(n) : null; }
+  hasAttribute(n) { return this.attrs.has(n); }
+  setAttribute(n, v) { this.attrs.set(n, String(v)); }
+  removeAttribute(n) { this.attrs.delete(n); }
+  matches(sel) { return splitTop(sel).some(s => matchComplex(this, s)); }
+  closest(sel) { for (let e = this; e; e = e.parentElement) if (e.matches(sel)) return e; return null; }
+  *walk() { for (const c of this.children) { yield c; yield* c.walk(); } }
+  querySelectorAll(sel) { return [...this.walk()].filter(e => e.matches(sel)); }
+  querySelector(sel) { return this.querySelectorAll(sel)[0] ?? null; }
+  contains(o) { for (let e = o; e; e = e.parentElement) if (e === this) return true; return false; }
+  addEventListener(type, f, o) { this.listeners.push({ type, f, capture: o === true || !!o?.capture }); }
+  removeEventListener() { }
+  dispatchEvent(ev) { this.got.push(ev.key ?? ev.type + (ev.ctrlKey ? "+ctrl" : "") + (ev.shiftKey ? "+shift" : "")); return true; }   // a key by its name, a click by its modifiers
+  getBoundingClientRect() { return this.rect ?? { top: 0, left: 0, right: 0, bottom: 0, width: 0, height: 0 }; }
+  focus() { document.activeElement = this; }
+  blur() { }
+}
+const h = (tag, attrs, ...kids) => new El(tag, attrs ?? {}, kids);
+
+const winListeners = [], docListeners = [];
+const html = h("html"), body = html.append(h("body"));
+globalThis.window = globalThis;
+globalThis.addEventListener = (type, f, o) => winListeners.push({ type, f, capture: o === true || !!o?.capture });
+globalThis.removeEventListener = () => { };
+globalThis.document = {
+  documentElement: html, body, activeElement: body,
+  addEventListener: (type, f, o) => docListeners.push({ type, f, capture: o === true || !!o?.capture }), removeEventListener() { },
+  querySelector: s => html.matches(s) ? html : html.querySelector(s), querySelectorAll: s => html.querySelectorAll(s),
+  getElementById: id => html.querySelector("#" + id),
+  elementFromPoint: (x, y) => [...html.walk()].find(e => e.rect && x >= e.rect.left && x < e.rect.right && y >= e.rect.top && y < e.rect.bottom) ?? null, createElement: t => h(t), hasFocus: () => true,
+};
+for (const n of ["MutationObserver", "ResizeObserver", "IntersectionObserver"]) globalThis[n] = class { observe() { } disconnect() { } unobserve() { } };
+globalThis.MouseEvent = class { constructor(type, init) { Object.assign(this, init); this.type = type; } };
+globalThis.scrollX = globalThis.scrollY = 0;
+globalThis.KeyboardEvent = class { constructor(type, init) { Object.assign(this, init); this.type = type; } };
+globalThis.matchMedia = () => ({ matches: false, addEventListener() { }, addListener() { } });
+globalThis.localStorage = { getItem: () => null, setItem() { }, removeItem() { } };
+globalThis.requestAnimationFrame = () => 0;
+globalThis.getComputedStyle = () => ({ position: "static", overflowY: "visible", getPropertyValue: () => "" });
+globalThis.location = { pathname: "/" };
+globalThis.history = { back() { } };
+globalThis.rtmTheme = { apply() { } };
+globalThis.innerHeight = 800; globalThis.innerWidth = 1200;
+
+new Function(fs.readFileSync(appPath, "utf8"))();
+
+// #wi253b: the hint overlay's Shift-pick. F shows the hints, Shift+A picks the one element on the page (label a); prints the clicks it got: { clicks: ["click+ctrl"] }.
+if (scenario.startsWith("hint-")) {
+  const target = {
+    "hint-card": h("article", { class: "card", "data-sk": "", "data-id": "7" }),            // a board card (WorkItemCard)
+    "hint-row": h("button", { type: "button", class: "row-title" }),                        // a list row's title (the row is its tr[data-id])
+    "hint-entry": h("button", { type: "button", class: "wk-e" }),                           // a worklog entry (its menu opens on Shift-click)
+  }[scenario];
+  target.rect = { left: 0, top: 0, right: 100, bottom: 20, width: 100, height: 20 };
+  body.append(h("main", {}, h("div", { class: "lane" }, scenario === "hint-row" ? h("tr", { "data-id": "7" }, target) : target)));
+  rtm.setHints(true);
+  const press = (key, shiftKey) => { const e = { type: "keydown", key, code: "Key" + key.toUpperCase(), target: body, isTrusted: true, shiftKey, ctrlKey: false, altKey: false, metaKey: false, preventDefault() { }, stopPropagation() { }, stopImmediatePropagation() { } }; for (const l of [...winListeners, ...docListeners]) if (l.type === "keydown" && l.capture) l.f(e); };
+  press("f", false); press("A", true);
+  process.stdout.write(JSON.stringify({ clicks: target.got }));
+  process.exit(0);
+}
+
+// #wi259: the calendar (rtm.rmWatch): a bar dragged by a grip or its middle, Esc, plain and modified clicks, and a sideways scroll. 26px a day; the bar starts on day 10, five days long.
+// Prints { calls: [the calls to .NET], clicks: [the clicks the bar got], during: { x, d } after the last move, after: { x, d } at the end }.
+if (scenario.startsWith("rm-")) {
+  const calls = [];
+  const dotnet = { invokeMethodAsync: (m, ...a) => { calls.push([m, ...a]); return Promise.resolve(); } };
+  const grip = (edge) => h("span", { class: "rm-grip", "data-edge": edge });
+  const title = h("span", { class: "rm-bt" });
+  const bar = h("button", { type: "button", class: "rm-bar", "data-id": "7", "data-root": "R", "data-x": "10", "data-d": "5" }, grip("start"), title, grip("end"));
+  bar.style.props["--x"] = "10"; bar.style.props["--d"] = "5";
+  const clicks = [];
+  bar.addEventListener("click", (e) => clicks.push("click" + (e.ctrlKey ? "+ctrl" : "") + (e.shiftKey ? "+shift" : "")));   // Blazor's @onclick on the bar
+  const left = h("div", { class: "rm-left" }); left.offsetWidth = 300;
+  const grid = h("div", { class: "rm-grid", "data-pd": "26" }, left, h("div", { class: "rm-right" }, h("div", { class: "rm-trow" }, bar)));
+  const scroller = h("div", { class: "rm-scroll" }, grid);
+  Object.assign(scroller, { scrollLeft: 0, scrollWidth: 5000, clientWidth: 1000 });
+  body.append(h("main", {}, h("div", { class: "rm" }, scroller)));
+  rtm.rmWatch(scroller, dotnet, 0);
+  // an event through window and document capture, the element path both ways, then document and window bubble
+  const fire = (type, target, init = {}) => {
+    const path = []; for (let e = target; e; e = e.parentElement) path.unshift(e);
+    let stopped = false, now = false;
+    const ev = { type, target, isTrusted: true, button: 0, pointerId: 1, clientX: 0, clientY: 0, ctrlKey: false, shiftKey: false, altKey: false, metaKey: false, defaultPrevented: false, ...init,
+      preventDefault() { this.defaultPrevented = true; }, stopPropagation() { stopped = true; }, stopImmediatePropagation() { stopped = now = true; } };
+    const run = (ls, capture) => { for (const l of ls) { if (now) return; if (l.type === type && l.capture === capture) l.f(ev); } };
+    const steps = [() => run(winListeners, true), () => run(docListeners, true), ...path.map(e => () => run(e.listeners, true)),
+      ...path.slice().reverse().map(e => () => run(e.listeners, false)), () => run(docListeners, false), () => run(winListeners, false)];
+    for (const s of steps) { if (stopped) break; s(); }
+  };
+  const at = () => ({ x: bar.style.props["--x"], d: bar.style.props["--d"] });
+  let during = null;
+  const drag = (target, moves, esc) => {
+    fire("pointerdown", target, { clientX: 100 });
+    for (const x of moves) fire("pointermove", target, { clientX: x });
+    during = at();
+    if (esc) fire("keydown", body, { key: "Escape" });
+    fire("pointerup", target, { clientX: moves[moves.length - 1] });
+    fire("click", target, { clientX: moves[moves.length - 1] });
+  };
+  if (scenario === "rm-drag-end") drag(bar.children[2], [130, 152]);
+  if (scenario === "rm-drag-move") drag(title, [150, 204]);
+  if (scenario === "rm-drag-esc") drag(bar.children[0], [80, 48], true);
+  if (scenario === "rm-click") for (const m of [{}, { ctrlKey: true }, { shiftKey: true }]) {
+    fire("pointerdown", title, { clientX: 100, ...m }); fire("pointermove", title, { clientX: 101, ...m }); fire("pointerup", title, { clientX: 101, ...m }); fire("click", title, { clientX: 101, ...m });
+  }
+  if (scenario === "rm-scroll") { scroller.scrollLeft = 4300; fire("scroll", scroller); }
+  setTimeout(() => { process.stdout.write(JSON.stringify({ calls, clicks, during, after: at() })); process.exit(0); }, 400);
+  return;
+}
+
+// The page. data-own markers only name the elements for the scenarios below.
+const menuButton = h("button", { type: "button", role: "menuitem", "data-roving": "", tabindex: "0" });
+const menuList = h("div", { class: "menu-list", role: "menu" }, menuButton);
+menuList.addEventListener("keydown", (e) => menuList.got.push(e.key));   // MenuList's own @onkeydown (Blazor's handler on the list)
+const check = h("input", { type: "checkbox" });
+const wrap = h("div", { class: "board-wrap", tabindex: "0" }, h("section", { class: "col" }, h("div", { class: "lane" }, h("div", { class: "card selected" }))));
+const filterButton = h("button", { type: "button", class: "flt" });
+const boardPane = h("section", { class: "pane", "data-pane": "1" }, filterButton, h("div", { class: "scx" }, wrap));
+const settingsPane = h("section", { class: "pane", "data-pane": "2" }, h("div", { class: "sheet chat-settings-page" }, menuList, check));
+const [layout, target, active] = {
+  "menu": ["panes", menuButton, settingsPane],
+  "settings-checkbox": ["panes", check, settingsPane],
+  "board": ["panes", wrap, boardPane],
+  "board-pane": ["panes", boardPane, boardPane],
+  "board-filter": ["panes", filterButton, boardPane],
+  "body-board-active": ["panes", body, boardPane],
+  "body-settings-active": ["panes", body, settingsPane],
+  "single-board": ["single", wrap, null],
+}[scenario];
+if (layout === "panes") body.append(h("main", { class: "panes" }, boardPane, settingsPane));
+else body.append(h("main", {}, h("div", { class: "scx" }, wrap)));
+active?.attrs.set("class", "pane active");
+document.activeElement = target;
+
+// Capture: window, document, then the element path; bubble back up. Stopped propagation ends it after the current listener set.
+const path = []; for (let e = target; e; e = e.parentElement) path.unshift(e);
+let stopped = false, now = false;
+const ev = {
+  type: "keydown", key: "ArrowDown", code: "ArrowDown", target, isTrusted: true, ctrlKey: false, altKey: false, shiftKey: false, metaKey: false, defaultPrevented: false,
+  preventDefault() { this.defaultPrevented = true; }, stopPropagation() { stopped = true; }, stopImmediatePropagation() { stopped = now = true; },
+};
+const run = (ls, capture) => { for (const l of ls) { if (now) return; if (l.type === "keydown" && l.capture === capture) l.f(ev); } };
+const steps = [() => run(winListeners, true), () => run(docListeners, true), ...path.map(e => () => run(e.listeners, true)),
+  ...path.slice().reverse().map(e => () => run(e.listeners, false)), () => run(docListeners, false), () => run(winListeners, false)];
+for (const s of steps) { if (stopped) break; s(); }
+process.stdout.write(JSON.stringify({ menu: menuList.got, board: wrap.got }));

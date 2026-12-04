@@ -213,4 +213,24 @@ public sealed class ShowingItemFieldsInTheSideMenuTests : IDisposable
 
         Assert.Empty(nav.FindAll(".nav-details-icon"));
     }
+
+    // #wi258 n1000 (owner, 4 Dec): a new work item is dated today, start and due, whoever makes it: the app's New work item and an agent's brief take the same road (NewItems.CreateNew).
+    [Fact(DisplayName = "A new work item starts and is due today, made by the app or by an agent; an existing item keeps its dates")]
+    public async Task ANewItemIsDatedToday()
+    {
+        int older = main.CreateItem("Made before");
+        await using BunitContext ctx = NewContext();
+        (bool ok, string message, int made) = await ctx.Services.GetRequiredService<Workspace>().CreateItem();
+        Assert.True(ok, message);
+        DateOnly today = DateOnly.FromDateTime(DateTime.Today);
+        using IDisposable repo = OpenSpecStoreApi.InRepo(main.Path);
+        WorkItems.PublicDTOs.CreatedWorkItem brief = WorkItemsApi.CreateFromBrief(new("By an agent", new string('w', 60), "- It changes.", null, null, "Backlog", null, null, null, null, null, null), "Claude test");
+        Assert.True(brief.Id > 0, brief.Message);
+        foreach (int id in new[] { made, brief.Id })
+        {
+            WorkItems.PublicDTOs.WorkItem item = WorkItemsApi.Get(id)!;
+            Assert.Equal((today, today), (item.Started, item.Due));
+        }
+        Assert.Equal((null, null), (WorkItemsApi.Get(older)!.Started, WorkItemsApi.Get(older)!.Due));
+    }
 }

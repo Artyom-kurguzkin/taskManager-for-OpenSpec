@@ -1,35 +1,31 @@
 @using TaskManager.Agents
-@using OpenSpecStore
 @implements IDisposable
 @inject ChatSession WindowChat
-@inject ChatStore Store
 @inject SettingsStore Settings
 @inject IJSRuntime Js
-@inject UiService Popups
-@* The prompt strip's overlay (#wi247 C6, plan 2.7), drawn over the chat's column as the overlay drawing shows, top to bottom: "select prompts" (a click selects, the context menu
-   jumps), a divider (chat.js drags it; its height is kept on this computer), "filters: event type" and the search box (the column behind shows only what matches; nothing selected
-   searches every prompt), and "Chats": the project's stored chats, newest first, a click loads one into the column. Esc (chat.js), the close button or a double-click on the strip
-   closes it. Also the line over the column that says a stored chat is shown, with the way back to the live chat, and that a filter is on while the overlay is closed. *@
-@if (!InMenu && Finder.Stored is { } stored)
+@* The prompt strip's overlay (#wi247 C6, plan 2.7), drawn over the chat's column: the prompts browser, "select prompts" only (#wi255 n1001): a click selects, the context menu
+   jumps. A click on the strip (the bubbles' navigation, not on a dot) opens it; Esc (chat.js), the close button or Jump closes it. The event-type filter, the search box and the
+   stored chats are the side menu's Chat filters and Chats sections (ChatFilters, ChatList). Also the line over the column that says a stored chat is shown, with the way back to
+   the live chat, and that a filter is on (always, the filters being in the menu). *@
+@if (Finder.Stored is { } stored)
 {
     <div class="chat-banner chat-stored" role="status">
         <span>Stored chat, @PromptFinder.When(stored.Summary.Created)@(stored.Summary.ReadOnly ? ": ran on another computer, read only here" : "")</span>
         <button type="button" class="chat-back" @onclick="BackToLive">Back to the live chat</button>
     </div>
 }
-@if (!InMenu && (BannersOnly || !Finder.Open) && Finder.Active)
+@if (Finder.Active)
 {
     <div class="chat-banner chat-filtered" role="status">
         <span>Showing only: @Narrowed()</span>
         <button type="button" class="chat-back" @onclick="ShowAll">Show all</button>
     </div>
 }
-@if (Shown)
+@if (Finder.Open)
 {
     IReadOnlyList<ChatSession.Turn> turns = Finder.Source(Chat.Turns);
-    chatDrawn = ChatShown;   // taken as drawn: news of the chat that changes none of this draws nothing (OnChat)
-    <div class="chat-overlay @(InMenu ? "in-menu" : null)" role="@(InMenu ? "group" : "dialog")" aria-label="Find prompts and chats" data-own-esc style="@(Settings.Current.ChatOverlaySplit is int h ? $"--ov-sel-h: {h}px" : null)" @ref="overlay">
-        @if (!InMenu) { <button type="button" class="ov-close" aria-label="Close" @onclick="Close">×</button> }
+    <div class="chat-overlay" role="dialog" aria-label="Select prompts" data-own-esc @ref="overlay">
+        <button type="button" class="ov-close" aria-label="Close" @onclick="Close">×</button>
         <section class="ov-sel" aria-labelledby="ov-sel-h-@id">
             <h3 class="ov-h" id="ov-sel-h-@id">select prompts</h3>
             @if (turns.Count == 0) { <p class="ov-empty">No prompts yet.</p> }
@@ -55,39 +51,6 @@
                 }
             </ul>
         </section>
-        <div class="ov-divider" role="separator" aria-orientation="horizontal" aria-label="Resize the prompts list" tabindex="0" data-chat-split></div>
-        <section class="ov-filters" aria-labelledby="ov-f-h-@id">
-            <h3 class="ov-h" id="ov-f-h-@id">filters: event type</h3>
-            <div class="ov-kinds" role="group" aria-labelledby="ov-f-h-@id">
-                @foreach ((string key, string label) in PromptFinder.Kinds)
-                {
-                    bool on = Finder.Shown.Contains(key);
-                    <button type="button" class="ov-kind ov-kind-@key @(on ? "on" : null)" aria-pressed="@(on ? "true" : "false")" @onclick="() => Kind(key)">@label</button>
-                }
-            </div>
-            <input type="search" class="ov-search" placeholder="search" aria-label="Search words in prompts and replies" value="@Finder.Words" @oninput="Search" />
-            <p class="ov-hint">@(Finder.Selected.Count == 0 ? "Nothing selected: every prompt is searched." : $"{Finder.Selected.Count} selected.")</p>
-        </section>
-        <section class="ov-chats-sec" aria-labelledby="ov-c-h-@id">
-            <h3 class="ov-h" id="ov-c-h-@id">Chats</h3>
-            <button type="button" class="chat-back ov-new" data-hint="Ends this chat (kept in its project's list) and starts a new one" @onclick="NewChat">New chat</button>
-            @if (chats.Count == 0) { <p class="ov-empty">No stored chats in this project yet.</p> }
-            <ul class="ov-chats">
-                @foreach (ChatSummary c in chats)
-                {
-                    bool live = c.Id == Chat.Id, shown = Finder.Stored?.Summary.Id == c.Id || (live && Finder.Stored is null);
-                    <li>
-                        <button type="button" class="ov-chat @(shown ? "on" : null)" aria-current="@(shown ? "true" : null)" @onclick="() => Pick(c)">
-                            <span class="ov-text">@PromptFinder.Head(c.FirstPrompt ?? "(no prompt)")</span>
-                            <span class="ov-when">@PromptFinder.When(c.Created)</span>
-                            @if (live) { <span class="ov-tag">this chat</span> }
-                            @if (c.ReadOnly) { <span class="ov-tag">read only</span> }
-                            @if (c.Items.Count > 0) { <span class="ov-chips">@foreach (int item in c.Items) { <span class="chip">#wi@(item)</span> }</span> }
-                        </button>
-                    </li>
-                }
-            </ul>
-        </section>
     </div>
 }
 
@@ -97,84 +60,61 @@
     private ChatSession Chat => PaneChat ?? WindowChat;
 
     [Parameter, EditorRequired] public PromptFinder Finder { get; set; } = default!;
-    /// <summary>The chat's project: its stored chats are listed.</summary>
-    [Parameter] public string? Root { get; set; }
-    /// <summary>#wi255 1.2: drawn as a section of the left menu for the tracked chat pane: always shown, no close button, no banners (the pane draws those).</summary>
-    [Parameter] public bool InMenu { get; set; }
-    /// <summary>#wi255 1.2: the pane's part when the filter is in the menu: the stored-chat and filter banners only.</summary>
-    [Parameter] public bool BannersOnly { get; set; }
-
-    private bool Shown => InMenu || (!BannersOnly && Finder.Open);
-    private PromptFinder? watched;
-    private string? listedFor;
 
     private static int next;
     private readonly int id = Interlocked.Increment(ref next);
     private readonly Dictionary<int, Menu?> menus = [];
-    private IReadOnlyList<ChatSummary> chats = [];
-    private bool wasOpen;
     private int turnsSeen;   // the live chat's turns when last raised: one more is a new turn
     private ElementReference overlay;
     private DotNetObjectReference<ChatOverlay>? self;
 
     protected override void OnInitialized()
     {
-        if (!Finder.Primed)
-        {
-            Finder.Primed = true;
-            Finder.Shown.UnionWith((Settings.Current.ChatKinds ?? []).Where(k => PromptFinder.Kinds.Any(x => x.Key == k)));
-        }
+        Prime(Finder, Settings);
         turnsSeen = Chat.Turns.Count;
         Chat.Changed += OnChat;
     }
 
-    /// <summary>The chats list is read when the overlay opens.</summary>
-    protected override void OnParametersSet()
+    private string? drawnKey;
+
+    /// <summary>
+    /// What the overlay and its banners show, as text: it draws again only when this changed (#wi255 1.19, n992). The panel draws again for every chunk, status line and session
+    /// state of the chat (the pane's agent session opened ahead lands at any time), and each drawing gave the filter buttons new handlers, so a click on what was drawn got lost.
+    /// </summary>
+    private string Key() => string.Join("|", Finder.Open, Finder.Stored?.Summary.Id, Finder.Active, Narrowed(), string.Join(",", Finder.Selected.Order()), ChatShown, id);
+
+    protected override bool ShouldRender()
     {
-        if (Shown && (!wasOpen || (InMenu && (listedFor != Chat.Id + "|" + Root)))) { chats = Root is { } root ? Store.List(root) : []; listedFor = Chat.Id + "|" + Root; }
-        wasOpen = Shown;
-        if (InMenu && !ReferenceEquals(watched, Finder))
-        {
-            if (watched is not null) watched.Changed -= Redraw;
-            (watched = Finder).Changed += Redraw;   // in the menu nothing else draws it again: the pane's chat and filter changes do
-        }
+        string key = Key();
+        if (key == drawnKey) return false;
+        drawnKey = key;
+        return true;
     }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        if (!Shown) return;
+        if (!Finder.Open) return;
         self ??= DotNetObjectReference.Create(this);
         try { await Js.InvokeVoidAsync("rtmChat.overlay", overlay, self); }
         catch (Exception e) when (e is JSException or JSDisconnectedException or InvalidOperationException) { }
     }
 
-    private string chatDrawn = "";   // what the section last drew of the chat (ChatShown), taken while drawing
-
-    /// <summary>What the section shows of the chat itself: which chat (its stored chats' "this chat") and its prompts. A turn's prompt and time never change once it is in.</summary>
+    /// <summary>What the overlay shows of the chat itself: which chat and its prompts. A turn's prompt and time never change once it is in.</summary>
     private string ChatShown => Chat.Id + "|" + Chat.Turns.Count;
 
     /// <summary>
     /// A new live turn while a stored chat is shown (sent from the input or by Try again): the column goes back to the live chat, where it runs. Only a new turn: a running one's
-    /// chunks leave the stored chat shown. In the menu the section is drawn again only when what it shows of the chat did (#wi255 1.19): the chat raises Changed for every chunk, status line and session
-    /// state (the pane's agent session opened ahead lands at any time after the pane drew), and each drawing gives the filter buttons new handlers, so a click on what was drawn got lost.
+    /// chunks leave the stored chat shown.
     /// </summary>
     private void OnChat()
     {
         int count = Chat.Turns.Count;
         if (Interlocked.Exchange(ref turnsSeen, count) < count && Finder.Stored is not null) _ = InvokeAsync(() => { Finder.Live(); Finder.Raise(); });
-        if (InMenu) _ = InvokeAsync(() => { if (ChatShown != chatDrawn) { OnParametersSet(); StateHasChanged(); } });
     }
 
     private void Select(int i)
     {
         if (!Finder.Selected.Remove(i)) Finder.Selected.Add(i);
-        Finder.Raise();
-    }
-
-    private void Kind(string key)
-    {
-        if (!Finder.Shown.Remove(key)) Finder.Shown.Add(key);
-        Save();
         Finder.Raise();
     }
 
@@ -192,20 +132,23 @@
         Finder.Shown.Clear();
         Finder.Selected.Clear();
         Finder.Words = "";
-        Save();
+        SaveKinds(Finder, Settings);
         Finder.Raise();
     }
 
-    private void Save()
+    /// <summary>A chat's filter starts with the event types kept on this computer (once, by whichever of the overlay and the menu's section draws it first).</summary>
+    public static void Prime(PromptFinder finder, SettingsStore settings)
     {
-        List<string>? kinds = Finder.Shown.Count == 0 ? null : [.. PromptFinder.Kinds.Select(k => k.Key).Where(Finder.Shown.Contains)];
-        Settings.Update(s => s with { ChatKinds = kinds });
+        if (finder.Primed) return;
+        finder.Primed = true;
+        finder.Shown.UnionWith((settings.Current.ChatKinds ?? []).Where(k => PromptFinder.Kinds.Any(x => x.Key == k)));
     }
 
-    private void Search(ChangeEventArgs e)
+    /// <summary>The event types shown are kept on this computer: a new chat starts with them.</summary>
+    public static void SaveKinds(PromptFinder finder, SettingsStore settings)
     {
-        Finder.Words = e.Value?.ToString() ?? "";
-        Finder.Raise();
+        List<string>? kinds = finder.Shown.Count == 0 ? null : [.. PromptFinder.Kinds.Select(k => k.Key).Where(finder.Shown.Contains)];
+        settings.Update(s => s with { ChatKinds = kinds });
     }
 
     /// <summary>"Jump": the column scrolls to the prompt (behind the overlay), and the overlay closes.</summary>
@@ -217,29 +160,18 @@
         Close();
     }
 
-    private void Pick(ChatSummary c)
+    /// <summary>
+    /// New chat, from the Chats section of the side menu (ChatList) or a bubble's "New chat from this" (#wi255 n990): asks first while a turn runs; false when the owner kept the chat. Any stored chat shown (of any project)
+    /// gives way to the new live chat; a project switch never does this.
+    /// </summary>
+    public static async Task<bool> StartNewChat(ChatSession chat, UiService popups)
     {
-        if (c.Id == Chat.Id) Finder.Live();
-        else if (Root is { } root && Store.Load(root, c.Id) is { } chat)
-        {
-            IReadOnlyList<ChatSession.Turn> Read() { using (OpenSpecStoreApi.InRepo(root)) return StoredTurns.From(chat, n => TaskManager.AppState.NotesCache.Snapshot().Notes.FirstOrDefault(x => x.Id == n)?.IsDecision == true); }   // the notes index's snapshot: no notes folder read on the window's thread (#wi254 C3)
-            Finder.Load(chat, Read(), Read);   // read again when the index lands (a note written just before may not be in the snapshot yet)
-            PromptFinder finder = Finder;
-            _ = Task.Run(() => { using (OpenSpecStoreApi.InRepo(root)) TaskManager.AppState.NotesCache.Get(); })   // the index brought up to date off the window's thread (the folders the app wrote are read there)
-                .ContinueWith(_ => InvokeAsync(() => { if (finder.Stored == chat) { finder.Reread(); finder.Raise(); } }), TaskScheduler.Default);   // and the chat read again: a decision written just before shows as one
-        }
-        Finder.Open = false;
-        Finder.Raise();
-    }
-
-    /// <summary>The owner's New chat: the only way a chat ends. The old one stays in its project's list (a running turn is cancelled and kept); the new one starts on the project chosen now.</summary>
-    private async Task NewChat()
-    {
-        if (Chat.Running && !await Popups.Confirm("Start a new chat?", "A turn is still running. Start a new chat anyway? The running turn is cancelled and kept in this chat.", "New chat")) return;
-        Finder.Live();   // any stored chat shown (of any project) gives way to the new live chat; a project switch never does this
-        Finder.Open = false;
-        Finder.Raise();
-        await Chat.NewChatAsync();
+        if (chat.Running && !await popups.Confirm("Start a new chat?", "A turn is still running. Start a new chat anyway? The running turn is cancelled and kept in this chat.", "New chat")) return false;
+        chat.Finder.Live();
+        chat.Finder.Open = false;
+        chat.Finder.Raise();
+        await chat.NewChatAsync();
+        return true;
     }
 
     private void BackToLive()
@@ -257,18 +189,8 @@
     /// <summary>chat.js: Esc in the overlay.</summary>
     [JSInvokable] public void CloseOverlay() { if (Finder.Open) Close(); }
 
-    /// <summary>chat.js: the divider was dragged (the prompts list's height in px; null: back to the default). Kept on this computer.</summary>
-    [JSInvokable]
-    public void SplitChanged(int? px)
-    {
-        if (Settings.Current.ChatOverlaySplit != px) Settings.Update(s => s with { ChatOverlaySplit = px });
-    }
-
-    private void Redraw() => _ = InvokeAsync(() => { OnParametersSet(); StateHasChanged(); });
-
     public void Dispose()
     {
-        if (watched is not null) watched.Changed -= Redraw;
         Chat.Changed -= OnChat;
         self?.Dispose();
     }

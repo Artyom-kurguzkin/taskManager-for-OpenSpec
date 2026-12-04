@@ -11,6 +11,7 @@
     {
         <div class="chat-turn">
             <div class="chat-prompt">@turn.Prompt</div>
+            <time class="chat-when" datetime="@turn.At.ToString("s", System.Globalization.CultureInfo.InvariantCulture)">@PromptFinder.When(turn.At)</time>   @* #wi255 n991: its day and time *@
             @if (turn.Attachments.Count > 0)
             {
                 <div class="chat-prompt-att">attached: @string.Join(", ", turn.Attachments.Select(a => a.Name))</div>

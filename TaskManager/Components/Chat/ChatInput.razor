@@ -64,7 +64,15 @@
     private string? dismissed;   // Esc closed the list for this text
     private DotNetObjectReference<ChatInput>? self;
 
-    protected override void OnInitialized() => Chat.Changed += Invalidate;
+    protected override void OnInitialized()
+    {
+        Chat.Changed += Invalidate;
+        Chat.Changed += Seeded;
+        text = Chat.TakeSeed() ?? text;
+    }
+
+    /// <summary>#wi255 n990: New chat from this left the entry's text for the box: it is the box's text, not sent.</summary>
+    private void Seeded() => _ = InvokeAsync(() => { if (Chat.TakeSeed() is { } seed) { text = seed; StateHasChanged(); } });
 
 
     /// <summary>The panel opens with the input focused (Ctrl+Shift+.); the drag line gets its saved height, and a pasted image comes back as <see cref="PastedFile"/>.</summary>
@@ -169,6 +177,7 @@
     public async ValueTask DisposeAsync()
     {
         Chat.Changed -= Invalidate;
+        Chat.Changed -= Seeded;
         try { await Js.InvokeVoidAsync("rtm.chatInputGone"); }
         catch (Exception e) when (e is JSException or JSDisconnectedException or InvalidOperationException or TaskCanceledException) { }
         self?.Dispose();

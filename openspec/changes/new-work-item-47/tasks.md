@@ -11,7 +11,22 @@
 - [x] 1.7 (1.4) Examined item leaves out fields the view arranges or filters by (BoardModel.ArrangedFields with filters) <!-- agent: Claude wi215 -->
 - [x] 1.8 (1.4) 14-day feed sparkline replaces the open subtasks count in the examine panel <!-- agent: Claude wi215 -->
 - [x] 1.9 Found by 1.5 (4 Dec): the Days section now starts collapsed and takes its 'Description' jump button with it - the jump button must stay reachable when Days is folded; and five older linked tests come from classes no longer in the test project - unlink them (board_validate warns) <!-- agent: Claude -->
-- [ ] 1.10 create new feed item with shortcut #n984
-- [ ] 1.11 scroll through tabls with ctrl+tab #n985
-- [ ] 1.12 by default, show only my (user who is useing the app) entries in the feed #n986
-- [ ] 1.13 remove shift click #n987
+- [x] 1.10 create new feed item with shortcut #n984
+- [x] 1.11 scroll through tabls with ctrl+tab #n985
+- [x] 1.12 by default, show only my (user who is useing the app) entries in the feed #n986
+- [x] 1.13 remove shift click #n987
+- [x] 1.14 Owner (4 Dec): a just-created work item focuses its title (good); pressing Tab from that title must go straight into description editing (edit mode open, caret in the description) - only right after creation, not for existing items <!-- agent: Claude -->
+- [ ] 1.15 Verify in the running app (4 Dec): Ctrl+Tab / Ctrl+Shift+Tab reach the page under WebView2 and cycle the item page's and Settings' tabs; Ctrl+N on the board and on an item; Tab from a new item's title opens the description editor; double-click edits a note <!-- agent: Claude -->
+- [x] 1.16 ?
+- [x] 1.17 Double-click on a feed entry opens its menu (Edit, make it a subtask/bug/decision), not the editor #n993 <!-- agent: Claude wi215d -->
+- [x] 1.18 Add entry > Subtask works like Note: new entry at the top of the feed, green, with a description, promoted to a subtask on save #n995 <!-- agent: Claude wi215d -->
+- [x] 1.19 Description and Days as the feed outline below Add entry, divided by a dotted line #n996 <!-- agent: Claude wi215d -->
+- [x] 1.20 test subtask #n1002
+- [x] 1.21 also the filter indicators should be colored consistently with how corresponding types are colred within the feed #n1004
+- [x] 1.22 A note promoted to a subtask (Add entry > Subtask, or Make it a subtask) shows in the feed green, with the Subtask tag, like any subtask entry #n1003 <!-- agent: Claude wi215e -->
+- [x] 1.23 Flake: "Ctrl+Tab's tab groups" (EditingTheFeedByDoubleClickTests) failed under load with UnknownEventHandlerIdException: read the page's DOM on the renderer's thread only <!-- agent: Claude flake2 -->
+- [ ] 1.24 the Worklog styling does not match the rest of the app. Solid coloring only! some of the pills have borders that are of different colors - like on the second piucture the border of the pill is grey fo #n1011
+- [ ] 1.25 make the tickboxes bigger - it is hard to mark them as complete #n1012
+- [ ] 1.26 distinguish btween completed and still pending bugs and subtasks within the feed. for example, use empty square for pending ones and ticked ones for ones that are makred as completed #n1013
+- [ ] 1.27 if i dont write title when creating subtask - it fills it as a note - this is not correct #n1014
+- [ ] 1.28 when an item is marked as completed, update its due date to mark when it was completed on the calendar #n1015

@@ -5,8 +5,15 @@ namespace TaskManager.Agents;
 
 // What one turn holds, in the order it happened (#wi247 C4, plan 2.2): the column draws one bubble per part. Each part is immutable; a change (a chunk, a status, an answer) replaces it in its place.
 
-/// <summary>One thing the agent did or said in a turn.</summary>
-public abstract record ChatPart;
+/// <summary>One thing the agent did or said in a turn. <see cref="At"/>: when it came (#wi255 n991, its bubble says it); a change made with <c>with</c> keeps it.</summary>
+public abstract record ChatPart
+{
+    public DateTime At { get; init; } = DateTime.Now;
+
+    /// <summary>Two parts are equal by what they say, not by when they came (a part found again by its content: Turn into note, the tests).</summary>
+    public virtual bool Equals(ChatPart? other) => other is not null && EqualityContract == other.EqualityContract;
+    public override int GetHashCode() => EqualityContract.GetHashCode();
+}
 
 /// <summary>
 /// One agent message: its <c>agent_message_chunk</c> texts joined, and the <c>agent_thought_chunk</c> texts that came with it (shown folded). A tool call, an event, a plan or a permission ends the message.
@@ -48,8 +55,11 @@ public sealed record EventPart(int Item, string? EventId, string Kind, string Sa
     private static readonly Regex NoteSay = new(@"^n(\d+):");
 }
 
-/// <summary>A tool call the agent made (not a board one): title, kind, status, the files it names (host paths) and its diffs. Never written to the board's log.</summary>
-public sealed record ToolPart(string Id, string? Title, string? Kind, string? Status, IReadOnlyList<string> Paths, IReadOnlyList<ToolDiff> Diffs) : ChatPart;
+/// <summary>
+/// A tool call the agent made (not a board one): title (for a command, the command line), kind, status, the files it names (host paths) and its diffs. Never written to the board's log.
+/// <paramref name="Output"/>: the text its updates carried (#wi255 n991, drawn as code under the command). <paramref name="Tool"/>: the agent's name for the tool (Bash, Edit), when it says it.
+/// </summary>
+public sealed record ToolPart(string Id, string? Title, string? Kind, string? Status, IReadOnlyList<string> Paths, IReadOnlyList<ToolDiff> Diffs, string? Output = null, string? Tool = null) : ChatPart;
 
 public sealed record ToolDiff(string Path, string? OldText, string NewText);
 

@@ -7,13 +7,13 @@ namespace WorkItems;
 internal static class NewItems
 {
     /// <summary>
-    /// A new item titled "New work item" (or <paramref name="title"/>) in a status. One that starts In Progress is made Planned and then moved, so it gets the start day,
+    /// A new item titled "New work item" (or <paramref name="title"/>) in a status, started and due today (#wi258 n1000). One that starts In Progress is made Planned and then moved, so it gets the start day,
     /// the move and the status event every item that starts work gets.
     /// </summary>
     internal static (bool Success, string Message, int Id) CreateNew(string status, IEnumerable<string>? features, IEnumerable<string>? contributors, string? folder = null, string? title = null)
     {
         bool starting = status == "In Progress";
-        (bool ok, string message, int id) = Commands.Create(title ?? ItemRules.NewItemTitle, starting ? "Planned" : status, features, contributors, folder);
+        (bool ok, string message, int id) = Commands.Create(title ?? ItemRules.NewItemTitle, starting ? "Planned" : status, features, contributors, folder, datedToday: true);
         if (ok && starting && Commands.SetStatus(id, status) is { Success: false } failed) return (false, $"Work item #wi{id} was created but starting it failed: {failed.Message}", id);
         return (ok, message, id);
     }

@@ -18,9 +18,10 @@ public static partial class WorkItemsApi
     public static readonly IReadOnlyList<string> Labels = ["bug", "feature", "enhancement"];
 
     /// <summary>Git commit authors stand in as contributors until the list is edited. The token must change on each commit so the cache refreshes.</summary>
-    public static void ConfigureContributors(Func<(string Token, Func<string, IReadOnlyList<string>> AuthorsOf)?>? git)
+    public static void ConfigureContributors(Func<(string Token, Func<string, IReadOnlyList<string>> AuthorsOf)?>? git, Func<string, bool>? isPerson = null)
     {
         WorkItemsModule.Git = git;
+        WorkItemsModule.IsPerson = isPerson;   // #wi217: with it, an agent's name among the saved contributors is not shown (the app passes GitHistoryApi.IsPerson); null = all shown
         WorkItemsModule.GitEpoch++;   // items take their authors again; no folder is parsed again for it
     }
 
@@ -317,12 +318,12 @@ public static partial class WorkItemsApi
     public static string? CheckDependencies(int? self, IEnumerable<int>? ids) => ItemRules.CheckDependencies(self, ids);
     /// <summary>Why a name cannot be an agent's (letters, digits, spaces, dots, dashes and underscores, at most 40), or null.</summary>
     public static string? CheckAgentName(string name) => ItemRules.CheckAgentName(name);
+    /// <summary>#wi217: the first item whose saved contributors (the owner's list) hold the name, an agent saved there by an older version aside, or null: such a name is a person's, and an agent never signs with it.</summary>
+    public static int? SavedContributorOn(string name) => Queries.SavedContributorOn(name);
     /// <summary>The feature the item is in (its first; an item has one at most), or null.</summary>
     public static string? FeatureOf(WorkItem item) => ItemRules.FeatureOf(item);
     /// <summary>The item can be started now: not In Progress, not archived, and nothing it waits on is unresolved.</summary>
     public static bool IsReady(WorkItem item) => ItemRules.IsReady(item);
-    /// <summary>The contributors to write when work starts or they are edited: the list given (or the item's own) plus <paramref name="who"/> when <paramref name="status"/> is In Progress; null when neither applies.</summary>
-    public static IReadOnlyList<string>? ContributorsAfter(WorkItem item, IEnumerable<string>? given, string? status, string who) => ItemRules.ContributorsAfter(item, given, status, who);
     /// <summary>The linked documents after an edit: the list given (else <paramref name="current"/>) tidied (slashes, blanks, repeats), the ones to remove taken out, the ones to add put at the end.</summary>
     public static IReadOnlyList<string> DocsAfter(IEnumerable<string>? current, IEnumerable<string>? replace, IEnumerable<string>? add, IEnumerable<string>? remove) => ItemRules.DocsAfter(current, replace, add, remove);
     /// <summary>A warning for each document that is neither a file nor a folder of the open repository yet.</summary>

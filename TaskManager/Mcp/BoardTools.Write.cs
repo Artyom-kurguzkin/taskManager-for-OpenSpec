@@ -39,7 +39,7 @@ public sealed partial class BoardTools
         [Description("Due day, yyyy-MM-dd; empty clears it.")] string? due = null,
         [Description("Plan file path; empty removes it.")] string? plan = null,
         [Description("Replaces the items it waits for.")] int[]? dependsOn = null,
-        [Description("Replaces the contributors.")] string[]? contributors = null,
+        [Description("Replaces the contributors: persons only (git user.name, commit authors or saved contributors); a call that names an agent, yourself too, is refused.")] string[]? contributors = null,
         [Description("The whole proposal body, replacing it.")] string? description = null,
         [Description("Replaces the linked tests.")] TestInput[]? tests = null,
         [Description("Replaces the linked commit hashes.")] string[]? commits = null,
@@ -62,7 +62,7 @@ public sealed partial class BoardTools
         {
             // the parameter is gone; a client that still sends it (an older schema remembered) is told, not ignored, and nothing is written
             if (call?.Params?.Arguments?.ContainsKey("status") == true) throw new McpException(StatusIsTheOwners);
-            (string who, string? told) = AgentName(agent);
+            string who = AgentName(agent);
             ActAs(who);
             WorkItem item = Item(id);
             if (WorkItemsApi.CheckRevision(id, revision) is (false, string stale)) throw new McpException(stale);
@@ -88,7 +88,10 @@ public sealed partial class BoardTools
                 if (s.Number is not null && s.Remove != true && s.Done is null && s.Text is null) throw new McpException($"Subtask {s.Number}: pass `done` and/or `text` to change it.");
             }
 
-            List<string> applied = [], warnings = [.. new[] { told }.OfType<string>()];
+            // #wi217: contributors bear responsibility for the item, so they are persons; a call naming an agent (or anyone else who is not a person) is refused before anything is written
+            if (contributors?.Select(c => (c ?? "").Trim()).Where(c => c.Length > 0 && !IsPerson(c)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray() is { Length: > 0 } agents)
+                throw new McpException($"Contributors are the people who bear responsibility for the item, and {string.Join(", ", agents.Select(a => $"\"{a}\""))} {(agents.Length == 1 ? "is" : "are")} not a person (a git user.name, commit author or saved contributor). An agent never names itself or another agent as a contributor. Nothing was changed: send `contributors` with persons only, or leave it out.");
+            List<string> applied = [], warnings = [];
             void Step(string name, (bool Success, string Message) r)
             {
                 if (!r.Success) throw new McpException($"{name} failed: {r.Message}" + (applied.Count > 0 ? $" Already applied: {string.Join(", ", applied)}." : " Nothing was changed.") + " Fix the call and send the rest again.");
@@ -191,11 +194,11 @@ public sealed partial class BoardTools
         [Description(RepoHelp)] string? repo = null) =>
         Run(repo, _ =>
         {
-            (string who, string? told) = AgentName(agent);
+            string who = AgentName(agent);
             ActAs(who);
             Item(id);
             if (WorkItemsApi.CheckRevision(id, revision) is (false, string stale)) throw new McpException(stale);
-            return WriteNote(id, who, new NoteDraft(body, title, links, commits, attachments, kind), told);
+            return WriteNote(id, who, new NoteDraft(body, title, links, commits, attachments, kind));
         });
 
     /// <summary>The event standard: the kinds an agent's progress events take (anything else is refused); the worklog labels them. Without a kind an event is <c>log</c>.</summary>
@@ -213,8 +216,7 @@ public sealed partial class BoardTools
         [Description(RepoHelp)] string? repo = null) =>
         Run(repo, _ =>
         {
-            (string who, string? told) = LogAgentName(agent);
-            string also = told is null ? "" : "\n" + told;
+            string who = LogAgentName(agent);
             ActAs(who);
             Item(id);
             string what = string.IsNullOrWhiteSpace(kind) ? "log" : kind.Trim().ToLowerInvariant();
@@ -224,17 +226,23 @@ public sealed partial class BoardTools
             if (body.Length > LogTextMax)
             {
                 NoteResult note = WriteNote(id, who, new NoteDraft(body, null, Kind: what == "decision" ? "decision" : null));
-                return $"#wi{id} n{note.NoteId} note (text over 4,000 characters, written as a note)" + also;
+                return $"#wi{id} n{note.NoteId} note (text over 4,000 characters, written as a note)";
             }
             (bool ok, string message) = WorkItemsApi.LogEvent(id, what, body);
             if (!ok) throw new McpException($"Could not log the event: {message}");
-            return $"#wi{id} e{WorkItemsApi.GetEvents(id).Count} {what}" + also;
+            return $"#wi{id} e{WorkItemsApi.GetEvents(id).Count} {what}";
         });
 
-    /// <summary>The name an event is signed with: as <see cref="AgentName"/> picks it, parentheses allowed, anything the log's line format cannot hold dropped, at most 40 characters; never a person's (<see cref="NotAPerson"/>).</summary>
-    private static (string Name, string? Told) LogAgentName(string? agent)
+    /// <summary>The name an event is signed with: the required `agent` argument, never a person's (<see cref="Signed"/>), parentheses allowed, anything the log's line format cannot hold dropped, at most 40 characters.</summary>
+    private static string LogAgentName(string? agent)
     {
-        string name = Regex.Replace(Regex.Replace(RequestedAgent(agent), @"[^\p{L}\p{N} ._()-]", ""), @" {2,}", " ").Trim();
-        return NotAPerson(name.Length == 0 ? "Claude" : name.Length > 40 ? name[..40].TrimEnd() : name);
+        string name = Regex.Replace(Regex.Replace(Signed(agent), @"[^\p{L}\p{N} ._()-]", ""), @" {2,}", " ").Trim();
+        if (name.Length == 0) throw new McpException($"\"{agent!.Trim()}\" has no letters or digits to sign with: pass `agent` as your own name as the agent (for example \"Claude wi12\"). Nothing was written.");
+        string signed = name.Length > 40 ? name[..40].TrimEnd() : name;
+        Refuse(NotAgent(signed));
+        return signed;
     }
+
+    /// <summary>#wi217: a person known to the app (<see cref="NotAgent"/>).</summary>
+    private static bool IsPerson(string name) => NotAgent(name) is not null;
 }

@@ -11,6 +11,5 @@ x-rtm:
   started: 2026-12-01
   moved: 2026-12-01
   plan: DevResources/plans/board-from-event-log-2026-12-01.md
-  tests: [{suite: WritingBoardEventsTests, test: Every event gets an id and a clock newer than the log's last}, {suite: FoldingEventsIntoTheBoardTests, test: The same events in any order give the same item}, {suite: EveryItemChangeIsAnEventTests, test: Each item action writes one replayable event}, {suite: NotesAreEventsTests, test: 'Adding, editing and resolving a note writes events'}, {suite: ProjectSettingsAreEventsTests, test: Adding a feature and a lane writes project events}, {suite: ReplayingTheBoardOnTheOtherComputerTests, test: A title on A and a status on B both survive on both}, {suite: ReplayingTheBoardOnTheOtherComputerTests, test: A change that arrived by the log is never adopted back as a hand edit}, {suite: HidingAndArrangementsFollowTheOwnerTests, test: An item restored on B stays shown on both computers through the following passes}, {suite: LettingTheLogDecideTests, test: 'A projected file is rebuilt from the log, not merged'}]
-  agentBy: Claude
-  agentAt: 2026-12-01T22:53:41
+  agentBy: Claude wi254s3
+  agentAt: 2026-12-04T16:30:34

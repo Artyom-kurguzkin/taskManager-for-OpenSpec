@@ -2,9 +2,9 @@
 @page "/chat"
 @using TaskManager.Agents
 @* #wi255 1.2: a chat pane. The chat is a pane like a browser view (the command palette, Alt+\, opens one beside the tracked pane), with its own chat (ChatSessions): panes are
-   independent of each other and of the item a browser view shows. Its prompts filter is a section of the left menu while the menu tracks this pane. *@
+   independent of each other and of the item a browser view shows. Its prompts filter opens over it on a double-click of its prompt strip (#wi255 n992). *@
 <div class="chat-pane">
-    <TaskManager.Components.Chat.ChatPanel Session="@Session" FinderInMenu="true" />
+    <TaskManager.Components.Chat.ChatPanel Session="@Session" />
 </div>
 
 @code {

@@ -297,6 +297,7 @@
   .nav-sep { align-self: stretch; margin-block: 2px; border-top: 2px dashed var(--line-soft); }   /* between the organise block, the sort and filters, and the display switches */
   /* Worklog: the open feed's filters (check rows in two columns), who, and the day menu's actions for today; no frames, like the rest of the menu */
   .nav-worklog { align-self: stretch; }
+  .nav-feed-outline { align-self: stretch; display: flex; flex-direction: column; align-items: flex-start; gap: 8px; padding-top: 8px; border-top: 2px dashed var(--line-soft); }   /* Description and Days, the feed's outline: below Add entry, the line above Settings (#wi215 n996) */
   .nav-worklog .nav-h { padding: 0; }
   .nav-acts { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; align-self: stretch; }
   .menu-pop .proj-wt { margin-left: 6px; font-size: 11px; font-weight: 400; color: var(--ink-2); white-space: nowrap; }
@@ -790,16 +791,21 @@
   .rm-h { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; }
   .rm-h h2 { margin: 0 6px 0 0; font-size: 18px; }
   .rm-spacer { flex: 1; }
-  .rm-today-btn, .rm-prev, .rm-next, .rm-zoom { min-height: 30px; border: 1.5px solid var(--line); border-radius: 8px; background: var(--card); color: var(--ink); font: 600 var(--t-sm) var(--f-body); }
-  .rm-today-btn, .rm-prev, .rm-next { padding: 0 12px; cursor: pointer; }
-  .rm-prev, .rm-next { padding: 0 10px; font-size: 18px; line-height: 1; }
-  .rm-today-btn:hover, .rm-prev:hover, .rm-next:hover, .rm-zoom button:hover { background: var(--hover); color: var(--on-fill); }
+  .rm-today-btn, .rm-zoom { min-height: 30px; border: 1.5px solid var(--line); border-radius: 8px; background: var(--card); color: var(--ink); font: 600 var(--t-sm) var(--f-body); }
+  .rm-today-btn { padding: 0 12px; cursor: pointer; }
+  .rm-fold { flex: none; width: 30px; height: 30px; display: inline-grid; place-items: center; padding: 0; border: 0; border-radius: 8px; background: none; color: var(--ink); cursor: pointer; }
+  .rm-fold:hover { background: var(--line-soft); }
+  .rm-fold[aria-expanded="false"] { color: var(--ink-2); }
+  .rm-today-btn:hover, .rm-zoom button:hover { background: var(--hover); color: var(--on-fill); }
   .rm-zoom { display: inline-flex; overflow: hidden; }
   .rm-zoom button { padding: 0 12px; border: 0; background: transparent; color: var(--ink); font: inherit; cursor: pointer; }
   .rm-zoom button + button { border-left: 1.5px solid var(--line); }
   .rm-zoom button.on { background: var(--sun); color: var(--on-fill); }
   .rm-scroll { flex: 1; min-height: 0; overflow: auto; border: 0; border-radius: 0; background: transparent; }
-  .rm-grid { --rh: 36px; --hh: 52px; --lw: 340px; display: grid; grid-template-columns: var(--lw) calc(var(--cols) * var(--cw)); width: max-content; min-width: 100%; }
+  .rm-grid { --rh: 36px; --hh: 52px; --lw: 340px; display: grid; grid-template-columns: var(--lw) calc(var(--days) * var(--pd)); width: max-content; min-width: 100%; }
+  .rm-grid.items-shut { --lw: 40px; }
+  .rm-grid.items-shut .rm-corner, .rm-grid.items-shut .rm-gmenu, .rm-grid.items-shut .rm-gname, .rm-grid.items-shut .rm-sname, .rm-grid.items-shut .rm-count, .rm-grid.items-shut .rm-n, .rm-grid.items-shut .rm-t, .rm-grid.items-shut .rm-id { display: none; }
+  .rm-grid.items-shut .rm-lrow, .rm-grid.items-shut .rm-row.deep, .rm-grid.items-shut .rm-subgroup { justify-content: center; padding: 0; }
   .rm-left { position: sticky; left: 0; z-index: 4; background: var(--paper); border-right: 1.5px solid var(--line); }
   .rm-corner, .rm-head { position: sticky; top: 0; z-index: 3; height: var(--hh); box-sizing: border-box; background: var(--paper); border-bottom: 1.5px solid var(--line); }
   .rm-corner { padding: 0 12px; font: 600 11.5px/var(--hh) var(--f-body); letter-spacing: .04em; text-transform: uppercase; color: var(--ink-2); }
@@ -827,21 +833,26 @@
   .rm-dot { flex: none; width: 10px; height: 10px; border: 1.5px solid var(--line); border-radius: 50%; background: var(--band); }
   .rm-t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .rm-id { flex: none; color: var(--ink-2); font: 12px var(--f-mono); }
-  .rm-right { position: relative; background-image: repeating-linear-gradient(to right, transparent 0, transparent calc(var(--cw) - 1px), color-mix(in srgb, var(--line-soft) 55%, transparent) calc(var(--cw) - 1px), color-mix(in srgb, var(--line-soft) 55%, transparent) var(--cw)); }
+  .rm-right { position: relative; }
+  .rm-lines { position: absolute; inset: var(--hh) 0 0 0; pointer-events: none; }
+  .rm-lines i { position: absolute; top: 0; bottom: 0; left: calc(var(--x) * var(--pd) - 1px); width: 1px; background: color-mix(in srgb, var(--line-soft) 55%, transparent); }
   .rm-months { position: relative; height: 26px; }
-  .rm-month { position: absolute; top: 0; left: calc(var(--col) * var(--cw)); width: calc(var(--span) * var(--cw)); box-sizing: border-box; padding-left: 8px; border-left: 1px solid var(--line-soft); font: 600 13px/26px var(--f-body); white-space: nowrap; overflow: hidden; }
-  .rm-ticks { display: grid; grid-auto-flow: column; grid-auto-columns: var(--cw); height: 24px; }
-  .rm-tick { font: 11.5px/24px var(--f-body); text-align: center; color: var(--ink-2); }
+  .rm-month { position: absolute; top: 0; left: calc(var(--x) * var(--pd)); width: calc(var(--d) * var(--pd)); box-sizing: border-box; padding-left: 8px; border-left: 1px solid var(--line-soft); font: 600 13px/26px var(--f-body); white-space: nowrap; overflow: hidden; }
+  .rm-ticks { position: relative; height: 24px; }
+  .rm-tick { position: absolute; top: 0; left: calc(var(--x) * var(--pd)); width: calc(var(--d) * var(--pd)); overflow: hidden; font: 11.5px/24px var(--f-body); text-align: center; color: var(--ink-2); }
   .rm-tick.first { font-weight: 700; color: var(--ink); }
-  .rm-today { position: absolute; z-index: 1; top: var(--hh); bottom: 0; left: calc(var(--x) * var(--cw) - 1px); width: 2px; background: var(--peach); pointer-events: none; }
+  .rm-today { position: absolute; z-index: 1; top: var(--hh); bottom: 0; left: calc(var(--x) * var(--pd) - 1px); width: 2px; background: var(--peach); pointer-events: none; }
   .rm-trow { position: relative; }
-  .rm-gbar { position: absolute; top: 7px; height: 22px; left: calc(var(--col) * var(--cw) + 2px); width: calc(var(--span) * var(--cw) - 4px); box-sizing: border-box; padding: 0 12px; border: 1.5px solid var(--line); border-radius: 999px; background: var(--card);
+  .rm-gbar { position: absolute; top: 7px; height: 22px; left: calc(var(--x) * var(--pd) + 2px); width: max(6px, calc(var(--d) * var(--pd) - 4px)); box-sizing: border-box; padding: 0 12px; border: 1.5px solid var(--line); border-radius: 999px; background: var(--card);
     font: 600 12.5px/19px var(--f-body); color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .rm-gbar.from, .rm-bar.from { border-left-style: dashed; border-top-left-radius: 0; border-bottom-left-radius: 0; }
   .rm-gbar.to, .rm-bar.to { border-right-style: dashed; border-top-right-radius: 0; border-bottom-right-radius: 0; }
-  .rm-bar { position: absolute; z-index: 1; top: 5px; height: 26px; left: calc(var(--col) * var(--cw) + 1px); width: calc(var(--span) * var(--cw) - 2px); box-sizing: border-box; padding: 0 8px; border: 1.5px solid var(--line); border-radius: 8px;
+  .rm-bar { position: absolute; z-index: 1; top: 5px; height: 26px; left: calc(var(--x) * var(--pd) + 1px); width: max(6px, calc(var(--d) * var(--pd) - 2px)); user-select: none; touch-action: pan-y; box-sizing: border-box; padding: 0 8px; border: 1.5px solid var(--line); border-radius: 8px;
     background: var(--band); color: var(--on-fill); font: 600 12.5px/23px var(--f-body); text-align: left; cursor: pointer; }
   .rm-bar:hover { filter: brightness(.95); }
+  .rm-grip { position: absolute; z-index: 1; top: -1.5px; bottom: -1.5px; width: 7px; cursor: ew-resize; }   /* #wi259: a bar's edges drag its start and due dates */
+  .rm-grip[data-edge="start"] { left: -2px; }
+  .rm-grip[data-edge="end"] { right: -2px; }
   .rm-bt { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .rm-bar.short, .rm-gbar.short { padding: 0; overflow: visible; }
   .rm-bar.short .rm-bt, .rm-gbar.short .rm-bt { position: absolute; top: 0; left: calc(100% + 8px); overflow: visible; color: var(--ink); }
@@ -891,6 +902,7 @@ main.panes { position: relative; display: grid; grid-auto-flow: column; grid-aut
 .pane { min-width: 0; min-height: 0; overflow: auto; display: flex; flex-direction: column; padding: 2px 12px 0; border-top: 2px solid transparent; }
 .pane + .pane { border-left: 2px solid var(--line-soft); }
 .pane.active { border-top-color: var(--accent); }   /* the one the side menu acts on: a thin line on top, no frame */
+.pane:focus { outline: none; }   /* #n982: focusable (tabindex -1) so a click on its background focuses it; the dot shows which one, no ring */
 .pane .scx { min-height: 360px; }
 /* the tab the side menu acts on, while split: plain text; the rail has room for the number only */
 .nav-tab { padding: 2px 8px; font: 600 var(--t-xs) var(--f-body); color: var(--ink-2); white-space: nowrap; }
@@ -983,19 +995,23 @@ body.is-splitting { cursor: col-resize; user-select: none; }
   .wk-first.filling .wk-edit { display: flex; flex-direction: column; align-items: stretch; flex: 1 1 auto; min-height: 0; }
   .wk-first.filling .wk-edit .wk-main { flex: 1 1 auto; min-height: 0; }
   .wk-first.filling textarea.desc-in { flex: 1 1 auto; resize: none; }
+  .wk-first.filling .wk-atts { flex: none; margin-top: 0; }   /* #wi258 n999: the pasted pictures, above the box, keep their size */
   /* every entry has the same 2px edge (transparent unless it is a card or hovered, see .hov) so times and markers line up */
   .wk-e { --stroke: transparent; --fill: transparent; position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; gap: 2px 16px; padding: 5px 12px; border: 2px solid var(--stroke); border-radius: 10px; background: var(--fill); }
   .wk-e.hov:hover { --stroke: transparent; --fill: transparent; color: inherit; }   /* an entry with a menu does not change when pointed at (the generic .hov:hover would fill it) */
   .wk-e.hov:focus-visible { --stroke: var(--line); --fill: var(--hover); color: var(--on-fill); outline: none; }   /* ...but the keyboard focus still shows: outlined and filled */
   .wk-e:focus-visible { outline-offset: 2px; }
-  .wk-mark { position: absolute; left: -29px; top: 11px; width: 12px; height: 12px; border-radius: 50%; background: var(--stone); border: 2px solid var(--paper); box-shadow: 0 0 0 1.5px var(--line-soft); }
-  .wk-e[data-kind="note"] .wk-mark { top: 14px; background: var(--sun); box-shadow: 0 0 0 1.5px var(--line); }
-  .wk-e[data-kind^="status"] .wk-mark { background: var(--sky); }
-  .wk-e[data-kind^="commit"] .wk-mark, .wk-e[data-kind="mention"] .wk-mark { background: var(--lilac); }
-  .wk-e[data-kind^="test"] .wk-mark { background: var(--mint); }
-  .wk-e[data-kind^="doc"] .wk-mark { background: var(--sage); }
-  .wk-e[data-kind^="subtask"] .wk-mark, .wk-e[data-kind^="dependency"] .wk-mark { background: var(--peach); }
-  .wk-e[data-kind="created"] .wk-mark { background: var(--sun); }
+  /* one colour per kind of entry, the kinds the Worklog filters name (#wi215 1.21): a feed entry carries the class of the filter that shows it, and so does that
+     filter's chip in the side menu (.wk-chip), so a chip is the colour of its entries. Derived here, per element, so each theme computes its own. */
+  .kind-notes { --kind: var(--sun); }
+  .kind-decisions { --kind: color-mix(in srgb, var(--peach) 55%, var(--ink)); }
+  .kind-bugs { --kind: color-mix(in srgb, var(--rose) 60%, var(--ink)); }
+  .kind-subtasks { --kind: color-mix(in srgb, var(--green) 60%, var(--ink)); }
+  .kind-events { --kind: var(--sky); }
+  .kind-links { --kind: var(--lilac); }
+  .kind-edits { --kind: var(--stone); }
+  .wk-mark { position: absolute; left: -29px; top: 11px; width: 12px; height: 12px; border-radius: 50%; background: var(--kind, var(--stone)); border: 2px solid var(--paper); box-shadow: 0 0 0 1.5px var(--line-soft); }
+  .wk-e[data-kind="note"] .wk-mark { top: 14px; box-shadow: 0 0 0 1.5px var(--line); }
   .wk-main { min-width: 0; }
   .wk-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; min-width: 0; overflow-wrap: anywhere; }
   .wk-title { font-weight: 700; }
@@ -1008,7 +1024,7 @@ body.is-splitting { cursor: col-resize; user-select: none; }
   .wk-note { --stroke: transparent; --fill: transparent; padding: 8px 12px; }   /* a note is not a card: it sits on the page like the events */
   .wk-list > * + * { margin-top: 2px; padding-top: 2px; border-top: 1.5px solid var(--line-soft); }   /* a line between entries, as on the wireframe (an entry with a menu sits in a wrapper, so the line is on the list's children) */
   /* a decision is a note that stands out without a frame: a small DECISION label, the mark and the title in the accent colour, a larger body */
-  .wk-decision { --decision: color-mix(in srgb, var(--peach) 55%, var(--ink)); }
+  .wk-decision { --decision: var(--kind); }
   .wk-decision .wk-tag { font-size: var(--t-xs); font-weight: 800; letter-spacing: .08em; text-transform: uppercase; color: var(--decision); }
   .wk-decision .wk-title { color: var(--decision); }
   .wk-e.wk-decision .wk-mark { top: 14px; width: 14px; height: 14px; margin-left: -1px; background: var(--decision); box-shadow: 0 0 0 1.5px var(--decision); }
@@ -1038,9 +1054,11 @@ body.is-splitting { cursor: col-resize; user-select: none; }
   .wk-edit.filling:not(.wk-desc) .wk-main { flex: 1 1 auto; min-height: 0; }
   .wk-edit.filling:not(.wk-desc) textarea.desc-in { flex: 1 1 auto; min-height: 0; height: auto; overflow-y: auto; }
   .wk-pick { padding: 4px 0 4px 8px; }
-  .wk-add-subtask { padding: 4px 0 4px 8px; }
-  .wk-add-subtask input { width: 100%; padding: 6px 8px; border: 1px solid var(--line-soft); border-radius: 6px; background: var(--panel, transparent); color: var(--ink); font: var(--t-sm) var(--f-body); outline: none; }
-  .wk-add-subtask input:focus { border-color: var(--accent); }
+  /* a note promoted to a subtask, and Add entry's Subtask while it is written (#wi215 n995, n1003): green like the subtasks, a SUBTASK label, a square mark */
+  .wk-subtask { --sub: var(--kind); }
+  .wk-subtask .wk-tag { font-size: var(--t-xs); font-weight: 800; letter-spacing: .08em; text-transform: uppercase; color: var(--sub); }
+  .wk-subtask .wk-title, .wk-subtask .wk-title-in { color: var(--sub); }
+  .wk-e.wk-subtask .wk-mark { top: 14px; width: 14px; height: 14px; margin-left: -1px; border-radius: 3px; background: var(--sub); box-shadow: 0 0 0 1.5px var(--sub); }
   @media (max-width: 640px) {
     .wk-e { grid-template-columns: minmax(0, 1fr); }
     .wk-meta { justify-content: flex-start; }
@@ -1117,7 +1135,7 @@ body.is-splitting { cursor: col-resize; user-select: none; }
 /* bugs */
 @layer page {
   /* a bug report is a note that stands out like a decision, in rose: a small BUG label, the mark and the title in the colour, no frame */
-  .wk-bug { --bug: color-mix(in srgb, var(--rose) 60%, var(--ink)); }
+  .wk-bug { --bug: var(--kind); }
   .wk-bug .wk-tag { font-size: var(--t-xs); font-weight: 800; letter-spacing: .08em; text-transform: uppercase; color: var(--bug); }
   .wk-bug .wk-title { color: var(--bug); }
   .sub.bug { --bug: color-mix(in srgb, var(--rose) 60%, var(--ink)); }   /* an unresolved bug listed with the subtasks: the same mark as in the feed */
@@ -1133,6 +1151,11 @@ body.is-splitting { cursor: col-resize; user-select: none; }
   .nav-pill:hover { background: var(--hover); color: var(--on-fill); }
   .nav-pill:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
   .nav-pill.is-sel { background: var(--sun); border-color: var(--line); color: var(--on-fill); text-decoration: none; }
+  /* the Worklog's kind filters (#wi215 1.21): each chip wears its kind's colour (--kind, from the .kind-… class the feed's entries carry): off, the kind's dot
+     before the underlined name; on, the dot on a fill tinted with the colour and an outline in it, the text in ink so it reads on every theme */
+  .wk-chip { display: inline-flex; align-items: center; gap: 6px; }
+  .wk-chip::before { content: ""; flex: none; width: 9px; height: 9px; border-radius: 50%; background: var(--kind); box-shadow: 0 0 0 1.5px var(--line-soft); }
+  .wk-chip.is-sel { background: color-mix(in srgb, var(--kind) 35%, var(--card)); border-color: var(--kind); color: var(--ink); }
   .nav-pills { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 4px; align-self: stretch; }
   .nav-view > .nav-pill { align-self: flex-start; margin-left: -6px; }
   .nav-hidden > .nav-pill { align-self: flex-start; margin-left: -2px; }   /* plain text lines up with the fields above; the filled pill reaches 6px left of it */

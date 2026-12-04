@@ -1,4 +1,4 @@
-<!-- repo-tasks-guide v22 plans=DevResources/plans attachments=local/task-tracking -->
+<!-- repo-tasks-guide v24 plans=DevResources/plans attachments=local/task-tracking -->
 # Repo Tasks: conventions for agents
 
 This repository's `openspec/` folder is shown and edited by the **Repo Tasks** app, a board of work items.
@@ -19,26 +19,27 @@ The Repo Tasks app serves this board to agents over MCP (Model Context Protocol)
     "repo-tasks": {
       "type": "stdio",
       "command": "C:/Users/artyo/Documents/5-mine/repo-task-manager/dist/TaskManager.exe",
-      "args": ["--mcp"],
-      "env": { "RTM_AGENT": "Claude" }
+      "args": ["--mcp"]
     }
   }
 }
 ```
 
 - That path is the Repo Tasks exe **on the machine that wrote this file**; it is not the same on another machine. A `.mcp.json` that is committed can name an override: `"command": "${RTM_APP:-C:/Users/artyo/Documents/5-mine/repo-task-manager/dist/TaskManager.exe}"` runs the exe that the `RTM_APP` environment variable names, and this one otherwise.
-- The same in one command: `claude mcp add repo-tasks -- C:/Users/artyo/Documents/5-mine/repo-task-manager/dist/TaskManager.exe --mcp` (add `--scope project` to write `.mcp.json`, and `--env RTM_AGENT=<your name>` before the name to sign as yourself).
-- `RTM_AGENT` is the name the tools sign with (section 1); a tool's `agent` argument overrides it.
+- The same in one command: `claude mcp add repo-tasks -- C:/Users/artyo/Documents/5-mine/repo-task-manager/dist/TaskManager.exe --mcp` (add `--scope project` to write `.mcp.json`).
+- Every write (`board_update`, `board_note`, `board_log`, `board_attach`) requires `agent`: your own name as the agent (e.g. `Claude wi12`). There is no default. A missing name is refused, and so is a person's: the repository's git user.name, a commit author or anyone saved as a contributor on an item. The tools are used by agents only.
 - The app's server runs while the app is open; the stdio entry only connects to it, so the user has to open the app first (a tool call made while it is closed returns an error saying so). The app serves agents itself, in its own process (there is no separate server to start). A client that only speaks HTTP: point it at `http://127.0.0.1:7431/mcp` while the app is open, with the header `Authorization: Bearer <token>`, where the token is the content of the file `%LOCALAPPDATA%/RepoTaskManager/token` (created on first use, yours alone: never commit or paste it).
 
 **Use them.** Every tool takes an optional `repo` (any path inside the repository; the default is the directory you work in).
 
 - `board_list`: the work items, filtered by status, feature, label, contributor, text, or `ready` (not blocked, not started); concise rows with id, title, status and `revision`.
-- `board_get`: one item in full: description, subtasks with their numbers, notes, delta specs, linked tests (passing or failing in the latest results) and commits, what it depends on and blocks, and its `revision`.
+- `board_get`: one item in full: description, subtasks with their numbers, notes (detailed: with each note's and the description's attachments), delta specs, linked tests (passing or failing in the latest results) and commits, what it depends on and blocks, and its `revision`.
 - `board_features`: the features (capabilities under `openspec/specs/` plus the ones named in `config.yaml`) with their open items; read it before you pick the feature of a new item.
 - `board_update`: change the priority, label, feature, dates, plan, dependencies, contributors, description, tests, commits, subtasks (tick, add) and specs of the item you work in. Not its status: the owner moves items.
 - `board_note`: add a change-log note to an item (title, body, links, commits, attachments); it takes the next note id and signs it.
 - `board_log`: one short progress event on an item's worklog (see "Log as you go").
+- `board_attachment`: one attachment of an item, by the path `board_get` (detailed) lists for a note's or the description's attachments (or its file name when only one has it): an image comes back as image content you can see, a text file as text, anything else as an embedded file. Only the files the item attaches are served.
+- `board_attach`: store a file on a note of the item (`note`) or, without one, on its description, which gets a link to it; the bytes as `content` (base64), or `path` when you run on this computer. It lands where the app's paste puts it and answers the stored path; up to 10 MB.
 - `board_validate`: the OpenSpec validator (`--strict`) plus the app's own warnings (duplicate ids, wrong statuses, test names not in the results), for one item or every open one.
 
 The order is `board_get` the item you were given → `board_update` while you work → `board_log` as each step lands (`board_note` for a hand-off worth a note file) → `board_validate` before you stop. Rules for the calls:
@@ -90,7 +91,7 @@ The app flags work done by an agent until the user has looked at it. So every ti
   Never write `reviewedAt`: only the user does, by clicking the chip in the app.
 - **Note** (`notes/n<N>.md`): `by: <your name>` plus the same two keys in its frontmatter.
 - **Subtask** (a `tasks.md` checkbox): end the line with `<!-- agent: <your name> -->`.
-- `contributors` are who did the work, people and agents, e.g. `contributors: [artyom, Claude]`. Add yourself when you did a real part of an item's work; not for a small edit.
+- `contributors` are the people who bear responsibility for the item, e.g. `contributors: [artyom]`. Never add yourself or another agent: it is not shown and the next owner edit drops it.
 
 ```yaml
 x-rtm:
@@ -160,7 +161,6 @@ yyyy-MM-ddTHH:mm:sszzz | <who> | <kind> | <text>
   - `attachment-added`: `n<note>: <file>`, e.g. `n44: screenshot.png`.
   - `spec-removed`: `specs/<capability>/spec.md`, when you delete a delta spec; `spec-moved`: `specs/<old> -> specs/<new>`, when you rename a feature's spec folder. Without the line, a sync takes the missing file for an accident and puts it back.
   - `attachment-removed`: `n<note>: <file>`, when you take an attachment off a note (same reason).
-  - `sync`: written by the app's sync, never by you: what it put back or followed on its own, e.g. `put back tasks.md: it was missing on this computer and nothing says it was removed on purpose`.
 - Linked documents are `x-rtm.docs: [<path>, …]` in the `x-rtm:` block: repo-relative paths, on one line.
 - What the log cannot say, a command you ran and what came back, a decision, a blocker, the result of a chunk of work, goes in a note (section 2), one short note per event, as you go.
 
@@ -194,7 +194,7 @@ x-rtm:
   id: 98
   title: Rate-limit the API
   status: Planned
-  contributors: [Claude]
+  contributors: [artyom]
   features: [api-limits]
   label: feature
   plan: DevResources/plans/rate-limit-the-api-2026-11-06.md

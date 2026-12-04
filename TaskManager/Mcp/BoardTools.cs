@@ -23,7 +23,7 @@ using TaskManager.AppState;
 namespace TaskManager.Mcp;
 
 /// <summary>
-/// The board as seven tools over the module facades, split by what they do: <c>BoardTools.Read.cs</c> (list, get, features), <c>BoardTools.Write.cs</c> (update, note, log) and here validate with the plumbing.
+/// The board as nine tools over the module facades, split by what they do: <c>BoardTools.Read.cs</c> (list, get, features), <c>BoardTools.Write.cs</c> (update, note, log), <c>BoardTools.Attachments.cs</c> (attachment, attach) and here validate with the plumbing.
 /// Every call resolves its repository and runs as one command of that repository's board writer (#wi254 C3: one queue per repository, shared with the pages, so a call never interleaves with
 /// a page's write or another call; a call never sees a half-applied command), in that repository (a scope of this call, nothing process-wide changes) and, when it wrote, tells the host.
 /// </summary>
@@ -36,7 +36,7 @@ public sealed partial class BoardTools(BoardHost? host = null)
     private static readonly TimeSpan VerifyAfter = TimeSpan.FromSeconds(2);
 
     private const string RepoHelp = "Any path inside the repository or a worktree of it (default: RTM_REPO, else the working directory).";
-    private const string AgentHelp = "Your name as author (default: RTM_AGENT, else Claude); letters, digits, spaces, dots, dashes, underscores.";
+    private const string AgentHelp = "Required: your own name as the agent making this write (for example Claude wi12); never a person's (a git user.name, commit author or saved contributor is refused); letters, digits, spaces, dots, dashes, underscores.";
     private const string FormatHelp = "concise (default) or detailed.";
     private const string RevisionHelp = "The revision from board_get; refused if the item changed since.";
 
@@ -70,7 +70,7 @@ public sealed partial class BoardTools(BoardHost? host = null)
         ILogger log = AppLog.For<BoardTools>();
         string root = ResolveRoot(repo, host.DefaultToWorkingDirectory);
         // Decision 3 (#wi254): a board another app instance owns is read-only here: a write tool is refused naming the holder, before anything is queued; the reads go on.
-        if (tool is not (nameof(BoardGet) or nameof(BoardList) or nameof(BoardFeatures) or nameof(BoardValidate)) && WriterLock.Refusal(root) is string refused)
+        if (tool is not (nameof(BoardGet) or nameof(BoardList) or nameof(BoardFeatures) or nameof(BoardValidate) or nameof(BoardAttachment)) && WriterLock.Refusal(root) is string refused)
         {
             log.LogWarning("Tool {Tool} refused: {Message}", tool, refused);
             throw new McpException(refused);
@@ -115,7 +115,7 @@ public sealed partial class BoardTools(BoardHost? host = null)
     {
         string? env = Environment.GetEnvironmentVariable("RTM_REPO");
         (string start, string source) = !string.IsNullOrWhiteSpace(repo) ? (repo.Trim(), "the `repo` argument")
-            : BoardMcp.Caller.Value.Repo is { Length: > 0 } caller ? (caller, "the client's working directory")
+            : BoardMcp.CallerRepo.Value is { Length: > 0 } caller ? (caller, "the client's working directory")
             : !defaultToWorkingDirectory ? throw new McpException("Pass `repo` (any path inside the repository): this server serves every repository, so it has no default one.")
             : !string.IsNullOrWhiteSpace(env) ? (env.Trim(), "the RTM_REPO environment variable")
             : (Directory.GetCurrentDirectory(), "the server's working directory");
@@ -127,11 +127,6 @@ public sealed partial class BoardTools(BoardHost? host = null)
     private static void ActAs(string who) => WorkItemsApi.ActingAs(who);
 
     /// <summary>Writes the draft as a note of the item by <paramref name="who"/> through the Notes module (which composes, checks and signs it).</summary>
-    private static NoteResult WriteNote(int id, string who, NoteDraft draft, string? told = null) =>
-        Told(WriteNote(id, who, draft), told);
-
-    private static NoteResult Told(NoteResult r, string? told) => told is null ? r : r with { Warnings = [.. r.Warnings, told] };
-
     private static NoteResult WriteNote(int id, string who, NoteDraft draft) =>
         Written(NotesApi.Write(id, who, draft, hashes => [.. GitHistoryApi.Commits([.. hashes]).Select(c => c.Hash)]));
 
@@ -186,30 +181,33 @@ public sealed partial class BoardTools(BoardHost? host = null)
 
     private static string Stamp(DateTime at) => at.ToString("s", CultureInfo.InvariantCulture);
 
-    /// <summary>The name a write is signed with: the `agent` argument, else the caller's, else RTM_AGENT, else Claude; checked, and never a person's (<see cref="NotAPerson"/>), with what to tell the agent when it was replaced.</summary>
-    private static (string Name, string? Told) AgentName(string? agent)
+    /// <summary>The name a write is signed with: the `agent` argument, required (the tools are used by agents only), checked, and never a person's (<see cref="NotAgent"/>).</summary>
+    private static string AgentName(string? agent)
     {
-        string name = RequestedAgent(agent).Trim();
+        string name = Signed(agent);
         Refuse(WorkItemsApi.CheckAgentName(name));
-        return NotAPerson(name);
+        return name;
     }
 
-    private static string RequestedAgent(string? agent) =>
-        !string.IsNullOrWhiteSpace(agent) ? agent : BoardMcp.Caller.Value.Agent is { Length: > 0 } caller ? caller : Environment.GetEnvironmentVariable("RTM_AGENT") is { Length: > 0 } env ? env : "Claude";
+    /// <summary>The `agent` argument trimmed; refused when it is missing or blank, or names a person.</summary>
+    private static string Signed(string? agent)
+    {
+        string name = (agent ?? "").Trim();
+        if (name.Length == 0) throw new McpException("This call must be signed with the agent's name: pass `agent`, your own name as the agent making the write (for example \"Claude wi12\"). The board tools are used by agents only, so every write names its agent. Nothing was written.");
+        Refuse(NotAgent(name));
+        return name;
+    }
 
     /// <summary>
-    /// #wi217: the one check every name the tools sign with passes. An agent never signs as a real person (<see cref="GitHistoryApi.IsPerson"/>: the repository's git user.name or a
-    /// commit author, never an agent's name). Such a name becomes <c>agent [model]</c>: the model the caller gives (the chat's), else RTM_AGENT, else Claude; Told says so.
+    /// #wi217: why <paramref name="name"/> is a person known to the app, or null when it is not one. A person is the repository's git user.name, a commit author
+    /// (<see cref="GitHistoryApi.IsPerson"/>) or a name the owner saved as a contributor on any item of the board (<see cref="WorkItemsApi.SavedContributorOn"/>). An agent never signs as a person, and is never renamed.
     /// </summary>
-    private static (string Name, string? Told) NotAPerson(string name)
+    private static string? NotAgent(string name)
     {
-        if (!GitHistoryApi.IsPerson(name)) return (name, null);
-        string model = new[] { BoardMcp.Model.Value, Environment.GetEnvironmentVariable("RTM_AGENT") }
-            .Select(m => System.Text.RegularExpressions.Regex.Replace(System.Text.RegularExpressions.Regex.Replace(m ?? "", @"[^\p{L}\p{N} ._()-]", ""), @" {2,}", " ").Trim())
-            .Select(m => m.Length > 32 ? m[..32].TrimEnd() : m)
-            .FirstOrDefault(m => m.Length > 0 && !GitHistoryApi.IsPerson(m)) ?? "Claude";
-        string signer = $"agent [{model}]";
-        return (signer, $"\"{name}\" is a person in this repository (git user.name or a commit author), and an agent never signs as one: this call is signed \"{signer}\".");
+        string? why = WorkItemsApi.SavedContributorOn(name) is int item ? $"a contributor saved on #wi{item}"
+            : GitHistoryApi.IsPerson(name) ? "the repository's git user.name or one of its commit authors"
+            : null;
+        return why is null ? null : $"\"{name}\" is a person ({why}), and an agent never signs as a person. Sign with your own name as the agent (for example \"Claude wi12\"). Nothing was written.";
     }
 
     private static void Refuse(string? problem)

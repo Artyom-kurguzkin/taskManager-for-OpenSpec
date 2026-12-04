@@ -39,3 +39,47 @@ With the side menu expanded, a plain click on a work item's card or list row SHA
 #### Scenario: Collapsed menu, selection
 - **WHEN** the menu is collapsed and the user clicks a card, or the user Shift-clicks a card with the menu expanded
 - **THEN** the card opens, or is selected, as before
+
+## ADDED Requirements
+
+### Requirement: Ctrl+N adds what the view adds
+Ctrl+N SHALL press the side menu's New work item on the board, and on a work item SHALL open its Add entry menu with the first entry focused, so the arrow keys and Enter pick the kind of entry.
+
+#### Scenario: New entry from the keyboard
+- **WHEN** a work item is open and the user presses Ctrl+N, Down and Enter
+- **THEN** the Add entry menu opened and its second entry, Decision, opens the decision editor
+
+### Requirement: Ctrl+Tab cycles a page's tabs
+On a work item (Worklog, Linked tasks) and in Settings, Ctrl+Tab SHALL pick the next tab and Ctrl+Shift+Tab the previous one, wrapping round, in the pane that has the focus (else the active pane).
+
+#### Scenario: Next tab
+- **WHEN** a work item shows its Worklog and the user presses Ctrl+Tab
+- **THEN** Linked tasks is shown, and Ctrl+Tab again shows the Worklog
+
+### Requirement: A double-click opens a feed entry's menu
+A double-click on a feed entry with actions SHALL open that entry's menu, the same one a right-click opens; a note's menu SHALL offer Edit first, which opens the note in its editor in place, then its conversions (decision, bug, subtask). A double-click on the description SHALL open its editor. A Shift-click on a feed entry or the description SHALL do nothing special, and no hint there SHALL mention Shift-click.
+
+#### Scenario: A double-click on a note opens its menu with Edit and the conversions; Edit opens the editor; a Shift-click opens nothing
+- **WHEN** the user Shift-clicks a note, then double-clicks it and picks Edit
+- **THEN** nothing happens on the Shift-click, the double-click opens the note's menu with Edit first and Make it a decision, Make it a bug and Make it a subtask, and Edit turns the note into its editor
+
+### Requirement: The feed outline sits below Add entry
+On a work item the expanded side menu's Worklog block SHALL show the feed outline right below Add entry, divided from it by the dotted line used above Settings: the Description jump, then the Days fold. The Description jump SHALL stay shown while Days is folded.
+
+#### Scenario: Description and Days sit below Add entry in the feed outline, divided from it by a dotted line
+- **WHEN** a work item's worklog is open with the menu expanded
+- **THEN** right after Add entry comes a block with a dashed top line holding Description and the Days header, and Add entry is not in it
+
+### Requirement: The feed shows my entries by default
+The feed's who filter SHALL start on the app's user (the name in Settings, else git user.name), so only that user's entries show, and that user SHALL be in the who list even with no entries yet. The filter SHALL stay changeable, and a change SHALL be kept while the pane moves to other items.
+
+#### Scenario: Only mine
+- **WHEN** an item has a note of mine and one of an agent and I open it
+- **THEN** only my note shows until I pick everyone
+
+### Requirement: Tab from a new item's title edits its description
+A work item just made with New work item SHALL open with the focus in its title, and Tab there SHALL open the description's editor with the caret in it. On any other item Tab SHALL move the focus as usual.
+
+#### Scenario: Title, then description
+- **WHEN** the user presses Ctrl+N on the board, types a title and presses Tab
+- **THEN** the description's editor is open with the caret in it

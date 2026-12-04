@@ -116,6 +116,60 @@ public sealed class FoldingMenuSectionsTests : IDisposable
         Assert.Empty(nav.FindAll(".nav-day:not(.nav-day-description)"));   // the days themselves stay folded
     }
 
+    // #wi215 n996 (owner, 4 Dec): Description and Days are the feed's outline: one block below Add entry, divided from it by the dotted line used above Settings.
+    [Fact(DisplayName = "Description and Days sit below Add entry in the feed outline, divided from it by a dotted line")]
+    public void FeedOutlineBelowAddEntry()
+    {
+        repo.CreateItem("one");
+        using BunitContext ctx = NewContext();
+        UiService ui = ctx.Services.GetRequiredService<UiService>();
+        ctx.Services.GetRequiredService<NavigationManager>().NavigateTo("item/1");
+        WorklogActions actions = Actions();
+        ui.OpenWorklog(actions);
+        ui.SetWorklogDays([new WorklogDay(new DateTime(2026, 12, 4), "4 Dec", 1), new WorklogDay(DateTime.MinValue, "Description", 0, WorklogDay.DescriptionEntry)], actions);
+        ui.SetMenuExpanded(true);
+        IRenderedComponent<SideNav> nav = ctx.Render<SideNav>();
+
+        nav.WaitForElement(".nav-feed-outline", Wait);
+        AngleSharp.Dom.IElement block = nav.Find(".nav-feed-outline");
+        Assert.NotNull(block.QuerySelector(".nav-day-description"));
+        Assert.NotNull(block.QuerySelector(".nav-sec-h[data-sec=days]"));
+        Assert.Null(block.QuerySelector(".nav-add"));
+        Assert.Single(nav.FindAll(".nav-worklog > .nav-add-menu + .nav-feed-outline"));   // right after Add entry, in the Worklog block
+
+        string? dir = AppContext.BaseDirectory;
+        while (dir is not null && !File.Exists(Path.Combine(dir, "TaskManager", "wwwroot", "css", "app.css"))) dir = Path.GetDirectoryName(dir);
+        Assert.NotNull(dir);
+        string css = File.ReadAllText(Path.Combine(dir!, "TaskManager", "wwwroot", "css", "app.css"));
+        Assert.Matches(@"\.nav-feed-outline\s*\{[^}]*border-top:\s*2px dashed var\(--line-soft\)", css);   // the line above Settings
+    }
+
+    // #wi215 1.21 (n1004, owner, 4 Dec): the worklog's filter chips were all yellow; each takes the colour its kind of entry has in the feed, from the same class the feed's rows carry.
+    [Fact(DisplayName = "Each worklog filter chip is coloured like its kind of entry in the feed, on and off")]
+    public void WorklogChipsTakeTheirKindsColour()
+    {
+        repo.CreateItem("one");
+        using BunitContext ctx = NewContext();
+        IRenderedComponent<SideNav> nav = OnAnItem(ctx);
+        nav.WaitForElement(".nav-worklog .nav-pills", Wait);
+
+        foreach (string kind in WorklogFilters.Kinds)
+        {
+            AngleSharp.Dom.IElement chip = nav.FindAll(".nav-worklog .nav-pills .nav-pill").Single(p => p.TextContent.Trim() == kind);
+            Assert.Contains("kind-" + kind.ToLowerInvariant(), chip.ClassList);
+            Assert.Contains("wk-chip", chip.ClassList);
+        }
+
+        string? dir = AppContext.BaseDirectory;
+        while (dir is not null && !File.Exists(Path.Combine(dir, "TaskManager", "wwwroot", "css", "app.css"))) dir = Path.GetDirectoryName(dir);
+        Assert.NotNull(dir);
+        string css = File.ReadAllText(Path.Combine(dir!, "TaskManager", "wwwroot", "css", "app.css"));
+        foreach (string kind in WorklogFilters.Kinds)   // one colour per kind, from the theme's variables (no hex of its own)
+            Assert.Matches(@"\.kind-" + kind.ToLowerInvariant() + @"\s*\{\s*--kind:[^}#]*var\(--[a-z]+\)[^}#]*\}", css);
+        Assert.Matches(@"\.wk-chip::before\s*\{[^}]*background:\s*var\(--kind\)", css);       // off: the kind's dot, as on the feed's marks
+        Assert.Matches(@"\.wk-chip\.is-sel\s*\{[^}]*var\(--kind\)[^}]*\}", css);               // on: filled in the kind's colour
+    }
+
     // #wi255 1.3: a second side menu on the right. A section header is dragged from one menu to the other (HTML5 drag and drop); the side of each section is saved in the user settings.
 
     /// <summary>The right menu, beside the left one rendered by the test.</summary>
@@ -199,5 +253,84 @@ public sealed class FoldingMenuSectionsTests : IDisposable
         await left.InvokeAsync(() => left.Find(".nav-sec-h[data-sec=outline]").DragEnd());
         right.WaitForAssertion(() => Assert.Empty(right.FindAll("nav")), Wait);
         Assert.Equal(["days", "outline"], Sections(left));
+    }
+
+    // #wi215 1.10: Ctrl+N (app.js) presses the side menu's button marked data-ctrl-n: Add entry while a work item's worklog is open, else New work item.
+
+    [Fact(DisplayName = "On the board Ctrl+N's target is the side menu's New work item button")]
+    public void CtrlNOnTheBoardIsNewWorkItem()
+    {
+        repo.CreateItem("one");
+        using BunitContext ctx = NewContext();
+        ctx.Services.GetRequiredService<UiService>().SetMenuExpanded(true);
+        IRenderedComponent<SideNav> nav = ctx.Render<SideNav>();
+
+        nav.WaitForAssertion(() => Assert.Equal("New work item", nav.Find("[data-ctrl-n=item]").GetAttribute("aria-label")), Wait);
+        Assert.Empty(nav.FindAll("[data-ctrl-n=entry]"));
+    }
+
+    [Fact(DisplayName = "On the settings pages the side menu has no New work item button")]
+    public void NoNewWorkItemOnTheSettingsPages()
+    {
+        repo.CreateItem("one");
+        foreach (string page in new[] { "settings", "chat-settings" })
+        {
+            using BunitContext ctx = NewContext();
+            ctx.Services.GetRequiredService<UiService>().SetMenuExpanded(true);
+            ctx.Services.GetRequiredService<NavigationManager>().NavigateTo(page);
+            IRenderedComponent<SideNav> nav = ctx.Render<SideNav>();
+
+            nav.WaitForAssertion(() => Assert.Single(nav.FindAll("button[aria-label=Settings]")), Wait);
+            Assert.Empty(nav.FindAll("[aria-label='New work item']"));
+            Assert.Empty(nav.FindAll("[data-ctrl-n=item]"));
+        }
+    }
+
+    [Theory(DisplayName = "On a work item Ctrl+N's target is Add entry, whose menu opens with its first entry focused")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task CtrlNOnAnItemIsAddEntry(bool expanded)
+    {
+        repo.CreateItem("one");
+        using BunitContext ctx = NewContext();
+        IRenderedComponent<SideNav> nav = OnAnItem(ctx);
+        ctx.Services.GetRequiredService<UiService>().SetMenuExpanded(expanded);
+
+        nav.WaitForAssertion(() => Assert.Single(nav.FindAll("[data-ctrl-n=entry]")), Wait);
+        await nav.InvokeAsync(() => nav.Find("[data-ctrl-n=entry]").Click());
+        nav.WaitForAssertion(() => Assert.Equal("Note", nav.FindAll(".nav-add-menu [role=menuitem][tabindex='0']").Single().TextContent.Trim()), Wait);
+        Assert.Contains(ctx.JSInterop.Invocations, i => i.Identifier == "rtm.focusFirst");   // the arrows then move through the entries (MenuList)
+    }
+
+    // #wi215 1.12: the feed's "who" filter starts on the app's user; a change is kept for the pane as before.
+
+    [Fact(DisplayName = "The worklog's who filter starts on the app's user, also before that user has an entry, and a change is kept for the next item")]
+    public void WhoStartsOnMe()
+    {
+        UiService ui = new();
+        WorklogActions first = Actions();
+        ui.OpenWorklog(first, null, "Ann");
+        ui.SetWorklogPeople(["Claude"], first, "Ann");
+        Assert.Equal("Ann", ui.WorklogFilter.Who);
+        Assert.Contains("Ann", ui.WorklogPeople);   // the dropdown can show the filter
+
+        ui.SetWorklogPeople(["Ann", "Claude"], first, "Ann");
+        Assert.Equal("Ann", ui.WorklogFilter.Who);
+        ui.FilterWorklog(ui.WorklogFilter with { Who = "all" });
+        WorklogActions next = Actions();
+        ui.OpenWorklog(next, null, "Ann");   // the same pane moves to another item
+        ui.SetWorklogPeople(["Ann"], next, "Ann");
+        Assert.Equal("all", ui.WorklogFilter.Who);
+    }
+
+    [Fact(DisplayName = "The app's name, once git answers, replaces the stand-in name in a who filter the user did not set")]
+    public void WhoFollowsTheResolvedName()
+    {
+        UiService ui = new();
+        WorklogActions log = Actions();
+        ui.OpenWorklog(log, null, "osuser");
+        ui.SetWorklogPeople(["Ann"], log, "Ann");
+        Assert.Equal("Ann", ui.WorklogFilter.Who);
+        Assert.DoesNotContain("osuser", ui.WorklogPeople);
     }
 }

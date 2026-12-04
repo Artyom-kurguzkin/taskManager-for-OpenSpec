@@ -5,10 +5,7 @@
       "command": "${RTM_APP:-C:/Users/artyo/Documents/5-mine/repo-task-manager/dist/TaskManager-small.exe}",
       "args": [
         "--mcp"
-      ],
-      "env": {
-        "RTM_AGENT": "Claude"
-      }
+      ]
     },
     "excalidraw": {
       "type": "http",

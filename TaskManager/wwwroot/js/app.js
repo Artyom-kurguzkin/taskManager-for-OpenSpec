@@ -25,8 +25,9 @@ window.rtm = {
       if (stop) return;
       const s = _scroller(top, left);
       if (s) {
-        s.scrollTop = top; s.scrollLeft = left;
-        if (Math.abs(s.scrollTop - top) < 2 && Math.abs(s.scrollLeft - left) < 2) return;
+        const own = s.classList.contains("rm-scroll");   // the calendar keeps its own sideways spot, by day (rtm.rmWatch, #wi259)
+        s.scrollTop = top; if (!own) s.scrollLeft = left;
+        if (Math.abs(s.scrollTop - top) < 2 && (own || Math.abs(s.scrollLeft - left) < 2)) return;
       }
       if (++tries < 40) setTimeout(go, 50);
     };
@@ -143,8 +144,8 @@ window.rtm = {
 
 // ── Panes: Alt+\ opens the command palette (a new browser view or chat beside the tracked pane, #wi255 1.2), Ctrl+W closes the tracked pane (the window itself never closes),
 //    Alt+Win+\ opens a full window; Ctrl+Alt+Left / Right swaps the tracked pane with its neighbour, Ctrl+Shift+Left / Right tracks the neighbour (not in a text field, where it
-//    selects words); Ctrl+Shift+< folds / opens the side menu, Ctrl+Shift+> shows / hides the right menu (#wi255 1.16).
-//    They work in text fields too, so they are taken before anything else sees the key. ──
+//    selects words); Ctrl+Shift+< folds / opens the side menu, Ctrl+Shift+> shows / hides the right menu (#wi255 1.16);
+//    Ctrl+N presses Add entry or New work item, Ctrl+(Shift+)Tab cycles the page's tabs (#wi215). They work in text fields too, so they are taken before anything else sees the key. ──
 let _panes = null;
 addEventListener("keydown", (e) => {
   if (!_panes) return;
@@ -163,6 +164,17 @@ addEventListener("keydown", (e) => {
     e.preventDefault();   // Ctrl+Shift+< folds / opens the side menu, Ctrl+Shift+> shows / hides the right menu; matched on the physical key so other layouts work
     if (e.code === "Period") { _panes.invokeMethodAsync("ToggleRightMenu"); return; }   // #wi255 1.16: the right menu, not a chat pane (those come from Alt+\)
     _panes.invokeMethodAsync("ToggleMenu");
+  } else if (e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey && e.code === "KeyN") {
+    e.preventDefault();   // #wi215: Ctrl+N presses the side menu's Add entry on a work item (its list opens focused, so the arrows pick), else New work item
+    (document.querySelector("nav.side [data-ctrl-n=entry]") ?? document.querySelector("nav.side [data-ctrl-n=item]"))?.click();
+  } else if (e.key === "Tab" && e.ctrlKey && !e.altKey && !e.metaKey) {
+    // #wi215: Ctrl+Tab / Ctrl+Shift+Tab pick the next / previous tab of the page in the focused pane (else the active one): its Seg marked data-ctrl-tab
+    const pane = e.target?.closest?.("section.pane") ?? document.querySelector("main.panes > section.pane.active") ?? document;
+    const radios = [...(pane.querySelector("[data-ctrl-tab]")?.querySelectorAll("input[type=radio]") ?? [])];
+    if (!radios.length) return;
+    e.preventDefault();
+    const at = radios.findIndex(r => r.checked);
+    radios[(at + (e.shiftKey ? -1 : 1) + radios.length) % radios.length].click();
   } else if (e.key === "Enter" && !e.shiftKey && e.target?.matches?.("textarea.chat-input")) {
     e.preventDefault();   // Enter sends (ChatInput's handler still sees the key); Shift+Enter makes a newline
   } else if ((e.key === "Tab" || e.key === "ArrowUp" || e.key === "ArrowDown") && !e.shiftKey && e.target?.matches?.("textarea.chat-input[data-completing]")) {
@@ -327,7 +339,10 @@ document.addEventListener("keydown", (e) => {
   if (cancel) { cancel.click(); return; }                                                      // cancel the open dialog
   if (e.target.closest?.("[data-own-esc]")) return;                                            // the field cancels itself (subtask editor)
   if (e.target.closest?.("input, textarea, [contenteditable]")) { e.target.blur(); return; }  // Esc first leaves the field
-  if (location.pathname !== "/") history.back();
+  // the tracked pane's own way back (#wi259 n1007, MainLayout.BackPane); the browser history only when the pane has nowhere to go (a chat, a separate window)
+  const back = () => { if (location.pathname !== "/") history.back(); };
+  if (_panes) _panes.invokeMethodAsync("BackPane").then(ok => { if (!ok) back(); }, back);
+  else back();
 });
 
 // ── Hint mode (a setting, off by default): press F (outside text fields) to show keyboard shortcuts for every clickable
@@ -397,8 +412,8 @@ const _hints = {
     this.map.clear();
   },
 
-  // shift: Shift held on the key that completes the label. That Shift-clicks the element (selects a card or subtask, as
-  // a Shift-click with the mouse does) and keeps the badges up, so several can be picked in a row.
+  // shift: Shift held on the key that completes the label. That Ctrl-clicks a selectable item (a board card, list row or calendar bar: adds one to the selection, as a Ctrl-click with
+  // the mouse does; a Shift-click selects a range, #wi253) and Shift-clicks anything else (the worklog's menus, the side menu's day toggle, ...), and keeps the badges up, so several can be picked in a row.
   type(ch, shift) {
     this.typed += ch.toLowerCase();
     // dim non-matching badges
@@ -407,7 +422,8 @@ const _hints = {
     }
     const el = this.map.get(this.typed);
     if (el && shift) {
-      el.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, shiftKey: true, view: window }));
+      const item = el.closest(".card[data-id], tr[data-id], .rm-lrow[data-id], .rm-bar[data-id]");
+      el.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, ctrlKey: !!item, shiftKey: !item, view: window }));
       this.typed = "";
       for (const badge of this.overlay?.children ?? []) badge.classList.remove("dim");
       return;
@@ -780,15 +796,29 @@ document.addEventListener("contextmenu", (e) => { if (_drag) e.preventDefault();
 document.addEventListener("click", (e) => { if (_swallowClick) { e.stopPropagation(); e.preventDefault(); } }, true);
 
 
+/**
+ * #wi255 #n982: the focused pane owns the keys. The board / list view's wrapper that a key moving work items goes to, or null when the focus is elsewhere: only the view itself
+ * (its wrapper or anything in it, such as a row's checkbox or the grid, but not a text field), its pane (a click on the pane's background focuses it: tabindex -1), or nothing
+ * focused (the body, after a hint-mode pick) with that pane tracked. A menu, a list, a separator, a popup, a text field or any other control (a filter button, a settings page in
+ * another pane) keeps the key: it reaches its own handler and nothing else acts on it.
+ */
+function _keyPane(t) {
+  const none = !t || t === document.body || t === document.documentElement;
+  if (!none && (_typing(t) || t.closest?.(".pop, .menu-list, [role=menu], [role=listbox], [role=tablist], [data-roving], [data-split]"))) return null;
+  const pane = none ? document.querySelector("main.panes > section.pane.active") ?? document.querySelector("main") : t.closest?.("main.panes > section.pane, main");
+  const wrap = pane?.querySelector(".board-wrap, .tbl-wrap");
+  return wrap && (none || t === pane || wrap.contains(t)) ? wrap : null;
+}
+
 // Capture phase: the list's grid handles arrow keys itself when it has the focus, so the app takes them first.
 addEventListener("keydown", (e) => {
   if (!e.isTrusted) return;   // the key re-sent below
   if (e.key === "Escape" && _drag) { _restore(_drag, true); _drag = null; return; }
-  if (!e.key.startsWith("Arrow") || _typing(e.target) || e.target.closest(".pop")) return;
-  // BoardPage.KeyDown, on the view's wrapper, moves the selected cards / checked rows. The key is re-sent there whatever has
-  // the focus (a checkbox, the grid, the body after a hint-mode pick), and neither the page nor the grid may act on it as well.
-  const wrap = document.querySelector(".board-wrap, .tbl-wrap");
-  if (!wrap || !(document.querySelector(".lane > .card.selected, .proj-h.selected, .swim-h.selected") || _anyRowSelected())) return;
+  if (!e.key.startsWith("Arrow")) return;
+  // BoardPage.KeyDown, on the view's wrapper, moves the selected cards / checked rows. The key is re-sent there when the view's pane has the focus (_keyPane),
+  // and neither the page nor the grid may act on it as well.
+  const wrap = _keyPane(e.target);
+  if (!wrap || !(wrap.closest("section.pane, main").querySelector(".lane > .card.selected, .proj-h.selected, .swim-h.selected") || _anyRowSelected())) return;
   e.preventDefault(); e.stopPropagation(); _armFlip();
   _follow = { key: e.key, until: performance.now() + 1200 };   // the moved selection is scrolled into view once the board has re-rendered (below)
   wrap.dispatchEvent(new KeyboardEvent("keydown", { key: e.key, bubbles: true }));
@@ -1150,6 +1180,87 @@ rtm.watchOutline = function (pane) {
   observe();
   rtm.outlineWatch = { stop() { stopped = true; cancelAnimationFrame(raf); io?.disconnect(); mo?.disconnect(); } };
 };
+
+// Calendar (#wi259): the timeline scrolls sideways without end and a bar's edges or middle drag its dates. Roadmap.razor hands its scroller over once (rmWatch);
+// near an edge the script asks for more columns (Extend), and once a scroll settles says which days are in view (Seen, days from the window's start).
+// The timeline sits right of the sticky items column, so scrollLeft is the timeline's own offset; data-pd on the grid is its pixels a day.
+rtm.rmWatch = function (el, dotnet, px) {
+  if (!el) return;
+  el._rm = dotnet;
+  el.scrollLeft = px;
+  if (el._rmOn) return;
+  el._rmOn = true;
+  let settle = 0, asking = false;
+  el.addEventListener("scroll", () => {
+    const room = el.clientWidth / 2, left = el.scrollLeft < room, right = el.scrollWidth - el.scrollLeft - el.clientWidth < room;
+    if (!asking && (left || right)) {
+      asking = true;
+      Promise.resolve(el._rm.invokeMethodAsync("Extend", left ? -1 : 1)).catch(() => { }).finally(() => { asking = false; });
+    }
+    clearTimeout(settle);
+    settle = setTimeout(() => {
+      const pd = parseFloat(el.querySelector(".rm-grid")?.dataset.pd) || 1, lw = el.querySelector(".rm-left")?.offsetWidth ?? 0;
+      el._rm.invokeMethodAsync("Seen", Math.floor(el.scrollLeft / pd), Math.floor((el.scrollLeft + el.clientWidth - lw - 1) / pd))?.catch?.(() => { });
+    }, 150);
+  }, { passive: true });
+};
+rtm.rmScrollTo = function (el, px) { if (el) el.scrollLeft = px; };
+rtm.rmShift = function (el, px) { if (el) el.scrollLeft += px; };
+
+let _rmDrag = null;      // { bar, scroller, edge: start | end | move, x, pd, x0, d0, days, moved, pointer }
+let _rmEatClick = false; // the click after a drag (or a cancelled one) is no click on the bar
+/** Places the dragged bar <n> days on (the edge never past the other end) and answers the days it took. */
+function _rmPlace(d, n) {
+  let x = d.x0, w = d.d0;
+  if (d.edge === "start") { n = Math.min(n, d.d0 - 1); x += n; w -= n; }
+  else if (d.edge === "end") { n = Math.max(n, 1 - d.d0); w += n; }
+  else x += n;
+  d.bar.style.setProperty("--x", x);
+  d.bar.style.setProperty("--d", w);
+  return n;
+}
+document.addEventListener("pointerdown", (e) => {
+  if (e.button !== 0 || e.shiftKey || e.ctrlKey || e.metaKey || e.altKey) return;   // a modified click is the bar's select click (#wi253)
+  const bar = e.target.closest?.(".rm-bar[data-id]"), scroller = bar?.closest(".rm-scroll");
+  if (!bar || !scroller?._rm) return;
+  _rmDrag = { bar, scroller, edge: e.target.closest(".rm-grip")?.dataset.edge ?? "move", x: e.clientX, pd: parseFloat(bar.closest(".rm-grid").dataset.pd) || 1,
+    x0: +bar.dataset.x, d0: +bar.dataset.d, days: 0, moved: false, pointer: e.pointerId };
+});
+document.addEventListener("pointermove", (e) => {
+  const d = _rmDrag;
+  if (!d || e.pointerId !== d.pointer) return;
+  const dx = e.clientX - d.x;
+  if (!d.moved && Math.abs(dx) < 4) return;   // a click wobbles a little
+  d.moved = true;
+  d.days = _rmPlace(d, Math.round(dx / d.pd));
+});
+document.addEventListener("pointerup", (e) => {
+  const d = _rmDrag;
+  if (!d || e.pointerId !== d.pointer) return;
+  _rmDrag = null;
+  if (!d.moved) return;   // a click: the bar's own
+  _rmEatClick = true;
+  setTimeout(() => { _rmEatClick = false; }, 300);
+  if (!d.days) { _rmPlace(d, 0); return; }
+  const back = () => { if (+d.bar.dataset.x === d.x0 && +d.bar.dataset.d === d.d0) _rmPlace(d, 0); };   // not drawn anew (the write was refused): back where it was
+  Promise.resolve(d.scroller._rm.invokeMethodAsync("BarDragged", +d.bar.dataset.id, d.bar.dataset.root, d.edge, d.days)).then(back, back);
+});
+addEventListener("keydown", (e) => {
+  if (e.key !== "Escape" || !_rmDrag) return;
+  const d = _rmDrag;
+  _rmDrag = null;
+  _rmPlace(d, 0);
+  _rmEatClick = true;
+  setTimeout(() => { _rmEatClick = false; }, 300);
+  e.preventDefault();
+  e.stopImmediatePropagation();
+}, true);
+addEventListener("click", (e) => {
+  if (!_rmEatClick) return;
+  _rmEatClick = false;
+  e.preventDefault();
+  e.stopImmediatePropagation();
+}, true);
 
 // Work item page (#wi252): the side menu's Details section folds while the top of the feed is out of view. One call to the page when that changes.
 rtm.watchFeedTop = function (el, dotnet) {

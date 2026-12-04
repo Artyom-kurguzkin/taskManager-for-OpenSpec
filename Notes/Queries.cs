@@ -97,11 +97,30 @@ internal static partial class Queries
     }
 
     /// <summary>One note file read: its header (the body only lends the title) and its body, which the caller lets go.</summary>
-    private static (Raw Raw, string Body) ReadFile(FileInfo file, int workItemId)
+    private static (Raw Raw, string Body) ReadFile(FileInfo file, int workItemId) => FromText(file, workItemId, Text(file.FullName));
+
+    /// <summary>A note file's text as it is now ("" when gone). Not recorded for the stale-write check (#wi254 C8b): the store would keep every note's text for the run; a command that edits a note reads it again first, and that read is recorded.</summary>
+    private static string Text(string file) => OpenSpecStoreApi.ReadUnrecorded(file) ?? "";
+
+    /// <summary>
+    /// The content hash of a note file's text (FNV-1a, 64 bits, over its characters): what the host's persisted index keeps of each note (#wi254 2.19), so a file whose time moved and whose text
+    /// did not (a checkout) is known to be the same without parsing it again.
+    /// </summary>
+    internal static long ContentHash(string text)
+    {
+        ulong h = 14695981039346656037UL;
+        foreach (char ch in text) { h ^= ch; h *= 1099511628211UL; }
+        return (long)h;
+    }
+
+    /// <summary>The content hash of the note file at <paramref name="file"/> as it is now (<see cref="ContentHash"/>).</summary>
+    internal static long HashOf(string file) => ContentHash(Text(file));
+
+    private static (Raw Raw, string Body) FromText(FileInfo file, int workItemId, string text)
     {
         string stamp = $"{file.Length}|{file.LastWriteTimeUtc.Ticks}";   // the listing's look, taken before reading: a write meanwhile leaves a stamp that differs
-        // not recorded for the stale-write check (#wi254 C8b): the store would keep every note's text for the run; a command that edits a note reads it again first, and that read is recorded
-        (string front, string body) = NoteFile.Split(OpenSpecStoreApi.ReadUnrecorded(file.FullName) ?? "");
+        NotesModule.Parsed?.Add(file.FullName);
+        (string front, string body) = NoteFile.Split(text);
         NoteMeta meta = NoteFile.Meta(front);
         int.TryParse(Path.GetFileNameWithoutExtension(file.Name)[1..], out int number);
         DateTime created = DateTime.TryParse(meta.Created, CultureInfo.InvariantCulture, DateTimeStyles.None, out DateTime c) ? c : file.CreationTime;
@@ -114,30 +133,44 @@ internal static partial class Queries
     /// One change's notes/ folder read from disk now: every n*.md in it, and the notes parsed from them. A file whose look (<c>size|ticks</c>) is the one <paramref name="before"/> read it with is
     /// not opened again (#wi254 2.16: a note written in a folder of many reads that note alone).
     /// </summary>
-    internal static NotesFolderRead ReadFolder(string dir, int workItemId, NotesFolderRead? before = null)
+    internal static NotesFolderRead ReadFolder(string dir, int workItemId, NotesFolderRead? before = null, Func<string, (SavedNote Saved, long Hash)?>? known = null)
     {
         NotesModule.FolderReads++;
         Dictionary<string, (Raw Raw, Note Note)>? had = before is null || before.IsThin ? null
             : before.Raws.Zip(before.Notes).GroupBy(p => p.First.Name, StringComparer.OrdinalIgnoreCase).ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
         List<(Raw Raw, Note Note)> read = [.. NoteFiles(dir).Select(f => had is not null && had.TryGetValue(f.Name, out var r) && r.Raw.WorkItemId == workItemId && r.Raw.Stamp == $"{f.Length}|{f.LastWriteTimeUtc.Ticks}"
             ? r
-            : Built(ReadFile(f, workItemId).Raw))];   // the bodies are read and let go: a note holds its header (#wi254 C8b)
+            : Known(f, workItemId, known) ?? Built(ReadFile(f, workItemId).Raw))];   // the bodies are read and let go: a note holds its header (#wi254 C8b)
         return new NotesFolderRead { Raws = [.. read.Select(p => p.Raw)], Notes = [.. read.Select(p => p.Note)] };
+    }
+
+    /// <summary>
+    /// A note file the host's persisted index holds with its content hash (#wi254 2.19: a checkout moved its time): its text is hashed, and when the hash is the one held, its header is the index's
+    /// (with the file's new look), nothing parsed; else it is parsed from the text just read. Null when the index does not hold it with a hash.
+    /// </summary>
+    private static (Raw Raw, Note Note)? Known(FileInfo f, int workItemId, Func<string, (SavedNote Saved, long Hash)?>? known)
+    {
+        if (known?.Invoke(f.Name) is not { } k) return null;
+        string text = Text(f.FullName);
+        if (ContentHash(text) != k.Hash) return Built(FromText(f, workItemId, text).Raw);
+        SavedNote n = k.Saved;
+        return Built(new Raw(f.FullName, workItemId, n.FileNumber, System.Text.Json.JsonSerializer.Deserialize<NoteMeta>(n.Meta, MetaJson) ?? new NoteMeta(), n.Title, "", $"{f.Length}|{f.LastWriteTimeUtc.Ticks}", n.Created, f.LastWriteTime));
     }
 
     /// <summary>
     /// The folder's note files read one at a time for the host's persisted index: what it keeps of each, its note and its body, handed on and let go (#wi254 C8b). With <paramref name="only"/>, the
     /// files it names (by file name) alone are read: the ones whose look differs from the row the index holds (#wi254 2.16).
     /// </summary>
-    internal static int Stream(string dir, int workItemId, Action<SavedNote, Note, string> row, Func<string, bool>? only = null)
+    internal static int Stream(string dir, int workItemId, Action<SavedNote, Note, string, long> row, Func<string, bool>? only = null)
     {
         if (!Directory.Exists(dir)) return 0;
         int n = 0;
         foreach (FileInfo file in NoteFiles(dir))
         {
             if (only is not null && !only(file.Name)) continue;
-            (Raw r, string body) = ReadFile(file, workItemId);
-            row(Saved(r), Build(r, slim: false), body);
+            string text = Text(file.FullName);
+            (Raw r, string body) = FromText(file, workItemId, text);
+            row(Saved(r), Build(r, slim: false), body, ContentHash(text));
             n++;
         }
         return n;

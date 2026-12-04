@@ -20,7 +20,7 @@
                 <div class="nav-view nav-worklog" role="group" aria-label="Days">@DaysSection(rlog)</div>
             }
             @if (RightOutline) { @OutlineSection(Popups.Outline) }
-            @if (RightPrompts && TrackedChat is { } rchat) { @PromptsSection(rchat) }
+            @if (TrackedChat is { } rchat) { foreach (string sec in ChatSecs.Where(Settings.MenuSectionOnRight)) { @ChatSection(sec, rchat) } }
             @if (RightBoard)
             {
                 <div class="nav-opts"><SideNavOptions ListView="@ListView" Right="true" /></div>
@@ -92,7 +92,8 @@
                 <MenuItem Class="@(o.View == "analytics" ? "cur" : "")" OnClick='() => Show("analytics")'>@Ui.Icon("chart") Analytics</MenuItem>
             </Items>
         </Menu>
-        <button class="nav-btn nav-new" aria-label="New work item" data-hint="New work item" @onclick="NewItem">@Ui.Icon("plus")<span class="nav-l">New work item</span></button>
+        @if (!OnSettingsPage) {
+            <button class="nav-btn nav-new" aria-label="New work item" data-hint="New work item (Ctrl+N)" data-ctrl-n="item" @onclick="NewItem">@Ui.Icon("plus")<span class="nav-l">New work item</span></button> }
         }
         @if (!expanded)
         {
@@ -132,21 +133,25 @@
                 <div class="nav-h"><span>Worklog</span>@if (ItemFillsWindow && Popups.ItemMeta is null) { @Toggle(true) }</div>
                 <div class="nav-pills">
                     @* with every kind on a click shows only that kind; then clicks add or remove kinds (never none); "all" brings every kind back *@
-                    @foreach (string kind in WorklogFilters.Kinds) { @Pill(kind, wf.Has(kind), _ => Popups.ClickWorklogKind(kind)) }
+                    @foreach (string kind in WorklogFilters.Kinds) { @Pill(kind, wf.Has(kind), _ => Popups.ClickWorklogKind(kind), cls: "wk-chip kind-" + kind.ToLowerInvariant()) }   @* each in its kind's feed colour (#wi215 1.21) *@
                     @if (!wf.AllKinds) { <button type="button" class="nav-feed-all" data-hint="Show every kind of entry" @onclick="() => Popups.FilterWorklog(wf.ShowAllKinds())">all</button> }
                 </div>
                 <div class="field"><label>who</label><Dropdown Label="who" Class="@SideNavOptions.Look(wf.Who, "all")" Options="WorklogPeople" Value="@wf.Who" ValueChanged="v => Popups.FilterWorklog(wf with { Who = v })" /></div>
                 @* one button instead of a list of actions: a menu of what the entry is *@
                 @AddEntryMenu(worklog, false)
-                @if (Popups.WorklogDays.FirstOrDefault(d => d.Special == WorklogDay.DescriptionEntry) is { } descr)
-                {
-                    @* Description jumps to the item's first post. It sits outside the Days fold (and stays in this menu when Days is dragged to the right one), so it stays reachable
-                       while Days is folded (#wi215). The unresolved bugs have no row: the Bugs pill above is their way in. *@
-                    <button type="button" class="nav-day nav-day-@descr.Special" data-hint="Jump to the description" @onclick="() => worklog.JumpToDescription?.Invoke()">@descr.Label</button>
+                @{
+                    WorklogDay? descr = Popups.WorklogDays.FirstOrDefault(d => d.Special == WorklogDay.DescriptionEntry);
+                    bool daysHere = Popups.WorklogDays.Count > 0 && !Settings.MenuSectionOnRight("days");
                 }
-                @if (Popups.WorklogDays.Count > 0 && !Settings.MenuSectionOnRight("days"))
+                @if (descr is not null || daysHere)
                 {
-                    @DaysSection(worklog)
+                    @* The feed's outline (#wi215 n996): Description and Days, below Add entry and divided from it by a dotted line. Description jumps to the item's first post; it sits
+                       outside the Days fold (and stays in this menu when Days is dragged to the right one), so it stays reachable while Days is folded (#wi215). The unresolved bugs have
+                       no row: the Bugs pill above is their way in. *@
+                    <div class="nav-feed-outline" role="group" aria-label="Feed outline">
+                        @if (descr is not null) { <button type="button" class="nav-day nav-day-@descr.Special" data-hint="Jump to the description" @onclick="() => worklog.JumpToDescription?.Invoke()">@descr.Label</button> }
+                        @if (daysHere) { @DaysSection(worklog) }
+                    </div>
                 }
             </div>
         }
@@ -154,9 +159,9 @@
         {
             @OutlineSection(outline)
         }
-        @if (expanded && TrackedChat is { } tracked && !Settings.MenuSectionOnRight(PromptsSec))
+        @if (expanded && TrackedChat is { } tracked)
         {
-            @PromptsSection(tracked)
+            foreach (string sec in ChatSecs.Where(s => !Settings.MenuSectionOnRight(s))) { @ChatSection(sec, tracked) }
         }
         @if (expanded && OnBoard)
         {
@@ -199,40 +204,13 @@
     private bool RightOutline => Settings.MenuSectionOnRight("outline") && Popups.Outline.Count > 0;
     private bool RightBoard => OnBoard && !examining && BoardSections.Any(Settings.MenuSectionOnRight);
     /// <summary>The right menu shows a section now (a section's side is saved; it shows where its content is: Days on a work item, the board's on the board).</summary>
-    private bool RightPrompts => Settings.MenuSectionOnRight(PromptsSec) && TrackedChat is not null;
-    private bool RightShown => RightDays || RightOutline || RightBoard || RightPrompts;
+    private bool RightChat => TrackedChat is not null && ChatSecs.Any(Settings.MenuSectionOnRight);
+    private bool RightShown => RightDays || RightOutline || RightBoard || RightChat;
     /// <summary>The right menu is drawn: while a section is dragged; else as Ctrl+Shift+&gt; last set it (#wi255 1.16), and without that while it shows a section.</summary>
     private bool RightVisible => dragging || (Popups.RightMenuShown ?? RightShown);
 
     /// <summary>Ctrl+Shift+&gt;: the right menu hides when drawn, shows (empty, a drop target, when it holds nothing) when not.</summary>
     private void OnRightMenuToggled() { if (Right) Popups.SetRightMenuShown(!RightVisible); }
-
-    private const string PromptsSec = TaskManager.Components.Chat.PromptStrip.PromptsSection;
-    private bool promptsOpen => Settings.MenuSectionOpen(PromptsSec);
-
-    /// <summary>#wi255 1.2: the chat of the pane the menu tracks, when that pane is a chat (its own, from ChatSessions; the window's without them); null for a browser view.</summary>
-    private TaskManager.Agents.ChatSession? TrackedChat => !Popups.Panes.Active.IsChat ? null
-        : Services.GetService(typeof(TaskManager.Agents.ChatSessions)) is TaskManager.Agents.ChatSessions chats ? chats.For(Popups.Panes.Active)
-        : Services.GetService(typeof(TaskManager.Agents.ChatSession)) as TaskManager.Agents.ChatSession;
-
-    /// <summary>
-    /// #wi255 1.2: the prompts filter of the tracked chat pane (select prompts, event types, search, the stored chats), moved out of the pane's overlay into the menu as a section.
-    /// It acts on that pane's chat; another chat pane tracked, another chat's filter (a new overlay, keyed by the chat).
-    /// </summary>
-    private RenderFragment PromptsSection(TaskManager.Agents.ChatSession chat) => __builder =>
-    {
-        <div class="nav-view nav-prompts" role="group" aria-label="Prompts">
-            <MenuSectionHead Sec="@PromptsSec" Title="Prompts" Open="promptsOpen" />
-            @if (promptsOpen)
-            {
-                <div class="nav-sec-body" id="sec-prompts-body">
-                    <CascadingValue Value="chat" IsFixed="true" @key="chat">
-                        <TaskManager.Components.Chat.ChatOverlay Finder="chat.Finder" Root="@TaskManager.Components.Chat.ChatPanel.RootOf(chat, Workspace)" InMenu="true" />
-                    </CascadingValue>
-                </div>
-            }
-        </div>
-    };
 
     /// <summary>A section header was dropped on this menu: the section moves here (saved), and the drag ends.</summary>
     private void Drop(bool right)
@@ -262,6 +240,31 @@
         }
     };
 
+    /// <summary>#wi255 n1001: the tracked chat pane's sections: Chat filters (event types, search) and Chats (New chat, the stored chats). The prompts browser stays over the pane.</summary>
+    private static readonly string[] ChatSecs = ["chat-filters", "chats"];
+
+    /// <summary>#wi255 1.2: the chat of the pane the menu tracks, when that pane is a chat (its own, from ChatSessions; the window's without them); null for a browser view.</summary>
+    private TaskManager.Agents.ChatSession? TrackedChat => !Popups.Panes.Active.IsChat ? null
+        : Services.GetService(typeof(TaskManager.Agents.ChatSessions)) is TaskManager.Agents.ChatSessions chats ? chats.For(Popups.Panes.Active)
+        : Services.GetService(typeof(TaskManager.Agents.ChatSession)) as TaskManager.Agents.ChatSession;
+
+    /// <summary>One of the tracked chat pane's sections; it acts on that pane's chat (another chat pane tracked, new components, keyed by the chat).</summary>
+    private RenderFragment ChatSection(string sec, TaskManager.Agents.ChatSession chat) => __builder =>
+    {
+        bool open = Settings.MenuSectionOpen(sec);
+        <div class="nav-view nav-@sec" role="group" aria-label="@(sec == "chats" ? "Chats" : "Chat filters")">
+            <MenuSectionHead Sec="@sec" Title="@(sec == "chats" ? "Chats" : "Chat filters")" Open="open" />
+            @if (open)
+            {
+                <div class="nav-sec-body" id="sec-@sec-body">
+                    <CascadingValue Value="chat" IsFixed="true" @key="chat">
+                        @if (sec == "chats") { <TaskManager.Components.Chat.ChatList /> } else { <TaskManager.Components.Chat.ChatFilters /> }
+                    </CascadingValue>
+                </div>
+            }
+        </div>
+    };
+
     /// <summary>The headings of the markdown the active pane shows (a note, a document, a description): a click scrolls the pane to the heading; the one in view is marked (app.js, rtm.watchOutline).</summary>
     private RenderFragment OutlineSection(IReadOnlyList<OutlineEntry> outline) => __builder =>
     {
@@ -289,12 +292,12 @@
         @<button class="@(inRow ? "ic nav-toggle" : "nav-btn nav-toggle")" aria-label="Menu" aria-expanded="@(expanded ? "true" : "false")" data-hint="@(expanded ? "Collapse menu (Ctrl+Shift+<)" : "Expand menu (Ctrl+Shift+<)")"
                  @onclick="ToggleMenu">@Ui.Icon("menu")</button>;
 
-    /// <summary>The menu of what an entry can be: a labelled button in the expanded Worklog block, a plus icon on the collapsed rail; one list of items for both.</summary>
+    /// <summary>The menu of what an entry can be: a labelled button in the expanded Worklog block, a plus icon on the collapsed rail; one list of items for both. Ctrl+N presses it (data-ctrl-n, app.js; #wi215).</summary>
     private RenderFragment AddEntryMenu(WorklogActions worklog, bool icon) =>
         @<Menu Label="Add entry" Class="nav-add-menu">
             <Activator>
-                @if (icon) { <button type="button" class="nav-btn nav-new nav-add-icon" aria-label="Add entry" data-hint="Add entry" aria-haspopup="menu">@Ui.Icon("plus")</button> }
-                else { <button type="button" class="nav-btn nav-new nav-add" aria-haspopup="menu">@Ui.Icon("plus") Add entry</button> }
+                @if (icon) { <button type="button" class="nav-btn nav-new nav-add-icon" aria-label="Add entry" data-hint="Add entry (Ctrl+N)" data-ctrl-n="entry" aria-haspopup="menu">@Ui.Icon("plus")</button> }
+                else { <button type="button" class="nav-btn nav-new nav-add" data-hint="Add entry (Ctrl+N)" data-ctrl-n="entry" aria-haspopup="menu">@Ui.Icon("plus") Add entry</button> }
             </Activator>
             <Items>
                 <MenuItem OnClick="worklog.AddNote">Note</MenuItem>
@@ -334,8 +337,8 @@
     /// <summary>The active pane's number while the window is split (the menu acts on that tab); null with one pane.</summary>
     private int? PaneNumber => Popups.Panes.All.Count > 1 ? Popups.Panes.Number(Popups.Panes.Active) : null;
     /// <summary>An on/off option: a pill, filled when on and plain underlined text when off; a real button, so the keyboard reaches it.</summary>
-    private RenderFragment Pill(string label, bool on, Action<bool> set, string? id = null, string? opt = null) =>
-        @<button type="button" class="nav-pill @(on ? "is-sel" : "")" id="@id" data-opt="@opt" aria-pressed="@(on ? "true" : "false")" @onclick="() => set(!on)">@label</button>;
+    private RenderFragment Pill(string label, bool on, Action<bool> set, string? id = null, string? opt = null, string? cls = null) =>
+        @<button type="button" class="nav-pill @cls @(on ? "is-sel" : "")" id="@id" data-opt="@opt" aria-pressed="@(on ? "true" : "false")" @onclick="() => set(!on)">@label</button>;
     private string ListView => OnBoard ? o.View : "list";
     private IReadOnlyList<string>? peopleSeen;
     private IReadOnlyList<(string, string)> worklogPeople = [];
@@ -349,6 +352,8 @@
     }
     private string ViewIcon => o.View switch { "list" => "list", "calendar" => "cal", "analytics" => "chart", _ => "board" };
     private bool OnSettings => Path.StartsWith("settings", StringComparison.OrdinalIgnoreCase);
+    /// <summary>The settings pages (app and chat) are no place to start a work item: no New work item button, so no Ctrl+N target either.</summary>
+    private bool OnSettingsPage => OnSettings || Path.StartsWith("chat-settings", StringComparison.OrdinalIgnoreCase);
     private bool examining => Popups.Examined is not null;
 
     /// <summary>The Details section shows the fields: opened (the saved fold) and not folded by the feed's scroll.</summary>
@@ -382,9 +387,9 @@
     /// work items does not draw the rail. The collapsed rail shows the board's switches, the expanded menu does not.
     /// </summary>
     private sealed record WorklogKey(WorklogActions Actions, WorklogFilters Filter, string People, string Days, string Picked, bool CanLinkTest, bool CanLinkCommit);
-    private sealed record NavKey(bool Expanded, bool OnBoard, int? Tab, bool Fills, bool OnSettings, string? Root, string? ViewRoot, string Repos, string HiddenRepos, string View,
+    private sealed record NavKey(bool Expanded, bool OnBoard, int? Tab, bool Fills, bool OnSettings, bool OnSettingsPage, string? Root, string? ViewRoot, string Repos, string HiddenRepos, string View,
         bool Compact, bool Subtasks, bool Examining, WorklogKey? Worklog, (WorklogActions Actions, bool CanLinkTest, bool CanLinkCommit)? RailLog, string Outline, string ReadOnly, bool DaysOpen, bool OutlineShown, long ItemMeta, bool DetailsOpen,
-        bool Right, string RightSections, string? Dragged, bool HasDays, int? TrackedChat, bool PromptsOpen, bool? RightMenuShown);
+        bool Right, string RightSections, string? Dragged, bool HasDays, bool? RightMenuShown, int? TrackedChat, string ChatSecsOpen);
 
     /// <summary>The Outline block's headings, as text; empty when the menu is a rail, the section is folded or the text has too few headings (the page script then marks none).</summary>
     private string OutlineKey => (Right || expanded) && outlineOpen && Settings.MenuSectionOnRight("outline") == Right ? string.Join('|', Popups.Outline.Select(h => $"{h.Level}:{h.Id}:{h.Text}")) : "";
@@ -400,13 +405,14 @@
             : null;
         // collapsed, the rail's Add entry icon needs the open worklog's actions, not its filters
         (WorklogActions, bool, bool)? railLog = !open && Popups.WorklogOpen is { } r ? (r, r.CanLinkTest?.Invoke() ?? true, r.CanLinkCommit?.Invoke() ?? true) : null;
-        return new NavKey(open, OnBoard, PaneNumber, ItemFillsWindow, OnSettings, Workspace.Root, Workspace.ViewRoot, string.Join('|', repos), string.Concat(repos.Select(r => Settings.ProjectHidden(r) ? '1' : '0')),
+        return new NavKey(open, OnBoard, PaneNumber, ItemFillsWindow, OnSettings, OnSettingsPage, Workspace.Root, Workspace.ViewRoot, string.Join('|', repos), string.Concat(repos.Select(r => Settings.ProjectHidden(r) ? '1' : '0')),
             options.View, !open && options.Compact, !open && options.ShowSubtasks, examining, worklog, railLog, OutlineKey,
             string.Join('|', Workspace.Projects.Select(Workspace.ReadOnly)),   // decision 3: a read-only banner comes and goes
             daysOpen, (open || Right) && Popups.Outline.Count > 0,   // folded, the Outline header still comes and goes with the headings
             Right ? 0 : Popups.ItemMetaStamp, open && DetailsOpen,   // #wi252: the item page drew its fields again, or the Details section folded
             Right, string.Join('|', Settings.Current.RightMenuSections ?? []), Popups.DraggedSection, Popups.WorklogOpen is not null && Popups.WorklogDays.Count > 0,
-            Popups.Panes.Active.IsChat ? Popups.Panes.Active.Id : null, promptsOpen, Popups.RightMenuShown);   // #wi255 1.2: the tracked pane is a chat: its prompts filter   // #wi255 1.3: which menu holds which section, and a drag going on
+            Popups.RightMenuShown,   // #wi255 1.3: which menu holds which section, and a drag going on
+            Popups.Panes.Active.IsChat ? Popups.Panes.Active.Id : null, string.Join('|', ChatSecs.Where(Settings.MenuSectionOpen)));   // #wi255 n1001: the tracked pane is a chat: its sections, open or folded
     }
 
     private NavKey? requested;
@@ -513,6 +519,7 @@
         UiLog.Action("SideNav", "CreateItem", $"#wi{id}");
         if (!IsActive(root)) Workspace.Open(root);
         Popups.Toast($"Created #wi{id}", ToastKind.Success);
+        Popups.JustCreated = id;   // its page: Tab from the title goes into the description
         Nav.NavigateTo($"item/{id}");
     }
 

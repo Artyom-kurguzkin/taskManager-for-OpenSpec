@@ -9,10 +9,6 @@ aside.right-panel:has(.menu-pop) { z-index: 25; }   /* a menu is open: the panel
 .chat-pane { height: 100%; min-height: 0; overflow: hidden; padding: 6px 12px; background: var(--paper); }
 main:has(> .chat-pane) { overflow: hidden; }
 .chat-pane:has(.menu-pop) { position: relative; z-index: 25; }
-/* the prompts filter as a section of the side menu: in its flow, not over a column */
-.chat-overlay.in-menu { grid-column: auto; grid-row: auto; z-index: auto; position: static; align-self: stretch; padding: 0; border: 0; border-radius: 0; background: none; box-shadow: none; }
-.chat-overlay.in-menu .ov-sel { height: clamp(60px, var(--ov-sel-h, 160px), 50vh); }
-.chat-overlay.in-menu .ov-divider { margin-inline: 0; }
 .chat-turns { flex: 1; min-height: 0; overflow: hidden auto; display: flex; flex-direction: column; gap: 6px; padding: 2px; }
 .chat-turn { display: flex; flex-direction: column; gap: 6px; }
 .chat-prompt { align-self: flex-end; max-width: 90%; padding: 6px 10px; border-radius: 10px; background: var(--stone); color: var(--on-fill); white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -30,7 +26,6 @@ main:has(> .chat-pane) { overflow: hidden; }
 .bubble-wrap { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .bubble-menu, .bubble-menu .menu-activator { display: block; min-width: 0; }
 .bubble { --bub: var(--card); min-width: 0; padding: 6px 10px; border: 1px solid var(--line-soft); border-radius: 10px; background: var(--bub); color: var(--on-fill); overflow-wrap: anywhere; font-size: var(--t-sm); }
-.bubble[aria-haspopup] { cursor: pointer; }
 .bubble[aria-haspopup]:hover { border-color: var(--line); }
 .bubble:focus-visible { outline: 2px dashed var(--accent); outline-offset: 2px; }
 .bubble-kind { font-size: var(--t-xs); font-weight: 700; letter-spacing: .01em; }
@@ -55,6 +50,12 @@ main:has(> .chat-pane) { overflow: hidden; }
 .bubble.tool { --bub: var(--lilac); border-color: color-mix(in srgb, var(--bub) 70%, var(--line)); }
 .bubble.perm { --bub: var(--lilac); border: 2px solid var(--line); }
 .tool-title { font-weight: 600; }
+/* #wi255 n991: a tool call's command and its output as code, apart; long lines wrap, a long output scrolls */
+.tool-cmd, .tool-out { margin: 4px 0 0; padding: 6px 8px; border-radius: 6px; background: var(--card); color: var(--ink); font-family: var(--f-mono); font-size: var(--t-xs); white-space: pre-wrap; overflow-wrap: anywhere; }
+.tool-out { max-height: 240px; overflow: auto; color: var(--ink-2); }
+/* #wi255 n991: each entry's day and time, as the feed and the strip say it ("Fri 14:58") */
+.bubble-when { float: right; margin-left: 8px; font-size: var(--t-xs); font-weight: 400; opacity: .75; white-space: nowrap; }
+.chat-when { align-self: flex-end; margin-top: -4px; color: var(--ink-2); font-size: var(--t-xs); white-space: nowrap; }
 .tool-status { font-size: var(--t-xs); padding: 0 6px; border-radius: 999px; border: 1px solid currentColor; white-space: nowrap; }
 .tool-paths { margin: 4px 0 0; padding: 0; list-style: none; font-size: var(--t-xs); }
 .tool-paths li { overflow-wrap: anywhere; }
@@ -84,10 +85,10 @@ main:has(> .chat-pane) { overflow: hidden; }
 .chat-back:hover, .chat-back:focus-visible { background: var(--accent); color: var(--on-accent); }
 .chat-prompt.jumped { outline: 2px solid var(--accent); outline-offset: 2px; }
 
-.prompt-strip { grid-column: 2; grid-row: 1 / -1; width: 22px; display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 2px 0 8px; border-left: 1px solid var(--line-soft); }
-.strip-open { width: 20px; height: 22px; padding: 0; border: 1px solid transparent; border-radius: 6px; background: none; color: var(--ink-2); font: inherit; font-weight: 700; cursor: pointer; }
-.strip-open:hover, .strip-open[aria-expanded="true"] { border-color: var(--line-soft); background: var(--hover); color: var(--on-fill); }
-.strip-open:focus-visible, .strip-dot:focus-visible { outline: 2px dashed var(--accent); outline-offset: 2px; }
+/* #wi255 n1001: a click on the strip (not on a dot) opens the prompts browser: the whole strip is the click target */
+.prompt-strip { grid-column: 2; grid-row: 1 / -1; width: 22px; display: flex; flex-direction: column; align-items: center; padding: 8px 0; border-left: 1px solid var(--line-soft); cursor: pointer; }
+.prompt-strip:hover { background: var(--hover); }
+.strip-dot:focus-visible { outline: 2px dashed var(--accent); outline-offset: 2px; }
 .strip-track { position: relative; flex: 1; width: 100%; }
 .strip-dot { position: absolute; left: 50%; width: 12px; height: 12px; padding: 0; transform: translateX(-50%); border: 2px solid var(--ink-2); border-radius: 50%; background: var(--card); cursor: pointer; }
 .strip-dot:hover, .strip-dot:focus-visible { background: var(--ink-2); }
@@ -99,7 +100,7 @@ main:has(> .chat-pane) { overflow: hidden; }
 .ov-close { position: absolute; top: 4px; right: 6px; width: 24px; height: 24px; padding: 0; border: 1px solid transparent; border-radius: 6px; background: none; color: var(--ink-2); font: inherit; font-size: 1.1rem; line-height: 1; cursor: pointer; }
 .ov-close:hover, .ov-close:focus-visible { border-color: var(--line-soft); background: var(--hover); color: var(--on-fill); }
 .ov-h { margin: 0 0 4px; font-size: var(--t-sm); font-weight: 700; }
-.ov-sel { height: clamp(60px, var(--ov-sel-h, 30%), 70%); flex: none; min-height: 0; display: flex; flex-direction: column; }
+.ov-sel { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .ov-sel .ov-h { padding-right: 28px; }
 .ov-sel .ov-prompts { flex: 1; min-height: 0; overflow: hidden auto; padding: 2px 4px 2px 2px; }
 .ov-prompts, .ov-chats { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 4px; }
@@ -107,7 +108,7 @@ main:has(> .chat-pane) { overflow: hidden; }
 .ov-prompt, .ov-chat { width: 100%; display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; padding: 5px 8px; border: 1px solid var(--line-soft); border-radius: 8px;
   background: var(--card); color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
 .ov-prompt:hover, .ov-chat:hover { border-color: var(--line); }
-.ov-prompt:focus-visible, .ov-chat:focus-visible, .ov-kind:focus-visible, .ov-search:focus-visible, .ov-divider:focus-visible { outline: 2px dashed var(--accent); outline-offset: 2px; }
+.ov-prompt:focus-visible, .ov-chat:focus-visible, .ov-kind:focus-visible, .ov-search:focus-visible { outline: 2px dashed var(--accent); outline-offset: 2px; }
 .ov-prompt.on, .ov-chat.on { border-color: var(--line); background: var(--sky); color: var(--on-fill); }
 .ov-prompt.on::before { content: "✓"; font-weight: 700; }
 .ov-chat.on .ov-text { font-weight: 700; }
@@ -117,9 +118,8 @@ main:has(> .chat-pane) { overflow: hidden; }
 .ov-tag { padding: 0 6px; border: 1px solid currentColor; border-radius: 999px; font-size: var(--t-xs); white-space: nowrap; }
 .ov-chips { display: flex; flex-wrap: wrap; gap: 4px; flex-basis: 100%; }
 .ov-chips .chip { padding: 0 6px; border-radius: 999px; background: var(--stone); color: var(--on-fill); font-size: var(--t-xs); }
-.ov-divider { flex: none; height: 9px; margin: 4px -10px; cursor: row-resize; touch-action: none; background: linear-gradient(var(--line-soft), var(--line-soft)) center / 100% 1px no-repeat; }
-.ov-divider:hover, .ov-divider.dragging { background-image: linear-gradient(var(--line), var(--line)); background-size: 100% 3px; }
-.ov-filters { flex: none; display: flex; flex-direction: column; gap: 6px; }
+/* #wi255 n1001: the event types and the search box, and the stored chats, are the side menu's Chat filters and Chats sections */
+.ov-filters, .ov-chats-sec { display: flex; flex-direction: column; gap: 6px; font-size: var(--t-sm); }
 .ov-kinds { display: flex; flex-wrap: wrap; gap: 4px; }
 .ov-kind { padding: 3px 10px; border: 1px solid var(--line-soft); border-radius: 999px; background: var(--card); color: var(--ink); font: inherit; font-size: var(--t-xs); cursor: pointer; }
 .ov-kind:hover { border-color: var(--line); }
@@ -127,7 +127,7 @@ main:has(> .chat-pane) { overflow: hidden; }
 .ov-kind.on::before { content: "✓ "; }
 .ov-search { width: 100%; padding: 5px 8px; border: 1px solid var(--line-soft); border-radius: 8px; background: var(--card); color: var(--ink); font: inherit; }
 .ov-hint, .ov-empty { margin: 0; color: var(--ink-2); font-size: var(--t-xs); }
-.ov-chats-sec { flex: 1; min-height: 60px; margin-top: 10px; overflow: hidden auto; }
+.ov-new { align-self: flex-start; }
 
 /* ── #wi247 C7: the input pane under its drag line, the bottom bar, the Settings page, a reply's note link ── */
 .plan-status { margin-right: .5em; }   /* C4 review: the status word kept a gap before the entry's text ("completed Log the findings") */

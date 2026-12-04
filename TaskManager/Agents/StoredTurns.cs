@@ -28,7 +28,7 @@ public static class StoredTurns
         void Close()
         {
             if (turn is null) return;
-            turn.Parts = [.. parts];
+            turn.Parts = [.. parts.Select(p => p with { At = turn.At })];   // #wi255 n991: a stored line has no time of its own but its prompt's
             parts.Clear();
             if (!ended && turn.Error is null) turn.Error = NoReply;   // only its prompt was kept: the turn never ended in this file
         }
@@ -59,10 +59,10 @@ public static class StoredTurns
                     break;
                 case "tool":
                     string id = (string?)o["id"] ?? "";
-                    ToolPart tool = new(id, (string?)o["title"], (string?)o["kind"], (string?)o["status"], [.. (o["paths"] as JsonArray ?? []).Select(p => (string?)p).OfType<string>()], []);
+                    ToolPart tool = new(id, (string?)o["title"], (string?)o["kind"], (string?)o["status"], [.. (o["paths"] as JsonArray ?? []).Select(p => (string?)p).OfType<string>()], [], (string?)o["out"]);
                     int at = id.Length == 0 ? -1 : parts.FindIndex(p => p is ToolPart t && t.Id == id);
                     if (at < 0) parts.Add(tool);
-                    else { ToolPart was = (ToolPart)parts[at]; parts[at] = was with { Status = tool.Status ?? was.Status, Paths = tool.Paths.Count > 0 ? tool.Paths : was.Paths, Title = tool.Title ?? was.Title }; }
+                    else { ToolPart was = (ToolPart)parts[at]; parts[at] = was with { Status = tool.Status ?? was.Status, Paths = tool.Paths.Count > 0 ? tool.Paths : was.Paths, Title = tool.Title ?? was.Title, Output = tool.Output ?? was.Output }; }
                     break;
                 case "event":
                     if (o["item"] is not JsonValue iv || !iv.TryGetValue(out int item)) break;

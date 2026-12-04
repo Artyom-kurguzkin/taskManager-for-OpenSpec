@@ -15,8 +15,8 @@
 
 @* The item's worklog: a feed of what happened, by day, newest first. A day header folds the day; Shift-click on it adds to the day (a note, a
    linked document, test or commit). Entries are the item's notes, what the app logged about it (status changes, links, subtasks, waits) and the
-   commits that mention it; links made before the log existed show at their commit time or under "Linked earlier". Shift-click on a note edits it
-   in place; on a link it unlinks it. A plain click on an entry does nothing, so text can be selected and links in it work. *@
+   commits that mention it; links made before the log existed show at their commit time or under "Linked earlier". A double-click or a right-click on an entry
+   opens its menu (a note's: Edit, then its conversions; #wi215 n993); Shift-click does nothing there (#wi215 1.13). A plain click on an entry does nothing, so text can be selected and links in it work. *@
 <div class="worklog">
     @if (readError is not null) { <p class="muted wk-error">Couldn't read this feed: @readError It reads again on the next change.</p> }   @* the pool's read failed: said, not left on Loading *@
     else if (!feedRead) { <p class="muted loading wk-loading">Loading…</p> }   @* the notes, events and description are being read on the pool: the page's header is already up *@
@@ -43,7 +43,7 @@
                     else { <MenuItem OnClick="() => OpenPicker(day.Date, TestPicker)">Link test</MenuItem> }
                     @if (!IsRepository) { <MenuItem Disabled data-hint="Not a git repository">Link commit</MenuItem> }
                     else { <MenuItem OnClick="() => OpenPicker(day.Date, CommitPicker)">Link commit</MenuItem> }
-                    <MenuItem OnClick="() => OpenSubtaskInput(day.Date)">Add subtask</MenuItem>
+                    <MenuItem OnClick="() => AddNote(day.Date, asSubtask: true)">Add subtask</MenuItem>
                 </Items>
             </Menu>
             </RenderBoundary>
@@ -53,14 +53,6 @@
                     @if (day.Rows.Count == 0) { <p class="muted wk-empty">Nothing yet today. Shift-click the date to add an entry.</p> }
                     else if (shown.Count == 0) { <p class="muted wk-empty">Nothing here with the filters on.</p> }
                     @Entries(shown)
-                    @if (subtaskDay == day.Date)
-                    {
-                        @* one line to type a subtask in: Enter adds it and keeps the line for the next one, Esc or leaving it takes it down *@
-                        <div class="wk-add-subtask">
-                            <input @ref="subtaskBox" @bind="subtaskText" @bind:event="oninput" placeholder="Subtask… Enter adds it, Esc closes" aria-label="New subtask"
-                                   @onkeydown="SubtaskKey" @onfocusout="CloseSubtaskInput" />
-                        </div>
-                    }
                     @if (picker is { } pick && pick.Day == day.Date)
                     {
                         @* the list of commits or tests, open at once next to its button; picking or clicking away takes it down *@
@@ -94,23 +86,18 @@
             </div>
         </section>
     }
-    @* the item's description is its first post, so it ends the feed, after every day: no hover effect, Shift-click edits it in place, as a note *@
+    @* the item's description is its first post, so it ends the feed, after every day: no hover effect, a double-click (or Shift+Enter) edits it in place, as a note *@
     <section class="@("wk-first" + (editDesc ? " filling" : ""))" @ref="firstSection">
         @if (editDesc) { @DescriptionEditor }
         else if (feedRead)
         {
-            <Menu @ref="descMenu" Label="Description" Class="wk-menu" ShiftClick>
-                <Activator>
-                    <article class="wk-e wk-desc" data-kind="description" tabindex="0" data-sk data-hint="Shift-click to edit" @onkeydown="DescriptionKey">
-                        <div class="wk-main">
-                            <div class="wk-line"><span class="wk-label">Description</span></div>
-                            @if (descriptionHtml is MarkupString text) { <div class="desc wk-body" data-outline>@text</div> }
-                            else { <p class="muted wk-empty">Shift-click to add a description</p> }
-                        </div>
-                    </article>
-                </Activator>
-                <Items><MenuItem OnClick="StartEditDescription">Edit</MenuItem></Items>
-            </Menu>
+            <article class="wk-e wk-desc" data-kind="description" tabindex="0" data-sk data-hint="Double-click to edit" @onkeydown="DescriptionKey" @ondblclick="StartEditDescription">
+                <div class="wk-main">
+                    <div class="wk-line"><span class="wk-label">Description</span></div>
+                    @if (descriptionHtml is MarkupString text) { <div class="desc wk-body" data-outline>@text</div> }
+                    else { <p class="muted wk-empty">Double-click to add a description</p> }
+                </div>
+            </article>
         }
     </section>
 </div>
@@ -146,7 +133,7 @@
         public CommitInfo? Commit;
         public int Mention;
         public int? From;            // an event a merge carried over from that work item
-        public string? Unlink;       // "commit:abc1234", "test:Suite / Test" or "doc:path" when a Shift-click may unlink it
+        public string? Unlink;       // "commit:abc1234", "test:Suite / Test" or "doc:path" when its menu may unlink it
         public bool Linked;          // a link event whose link still stands
         public string? EventId;      // a JSON event's id: the chat's "Open within work item's feed" finds the row by it (#wi247 C4)
     }
@@ -191,12 +178,12 @@
             () => Later(() => AddNote(Today)), () => Later(() => AddNote(Today, NoteKinds.Decision)), () => Later(LinkDocument),
             () => Later(() => { OpenPicker(Today, TestPicker); return Task.CompletedTask; }),
             () => Later(() => { OpenPicker(Today, CommitPicker); return Task.CompletedTask; }),
-            () => Later(() => { OpenSubtaskInput(Today); return Task.CompletedTask; }),
+            () => Later(() => AddNote(Today, asSubtask: true)),
             () => run.File is not null, () => IsRepository,
             day => Later(() => JumpTo(day)),
             AddBug: () => Later(() => AddNote(Today, NoteKinds.Bug)),
             JumpToDescription: () => Later(JumpToDescription));
-        Popups.OpenWorklog(actions, Pane);
+        Popups.OpenWorklog(actions, Pane, Workspace.Me);   // "who" starts on the app's user (#wi215 1.12)
         Popups.WorklogChanged += OnFilters;
         Popups.FeedEntryAsked += OnFeedEntryAsked;
     }
@@ -308,7 +295,7 @@
         if (!editDesc) ShowDescription(feed.Description, feed.DescriptionHtml);
         feedRead = true;
         feedVersion++;
-        Popups.SetWorklogPeople([.. days.SelectMany(d => d.Rows).Select(r => r.By).Where(b => b.Length > 0).Distinct().Order(StringComparer.OrdinalIgnoreCase)], actions);
+        Popups.SetWorklogPeople([.. days.SelectMany(d => d.Rows).Select(r => r.By).Where(b => b.Length > 0).Distinct().Order(StringComparer.OrdinalIgnoreCase)], actions, Workspace.Me);
         PublishDays();
         TakeFeedEntry();   // what the chat asked for waits for the feed
         OpenAtFocusNote();
@@ -350,9 +337,15 @@
 
     // ── The side menu's filters ──
 
-    /// <summary>The kind of filter an entry answers to: decisions, other notes, links (commits, tests, documents, plans), subtask and dependency events, created and status events, or edits (everything else).</summary>
-    private static string FilterOf(Row r) =>
-        r.Kind == "note" ? (r.Note is { IsDecision: true } ? "decisions" : r.Note is { IsBug: true } ? "bugs" : "notes") : WorkItemsApi.EventGroup(r.Kind);
+    /// <summary>
+    /// The kind of filter an entry answers to: a note promoted to a subtask, then decisions, bugs, other notes; an agent's decision event; links (commits, tests, documents,
+    /// plans), subtask and dependency events, created and status events, or edits (everything else). The entry's colour is this kind's too (class kind-…, #wi215 1.21).
+    /// </summary>
+    private string FilterOf(Row r) =>
+        r.Note is Note n ? NoteFilter(n) : r.Kind == "decision" ? "decisions" : WorkItemsApi.EventGroup(r.Kind);
+
+    /// <summary>A note's kind in the feed: a subtask once promoted (or while Add entry's Subtask writes it, #wi215 n1003), else its own kind.</summary>
+    private string NoteFilter(Note n) => n.Id == subtaskDraft || promoted.Contains(n.Id) ? "subtasks" : n.IsDecision ? "decisions" : n.IsBug ? "bugs" : "notes";
 
     /// <summary>The feed shows only the days picked in the side menu (none picked = all); today stays while it is picked or nothing is.</summary>
     private bool ShowsDay(Day d) => Popups.WorklogSelectedDaysOf(actions) is { Count: > 0 } picked ? (d.Date == Today && picked.Contains(Today)) || d.Rows.Any(Visible) : d.Date == Today || d.Rows.Any(Visible);
@@ -361,7 +354,8 @@
 
     private bool VisibleKind(Row r)
     {
-        if (r.Note is not null && r.Note.Id == editId) return true;   // a note being written stays, whatever the filters say
+        if (r.Note is not null && (r.Note.Id == editId || r.Note.Id == flashNote)) return true;   // a note being written, or one asked for (a link, the chat), stays whatever the filters say
+        if (r.Note is null && r.EventId is not null && r.EventId == flashEvent) return true;
         WorklogFilters f = Popups.WorklogFilterOf(actions);
         bool kind = FilterOf(r) switch { "notes" => f.Notes, "decisions" => f.Decisions, "bugs" => f.Bugs, "events" => f.Events, "links" => f.Links, "subtasks" => f.Subtasks, _ => f.Edits };
         return kind && (f.Who == "all" || r.By == f.Who);
@@ -470,15 +464,16 @@
             if (r.Note is Note editing && editing.Id == editId)
             {
                 @* the editor is a keyed element of the loop itself, not a fragment call (a call is a region of its own, which a key cannot reach): when an entry arrives above, Blazor moves the same textarea, so focus, caret and the open editor stay *@
-                <div @key="r.Key" class="wk-e wk-note wk-edit @NoteClass(editing) @(editExpanded ? "filling" : null)" data-kind="@NoteName(editing)" @ref="editorWrap" @onfocusout="EditorFocusOut">
+                <div @key="r.Key" class="wk-e wk-note wk-edit kind-@NoteFilter(editing) @NoteClass(editing) @(editing.Id == subtaskDraft ? "wk-subtask-new" : null) @(editExpanded ? "filling" : null)" data-note="@editing.Id" data-kind="@NoteName(editing)" @ref="editorWrap" @onfocusout="EditorFocusOut">
                     <span class="wk-mark" aria-hidden="true"></span>
                     @if (editCapped || editExpanded)
                     {
                         <button type="button" class="ic wk-expand" aria-label="@(editExpanded ? "Collapse editor" : "Expand editor")" data-hint="@(editExpanded ? "Collapse editor" : "Expand editor")" @onclick="ToggleExpanded">@Ui.Icon(editExpanded ? "collapse" : "expand")</button>
                     }
                     <div class="wk-main">
-                        <input class="wk-title-in" value="@editTitle" @oninput="TitleTyped" aria-label="Note title" />
-                        <textarea @ref="editorBox" class="desc-in grow" value="@editBody" @oninput="BodyTyped" aria-label="Note text" placeholder="@(editing.IsDecision ? "What was decided, and why. Two lines." : editing.IsBug ? "What is wrong, and how to see it." : "Write in markdown. Paste an image to attach it.")"></textarea>
+                        @if (editing.Id == subtaskDraft) { <span class="wk-tag">Subtask</span> }
+                        <input @ref="titleBox" class="wk-title-in" value="@editTitle" @oninput="TitleTyped" aria-label="@(editing.Id == subtaskDraft ? "Subtask" : "Note title")" placeholder="@(editing.Id == subtaskDraft ? "The subtask, one line" : null)" />
+                        <textarea @ref="editorBox" class="desc-in grow" value="@editBody" @oninput="BodyTyped" aria-label="Note text" placeholder="@(editing.Id == subtaskDraft ? "Its description, in markdown. Saved, the line above becomes a subtask." : editing.IsDecision ? "What was decided, and why. Two lines." : editing.IsBug ? "What is wrong, and how to see it." : "Write in markdown. Paste an image to attach it.")"></textarea>
                         @if (editing.Attachments.Count > 0) { <div class="wk-atts">@Attachments(editing)</div> }
                     </div>
                 </div>
@@ -487,7 +482,7 @@
             {
                 @* an entry is drawn when the feed's version moved (a read, a flash, an editor opened or closed), not whenever the worklog draws: a fold, a filter or a keystroke elsewhere leaves it *@
                 <RenderBoundary @key="r.Key" Version="feedVersion">
-                    <Menu @ref="entryMenus[r.Key]" Label="@choices[0]" Class="wk-menu" ShiftClick>
+                    <Menu @ref="entryMenus[r.Key]" Label="@choices[0]" Class="wk-menu" DoubleClick RightClick>
                         <Activator>@Line(r)</Activator>
                         <Items>
                             @foreach (string choice in choices)
@@ -502,16 +497,17 @@
         }
     </text>;
 
-    private RenderFragment Line(Row r) => @<article class="wk-e @(r.Note is not null ? "wk-note " + NoteClass(r.Note) : Choices(r).Count > 0 ? "wk-ev hov" : "wk-ev") @(r.Note is null && r.Kind == "decision" ? "wk-decision" : null) @((r.Note is not null && r.Note.Id == flashNote) || (r.Note is null && r.EventId is not null && r.EventId == flashEvent) ? "flash" : null)" data-note="@r.Note?.Id" data-event="@(r.Note is null ? r.EventId : null)" data-kind="@(r.Note is not null ? NoteName(r.Note) : r.Kind)" tabindex="0" data-sk="@(Choices(r).Count == 0 ? null : "")"
-                 data-hint="@(r.Note is not null ? "Shift-click to edit or convert" : r.Unlink is not null ? "Shift-click to unlink" : Choices(r).Count > 0 ? "Shift-click to convert" : null)" @onkeydown="e => EntryKey(e, r)">
+    private RenderFragment Line(Row r) => @<article class="wk-e kind-@FilterOf(r) @(r.Note is not null ? "wk-note " + NoteClass(r.Note) : Choices(r).Count > 0 ? "wk-ev hov" : "wk-ev") @(r.Note is null && r.Kind == "decision" ? "wk-decision" : null) @((r.Note is not null && r.Note.Id == flashNote) || (r.Note is null && r.EventId is not null && r.EventId == flashEvent) ? "flash" : null)" data-note="@r.Note?.Id" data-event="@(r.Note is null ? r.EventId : null)" data-kind="@(r.Note is not null ? NoteName(r.Note) : r.Kind)" tabindex="0" data-sk="@(Choices(r).Count == 0 ? null : "")"
+                 data-hint="@(r.Note is not null ? "Double-click to edit or convert" : r.Unlink is not null ? "Double-click to unlink" : Choices(r).Count > 0 ? "Double-click to convert" : null)" @onkeydown="e => EntryKey(e, r)">
         <span class="wk-mark" aria-hidden="true"></span>
         <div class="wk-main">
             @if (r.Note is Note n)
             {
                 <div class="wk-line">
-                    @if (n.IsDecision) { <span class="wk-tag">Decision</span> }
+                    @if (promoted.Contains(n.Id)) { <span class="wk-tag">Subtask</span> }
+                    else if (n.IsDecision) { <span class="wk-tag">Decision</span> }
                     else if (n.IsBug) { <span class="wk-tag">Bug</span>@if (n.ResolvedAt is not null) { <span class="muted wk-from">resolved</span> } }
-                    @if (!(n.IsDecision && n.Title == "Decision") && !(n.IsBug && n.Title == "Bug")) { <b class="wk-title">@n.Title</b> }   @* the tag already says it: a decision or a bug keeps its default title unseen *@
+                    @if (!(n.IsDecision && n.Title == "Decision" && !promoted.Contains(n.Id)) && !(n.IsBug && n.Title == "Bug" && !promoted.Contains(n.Id))) { <b class="wk-title">@n.Title</b> }   @* the tag already says it: a decision or a bug keeps its default title unseen *@
                     @if (n.AgentUnreviewed) { <AgentChip By="@n.AgentBy" At="n.AgentAt" OnReview="() => Review(n)" /> }
                     @if (n.MergedFrom is int from) { <span class="muted wk-from">from #wi@(from)</span> }
                 </div>
@@ -673,13 +669,13 @@
     private int? descCaret;
     private string description = "";
     private MarkupString? descriptionHtml;
-    private Menu? descMenu;
 
     private RenderFragment DescriptionEditor => @<div class="wk-e wk-edit wk-desc" data-kind="description" @ref="editorWrap" @onfocusout="EditorFocusOut">
         <div class="wk-main">
             <div class="wk-line"><span class="wk-label">Description</span></div>
-            <textarea @ref="editorBox" class="desc-in" data-paste-img value="@editBody" @oninput="BodyTyped" aria-label="Description" placeholder="Write in markdown. Paste an image to attach it."></textarea>
+            @* #wi258 n999: the pictures the text embeds show above the box: under it, the box filling the window pushed them out of sight *@
             @if (ImagesIn(editBody) is { Count: > 0 } pictures) { <div class="wk-atts">@Attachments(pictures)</div> }
+            <textarea @ref="editorBox" class="desc-in" data-paste-img value="@editBody" @oninput="BodyTyped" aria-label="Description" placeholder="Write in markdown. Paste an image to attach it."></textarea>
         </div>
     </div>;
 
@@ -695,8 +691,11 @@
 
     private void DescriptionKey(KeyboardEventArgs e)
     {
-        if (e.Key == "Enter" && e.ShiftKey) descMenu?.Open();
+        if (e.Key == "Enter" && e.ShiftKey) StartEditDescription();
     }
+
+    /// <summary>The description's editor opens with the caret in it: Tab from a just-created item's title (#wi215 1.14).</summary>
+    public void EditDescription() => Later(() => { StartEditDescription(); return Task.CompletedTask; });
 
     private void StartEditDescription()
     {
@@ -781,9 +780,29 @@
             string? body = editBody.Replace("\r\n", "\n") != n.Body ? editBody : null;
             string? title = editTitle.Trim() is { Length: > 0 } t && t != n.Title ? t : null;
             bool shown = !leaving && (body is not null || title is not null);
+            if (subtaskDraft == id) { subtaskDraft = null; _ = SaveAsSubtask(id, body, title, shown ? () => ShowNote(n, body, title) : null); return true; }
             _ = SaveNote(id, body, title, shown ? () => ShowNote(n, body, title) : null);   // the entry shows the saved note now (nothing to show when leaving, or with the checkboxes only); the write follows on the pool
         }
         return true;
+    }
+
+    /// <summary>
+    /// Add entry's Subtask (#wi215 n995): the note written at the top of the feed is saved and promoted to a subtask in one command on the pool (its title or first line is the
+    /// subtask, which ends in the note's #nN; the note keeps the description). Left with nothing written, the note goes again. The entry shown ahead of the write is the promoted
+    /// note, a subtask entry (#wi215 n1003: it was drawn as a plain note, the feed's own echo being skipped, so nothing read the promotion back); the feed then reads the subtask's events.
+    /// </summary>
+    private async Task SaveAsSubtask(int id, string? body, string? title, Action? show)
+    {
+        bool written = body is not null || title is not null;
+        Action? shown = show is null ? null : () => { if (written) promoted.Add(id); show(); };
+        bool ok = await RunInBackground(() =>
+        {
+            if (!written) return NotesApi.Delete(id);   // nothing written
+            (bool made, string message, string num) = NotesApi.SaveAsSubtask(id, body, title);            return (made, message);
+        }, shown, $"#wi{item.Id} #n{id}");
+        if (!ok) return;
+        if (shown is not null) Refresh();   // the subtask and its events are more than the entry shows: read again (without a show every page was told already)
+        await OnChanged.InvokeAsync();
     }
 
     private static string CreatedText(int count) => $"Created {count} subtask{(count == 1 ? "" : "s")} from the note";
@@ -845,15 +864,11 @@
                 descCaret = null;
                 await Js.InvokeVoidAsync("rtm.setCaret", editorBox, caret);
             }
-            if (focusSubtask && subtaskDay is not null)
-            {
-                focusSubtask = false;
-                await subtaskBox.FocusAsync();
-            }
             if (focusEditor && (editId is not null || editDesc))
             {
                 focusEditor = false;
-                await editorBox.FocusAsync();
+                if (!editDesc && editId == subtaskDraft) await titleBox.FocusAsync();   // a new subtask: its line first
+                else await editorBox.FocusAsync();
                 if (editDesc) await Js.InvokeVoidAsync("rtm.fillEditor", firstSection);   // the description editor: scrolled to the top of the page, as tall as the window
             }
         }
@@ -864,12 +879,13 @@
 
     private const string EditChoice = "Edit", UnlinkChoice = "Unlink", ToDecision = "Make it a decision", ToNote = "Make it a note", ToBug = "Make it a bug", ToSubtask = "Make it a subtask", ReportChoice = "Report a bug from this", ResolveChoice = "Mark it resolved", ReopenChoice = "Reopen the bug";
 
-    private static string? NoteClass(Note n) => n.IsDecision ? "wk-decision" : n.IsBug ? "wk-bug" : null;
-    private static string NoteName(Note n) => n.IsDecision ? "decision" : n.IsBug ? "bug" : "note";
+    /// <summary>A note's look and data-kind follow <see cref="NoteFilter"/>: a promoted note is drawn as a subtask whatever its own kind (#wi215 n1003).</summary>
+    private string? NoteClass(Note n) => NoteFilter(n) switch { "subtasks" => "wk-subtask", "decisions" => "wk-decision", "bugs" => "wk-bug", _ => null };
+    private string NoteName(Note n) => NoteFilter(n) switch { "subtasks" => "subtask", "decisions" => "decision", "bugs" => "bug", _ => "note" };
     private static string? KindOfChoice(string choice) => choice == ToDecision ? NoteKinds.Decision : choice == ToBug ? NoteKinds.Bug : null;
 
     /// <summary>
-    /// What a Shift-click on the entry offers, in order: a note Edit, its other kinds and a subtask (once); a subtask still open its kinds; any other
+    /// What the entry's menu (double-click, right-click, Shift+Enter) offers, in order: a note Edit, its other kinds and a subtask (once); a subtask still open its kinds; any other
     /// entry a bug report from it, after Unlink for a link.
     /// </summary>
     private IReadOnlyList<string> Choices(Row r)
@@ -1002,7 +1018,7 @@
         return said.Length > 120 ? said[..120].TrimEnd() + "…" : said;
     }
 
-    private async Task AddNote(DateTime day, string? kind = null, string? title = null)
+    private async Task AddNote(DateTime day, string? kind = null, string? title = null, bool asSubtask = false)
     {
         DateTime created = day == Today ? Ui.Now(Time) : day.Add(Ui.Now(Time).TimeOfDay);   // an older day gets the time of day it is now
         int itemId = item.Id, id = 0;
@@ -1023,6 +1039,7 @@
         Workspace.Notify();   // every page (this one too) reads again
         folded.Remove(day);
         if (note is not null) StartEdit(note);
+        if (note is not null && asSubtask) (subtaskDraft, editTitle) = (note.Id, "");   // written like a note, marked as a subtask, promoted on save (#wi215 n995)
         await OnChanged.InvokeAsync();
     }
 
@@ -1055,28 +1072,8 @@
 
     private void ClosePicker() => picker = null;
 
-    private DateTime? subtaskDay;
-    private string subtaskText = "";
-    private bool focusSubtask;    private ElementReference subtaskBox;
-
-    private void OpenSubtaskInput(DateTime day)
-    {
-        folded.Remove(day);
-        (subtaskDay, subtaskText, focusSubtask) = (day, "", true);
-    }
-
-    private void CloseSubtaskInput() => (subtaskDay, subtaskText) = (null, "");
-
-    private async Task SubtaskKey(KeyboardEventArgs e)
-    {
-        if (e.Key == "Escape") { CloseSubtaskInput(); return; }
-        if (e.Key != "Enter" || string.IsNullOrWhiteSpace(subtaskText)) return;
-        string text = subtaskText;
-        (subtaskText, focusSubtask) = ("", true);   // the line stays for the next one
-        int itemId = item.Id;
-        if (!await RunInBackground(() => WorkItemsApi.AddSubtask(itemId, text))) { subtaskText = text; return; }
-        await OnChanged.InvokeAsync();
-    }
+    private ElementReference titleBox;
+    private int? subtaskDraft;   // the note Add entry's Subtask opened: promoted to a subtask when its editor saves
 
     // Read when a picker opens (and kept until the next Load), not on every render while it is open.
     private IReadOnlyList<CommitInfo> CommitChoices => commitChoices ??= [.. recent.Where(c => !(item.Commits ?? []).Any(h => SameHash(h, c.Hash)))];   // the log the feed's read brought

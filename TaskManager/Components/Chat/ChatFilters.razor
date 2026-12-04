@@ -1,0 +1,60 @@
+@using TaskManager.Agents
+@implements IDisposable
+@inject ChatSession WindowChat
+@inject SettingsStore Settings
+@* #wi255 n1001: the body of the side menu's "Chat filters" section for the tracked chat pane: the event types (the column shows only bubbles of the types on) and the search box
+   (prompts and replies with the words; nothing selected in the prompts browser searches every prompt). Kept out of the prompts browser over the chat, which lists the prompts only. *@
+<div class="ov-filters" role="group" aria-label="Chat filters">
+    <div class="ov-kinds" role="group" aria-label="Event types">
+        @foreach ((string key, string label) in PromptFinder.Kinds)
+        {
+            bool on = Finder.Shown.Contains(key);
+            <button type="button" class="ov-kind ov-kind-@key @(on ? "on" : null)" aria-pressed="@(on ? "true" : "false")" @onclick="() => Kind(key)">@label</button>
+        }
+    </div>
+    <input type="search" class="ov-search" placeholder="search" aria-label="Search words in prompts and replies" value="@Finder.Words" @oninput="Search" />
+    <p class="ov-hint">@(Finder.Selected.Count == 0 ? "Nothing selected: every prompt is searched." : $"{Finder.Selected.Count} selected.")</p>
+</div>
+
+@code {
+    /// <summary>The tracked chat pane's chat (the side menu cascades it); without one, the window's chat.</summary>
+    [CascadingParameter] public ChatSession? PaneChat { get; set; }
+    private ChatSession Chat => PaneChat ?? WindowChat;
+    private PromptFinder Finder => Chat.Finder;
+    private PromptFinder? watched;
+    private string? drawnKey;
+
+    protected override void OnParametersSet()
+    {
+        ChatOverlay.Prime(Finder, Settings);
+        if (ReferenceEquals(watched, Finder)) return;
+        if (watched is not null) watched.Changed -= OnFinder;
+        (watched = Finder).Changed += OnFinder;
+    }
+
+    private void OnFinder() => _ = InvokeAsync(StateHasChanged);
+
+    /// <summary>Draws again only when what it shows changed (#wi255 1.19): a drawing gives the buttons new handlers, so a click on what was drawn before would get lost.</summary>
+    protected override bool ShouldRender()
+    {
+        string key = string.Join("|", string.Join(",", Finder.Shown.Order()), Finder.Words, Finder.Selected.Count, Chat.Id);
+        if (key == drawnKey) return false;
+        drawnKey = key;
+        return true;
+    }
+
+    private void Kind(string key)
+    {
+        if (!Finder.Shown.Remove(key)) Finder.Shown.Add(key);
+        ChatOverlay.SaveKinds(Finder, Settings);
+        Finder.Raise();
+    }
+
+    private void Search(ChangeEventArgs e)
+    {
+        Finder.Words = e.Value?.ToString() ?? "";
+        Finder.Raise();
+    }
+
+    public void Dispose() { if (watched is not null) watched.Changed -= OnFinder; }
+}

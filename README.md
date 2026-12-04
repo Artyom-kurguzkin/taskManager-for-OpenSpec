@@ -141,22 +141,20 @@ Most clients want the stdio entry. Add this to `.mcp.json` in the repository the
     "repo-tasks": {
       "type": "stdio",
       "command": "C:/path/to/TaskManager.exe",
-      "args": ["--mcp"],
-      "env": { "RTM_AGENT": "Claude" }
+      "args": ["--mcp"]
     }
   }
 }
 ```
 
-`RTM_AGENT` is the name the tools sign with. The path is specific to the machine; a `.mcp.json` that is committed can use `"${RTM_APP:-C:/path/to/TaskManager.exe}"` so each person can point `RTM_APP` at their own exe.
+Every write (`board_update`, `board_note`, `board_log`) requires `agent`, the agent's own name: there is no default, and a person's name (the git user.name, a commit author or a saved contributor) is refused. The path is specific to the machine; a `.mcp.json` that is committed can use `"${RTM_APP:-C:/path/to/TaskManager.exe}"` so each person can point `RTM_APP` at their own exe.
 
-The stdio entry tells the server which repository it was started in and which agent it speaks for, so an agent never has to pass `repo`: a call acts on the repository the client runs in, also from a git worktree.
+The stdio entry tells the server which repository it was started in, so an agent never has to pass `repo`: a call acts on the repository the client runs in, also from a git worktree.
 
 A client that only speaks HTTP connects to the app's endpoint (while it is open) with the header `Authorization: Bearer <token>`. The token is the content of `%LOCALAPPDATA%\RepoTaskManager\token`, created on first use and readable by you only. Requests without it get 401, and requests from a browser origin other than localhost get 403. Over plain HTTP every call must pass `repo` (any path inside the repository): the server serves all of them and has no default.
 
 | Environment variable | What it does |
 |---|---|
-| `RTM_AGENT` | the name the tools sign with (default `Claude`); `--agent X` and a tool's `agent` argument override it |
 | `RTM_PORT` | the port the app listens on for agents (default 7431) |
 | `RTM_HOME` | where the token, `server.json` and logs live instead of `%LOCALAPPDATA%\RepoTaskManager`, for demos and tests |
 | `RTM_APP` | not read by the app: the variable a committed `.mcp.json` can use for the exe's path (above) |

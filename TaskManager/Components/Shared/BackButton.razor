@@ -1,7 +1,17 @@
-@* The page's way back: the browser history, so it returns to wherever the page was opened from (board, list or another page). *@
+@* The page's way back: the pane's own (#wi259 n1007, Panes.Back: where the pane was before, else the board), so it returns to wherever the page was opened from in that pane
+   (board, list or another page) whatever other panes did with the window's history; the browser history only when the pane has nowhere to go. *@
+@using TaskManager.AppState
 @inject IJSRuntime Js
+@inject IServiceProvider Services
 <button class="sheet-close" aria-label="Back" data-hint="Back to the previous page (Esc)" @onclick="Back">@Ui.Icon("back")</button>
 
 @code {
-    private async Task Back() => await Js.InvokeVoidAsync("history.back");
+    /// <summary>The pane the page sits in while the window is split; null: the window's one pane.</summary>
+    [CascadingParameter] public Pane? Pane { get; set; }
+
+    private async Task Back()
+    {
+        if (Services.GetService(typeof(UiService)) is UiService { Panes: var panes } && panes.Back(Pane ?? panes.Active)) return;
+        await Js.InvokeVoidAsync("history.back");
+    }
 }

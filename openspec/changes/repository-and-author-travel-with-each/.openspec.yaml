@@ -11,6 +11,5 @@ x-rtm:
   started: 2026-11-16
   moved: 2026-11-16
   plan: DevResources/plans/universal-ui-structure-2026-11-16.md
-  tests: [{suite: KeepingCallsOnTheirOwnRepositoryTests, test: An agent writing to another repository while the board loads leaves the board on its own repository}, {suite: KeepingCallsOnTheirOwnRepositoryTests, test: 'Edits made in the app while an agent works are signed by me, not the agent'}, {suite: KeepingCallsOnTheirOwnRepositoryTests, test: An agent's call does not add its repository to my open projects}, {suite: KeepingCallsOnTheirOwnRepositoryTests, test: A reopened repository shows its new features and test results}]
-  agentBy: Claude
-  agentAt: 2026-11-16T18:49:02
+  agentBy: Claude wi254s3
+  agentAt: 2026-12-04T16:28:38

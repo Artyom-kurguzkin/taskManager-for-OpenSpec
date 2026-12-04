@@ -12,13 +12,13 @@ using TaskManager.Helpers;
 namespace TaskManager.Mcp;
 
 /// <summary>
-/// --mcp [--agent X]: the stdio entry agents start from .mcp.json, a tiny process that holds no logic. It finds the app's endpoint (server.json + /health) and
-/// relays JSON-RPC lines to POST /mcp unchanged, adding where its agent works and what it is called. It never starts anything: the app serves, in its own process.
+/// --mcp: the stdio entry agents start from .mcp.json, a tiny process that holds no logic. It finds the app's endpoint (server.json + /health) and
+/// relays JSON-RPC lines to POST /mcp unchanged, adding where its agent works (its name is every write's own required `agent` argument, #wi217). It never starts anything: the app serves, in its own process.
 /// While no app answers, initialize, ping and tools/list are answered here (so the client connects) and every other request
 /// gets an error asking the user to open the app; the next request finds the app once it is up, with no restart of the relay.
 /// stdout is protocol only: everything else goes to stderr.
 /// </summary>
-public sealed class McpShim(string home, string? repo, string? agent)
+public sealed class McpShim(string home, string? repo)
 {
     public const string AppNotRunning = "The Repo Tasks app is not running. Ask the user to open it; the board tools start with it.";
 
@@ -29,11 +29,10 @@ public sealed class McpShim(string home, string? repo, string? agent)
     /// <summary>The process entry: stdin and stdout, the working directory as the repository, RTM_HOME for the app's folder.</summary>
     public static async Task<int> RunAsync(string[] args)
     {
-        string? agent = args.SkipWhile(a => a != "--agent").Skip(1).FirstOrDefault() ?? Environment.GetEnvironmentVariable("RTM_AGENT");
         string repo = Environment.GetEnvironmentVariable("RTM_REPO") is { Length: > 0 } own ? own : Environment.CurrentDirectory;
         using StreamReader stdin = new(Console.OpenStandardInput(), Utf8);
         using StreamWriter stdout = new(Console.OpenStandardOutput(), Utf8);
-        return await new McpShim(Paths.Home, repo, agent).RunAsync(stdin, stdout);
+        return await new McpShim(Paths.Home, repo).RunAsync(stdin, stdout);
     }
 
     /// <summary>Relays lines from <paramref name="stdin"/> until it ends; answers go to <paramref name="stdout"/>.</summary>
@@ -122,7 +121,6 @@ public sealed class McpShim(string home, string? repo, string? agent)
         req.Headers.Accept.ParseAdd("application/json");
         req.Headers.Accept.ParseAdd("text/event-stream");
         req.Headers.Add("X-Rtm-Repo", Uri.EscapeDataString(repo ?? ""));   // the tools default `repo` to this; encoded, a path need not be ASCII
-        if (agent is { Length: > 0 }) req.Headers.Add("X-Rtm-Agent", Uri.EscapeDataString(agent));
 
         using HttpResponseMessage res = await Http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead);
         if (res.StatusCode == HttpStatusCode.Accepted) return;   // a notification: nothing to say back

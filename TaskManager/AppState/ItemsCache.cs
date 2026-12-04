@@ -125,6 +125,12 @@ public static partial class ItemsCache
     {
         public readonly Dictionary<string, Entry> Entries = new(StringComparer.OrdinalIgnoreCase);
         public readonly object Gate = new();
+
+        /// <summary>
+        /// The repositories whose start paints from the index database right now (under <see cref="Gate"/>), with the thread that paints: a first read of one waits for the paint instead of
+        /// overtaking it (#wi254 2.19: a slow paint lost to the 5 s timer's reconcile, which read the board in batches and rewrote the whole database).
+        /// </summary>
+        public readonly Dictionary<string, (ManualResetEventSlim Done, int Thread)> Painting = new(StringComparer.OrdinalIgnoreCase);
         public int Loads, FolderReads, Passes, Patches;
 
         /// <summary>A test seam: the look-ups made in the index of the paths the app wrote (<see cref="Touched"/>), so a test proves a pass is linear, not folders times paths.</summary>
@@ -407,6 +413,7 @@ public static partial class ItemsCache
         State s = Caches.S.Items;
         BoardRead board;
         bool landed;
+        AwaitPaint(s, OpenSpecStoreApi.RepoRoot ?? "");
         lock (s.Gate) board = Update(s, walk: true, out landed);
         RaiseCounters(s, OpenSpecStoreApi.RepoRoot ?? "");
         if (landed && Partial(OpenSpecStoreApi.RepoRoot ?? "") && Environment.TickCount64 - Interlocked.Read(ref s.PartialLanding) < 1000) landed = false;   // a first read in batches is drawn as it comes in, once a second (#wi254 2.16)
@@ -849,11 +856,37 @@ public static partial class ItemsCache
         string repoRoot = OpenSpecStoreApi.RepoRoot ?? root;
         if (IndexDb.Of(repoRoot) is not IndexDb db) return false;
         long started = System.Diagnostics.Stopwatch.GetTimestamp();
+        ManualResetEventSlim done = new(false);
         lock (s.Gate)
         {
             long generation = OpenSpecStoreApi.RepoGeneration;
             if (s.Entries.TryGetValue(repoRoot, out Entry? have) && have.Generation == generation && have.Board is not null) return false;
+            if (s.Painting.ContainsKey(repoRoot)) return false;
+            s.Painting[repoRoot] = (done, Environment.CurrentManagedThreadId);   // a first read asked meanwhile (the timer's reconcile, an agent's call) waits for this paint
         }
+        try { return PaintFrom(s, db, repoRoot, started); }
+        finally
+        {
+            lock (s.Gate) s.Painting.Remove(repoRoot);
+            done.Set();
+        }
+    }
+
+    /// <summary>A first read of <paramref name="root"/> waits (at most a minute) while its start paints from the index database on another thread: the paint goes first, the read then verifies it.</summary>
+    private static void AwaitPaint(State s, string root)
+    {
+        (ManualResetEventSlim Done, int Thread) painting;
+        lock (s.Gate)
+        {
+            if (!s.Painting.TryGetValue(root, out painting) || painting.Thread == Environment.CurrentManagedThreadId) return;
+            if (s.Entries.TryGetValue(root, out Entry? e) && e.Generation == OpenSpecStoreApi.RepoGeneration && e.Board is not null) return;
+        }
+        painting.Done.Wait(TimeSpan.FromMinutes(1));
+    }
+
+    private static bool PaintFrom(State s, IndexDb db, string repoRoot, long started)
+    {
+        Caches.S.IndexBeforePaint?.Invoke();
         if (db.Paint() is not IndexDb.Painted painted) return false;
         List<Folder> folders;
         int painted_items;

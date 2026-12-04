@@ -6,23 +6,25 @@
    A dated item is a bar from its start to its due date (one day when only one is set), coloured by the board's colour field like a
    card's band; a dashed end says it continues past the window. A group's bar spans its earliest start to its latest due date. Groups
    are the board's columns, or with rows set the rows, each holding the columns as sub-groups. Items with no dates keep their row but
-   have no bar. Both panes scroll together; the date header and the item list stay in view. *@
+   have no bar. Both panes scroll together; the date header and the item list stay in view.
+   #wi259: the timeline scrolls sideways without end (app.js rtm.rmWatch asks for more columns near an edge and says which days are in view), one
+   column per day, week, fortnight, month or year; everything on it is placed by its day (--x days from the start, --d days long, --pd pixels a day).
+   A bar's grips (its edges) and its middle drag its dates (app.js); the items column folds to a narrow rail. *@
 <div class="rm" data-sk @onclick="() => OnBackground.InvokeAsync()">
     <header class="rm-h">
+        <button type="button" class="ic rm-fold" aria-label="Items" aria-expanded="@(itemsShut ? "false" : "true")" data-hint="@(itemsShut ? "Show the items column" : "Fold the items column")" @onclick="Fold" @onclick:stopPropagation="true">@Ui.Icon("menu")</button>
         <h2 class="rm-range">@RangeLabel</h2>
         <span class="rm-spacer"></span>
-        <div class="rm-zoom" role="group" aria-label="Zoom">
-            @foreach ((string key, string label) in new[] { ("month", "Month"), ("quarter", "Quarter") })
+        <div class="rm-zoom" role="group" aria-label="Resolution">
+            @foreach ((string key, string label) in RoadmapModel.Scales)
             {
-                <button type="button" class="@(zoom == key ? "on" : "")" data-zoom="@key" aria-pressed="@(zoom == key ? "true" : "false")" @onclick="() => Zoom(key)" @onclick:stopPropagation="true">@label</button>
+                <button type="button" class="@(scale == key ? "on" : "")" data-zoom="@key" aria-pressed="@(scale == key ? "true" : "false")" @onclick="() => Zoom(key)" @onclick:stopPropagation="true">@label</button>
             }
         </div>
-        <button type="button" class="rm-today-btn" @onclick="() => Go(Today)" @onclick:stopPropagation="true">Today</button>
-        <button type="button" class="rm-prev" aria-label="Previous" @onclick="() => Go(RoadmapModel.Move(anchor, zoom, -1))" @onclick:stopPropagation="true">‹</button>
-        <button type="button" class="rm-next" aria-label="Next" @onclick="() => Go(RoadmapModel.Move(anchor, zoom, +1))" @onclick:stopPropagation="true">›</button>
+        <button type="button" class="rm-today-btn" @onclick="GoToday" @onclick:stopPropagation="true">Today</button>
     </header>
-    <div class="rm-scroll">
-        <div class="rm-grid" style="--cols:@Window.Columns; --cw:@(Cw)px">
+    <div class="rm-scroll" @ref="scroller">
+        <div class="rm-grid @(itemsShut ? "items-shut" : "")" style="--days:@Window.Days; --pd:@(Num(Window.Pd))px" data-start="@Window.Start.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)" data-days="@Window.Days" data-pd="@Num(Window.Pd)">
             <div class="rm-left">
                 <div class="rm-corner">Items</div>
                 @{ rowNo = 0; }
@@ -72,22 +74,28 @@
             <div class="rm-right">
                 <div class="rm-head">
                     <div class="rm-months">
-                        @foreach ((string label, int col, int span) in Months)
+                        @foreach ((string label, int x, int days) in Spans)
                         {
-                            <span class="rm-month" style="--col:@col; --span:@span">@label</span>
+                            <span class="rm-month" style="--x:@x; --d:@days">@label</span>
                         }
                     </div>
                     <div class="rm-ticks">
-                        @for (int c = 0; c < Window.Columns; c++)
+                        @foreach ((DateOnly day, int days) in Window.Columns())
                         {
-                            DateOnly day = Window.Start.AddDays(c * Window.Unit);
-                            <span class="rm-tick @(day.Day <= Window.Unit ? "first" : "")">@day.Day</span>
+                            (string label, bool first) = Tick(day, days);
+                            <span class="rm-tick @(first ? "first" : "")" style="--x:@Window.DayOf(day); --d:@days">@label</span>
                         }
                     </div>
                 </div>
-                @if (Today >= Window.Start && Today <= Window.End)
+                <div class="rm-lines" aria-hidden="true">
+                    @foreach ((DateOnly day, int _) in Window.Columns())
+                    {
+                        <i style="--x:@Window.DayOf(day)"></i>
+                    }
+                </div>
+                @if (Window.Holds(Today))
                 {
-                    <div class="rm-today" style="--x:@(((Today.DayNumber - Window.Start.DayNumber + 0.5) / Window.Unit).ToString("0.###", CultureInfo.InvariantCulture))" data-hint="Today"></div>
+                    <div class="rm-today" style="--x:@(Num(Window.DayOf(Today) + 0.5))" data-hint="Today"></div>
                 }
                 @foreach (RoadmapGroup g in Groups)
                 {
@@ -135,7 +143,7 @@
         <div class="rm-trow @css">
             @if (GroupBar(rows) is { } gbt)
             {
-                <div class="rm-gbar @(gbt.Bar.StartsBefore ? "from" : "") @(gbt.Bar.EndsAfter ? "to" : "") @(gbt.Bar.Span * Cw < 190 ? "short" : "")" style="--col:@gbt.Bar.Col; --span:@gbt.Bar.Span"><span class="rm-bt">@gbt.Text</span></div>
+                <div class="rm-gbar @(gbt.Bar.StartsBefore ? "from" : "") @(gbt.Bar.EndsAfter ? "to" : "") @(gbt.Bar.Days * Window.Pd < 190 ? "short" : "")" style="--x:@gbt.Bar.X; --d:@gbt.Bar.Days"><span class="rm-bt">@gbt.Text</span></div>
             }
         </div>
     };
@@ -148,9 +156,9 @@
             <div class="rm-trow">
                 @if (RoadmapModel.Bar(r.Item, Window) is { } b)
                 {
-                    <button type="button" class="rm-bar @(b.StartsBefore ? "from" : "") @(b.EndsAfter ? "to" : "") @(b.Span * Cw < 150 ? "short" : "") @ExamineOf?.Invoke(r.Root, r.Item.Id) @(SelectedOf?.Invoke(r.Root, r.Item.Id) == true ? "selected" : "")"
-                            data-id="@r.Item.Id" style="--col:@b.Col; --span:@b.Span; --band:var(@Colour(r))" data-hint="@Describe(r.Item)"
-                            @onclick="e => OnOpen.InvokeAsync((row.Root, row.Item.Id, e))"><span class="rm-bt">@r.Item.Title</span></button>
+                    <button type="button" class="rm-bar @(b.StartsBefore ? "from" : "") @(b.EndsAfter ? "to" : "") @(b.Days * Window.Pd < 150 ? "short" : "") @ExamineOf?.Invoke(r.Root, r.Item.Id) @(SelectedOf?.Invoke(r.Root, r.Item.Id) == true ? "selected" : "")"
+                            data-id="@r.Item.Id" data-root="@r.Root" data-x="@b.X" data-d="@b.Days" style="--x:@b.X; --d:@b.Days; --band:var(@Colour(r))" data-hint="@Describe(r.Item)"
+                            @onclick="e => OnOpen.InvokeAsync((row.Root, row.Item.Id, e))"><span class="rm-grip" data-edge="start"></span><span class="rm-bt">@r.Item.Title</span><span class="rm-grip" data-edge="end"></span></button>
                 }
             </div>
         }

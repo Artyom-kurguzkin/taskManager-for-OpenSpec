@@ -237,7 +237,7 @@ public static class NotesCache
                 folder = old.Folder;
                 rebound |= NotesApi.Rebind(folder, wi.Id);
             }
-            else folder = (written ? null : IndexDb.Of(root)?.RestoreNotes(dir, fingerprint, wi.Id)) ?? ReadFolder(dir, wi.Id, old.Folder);   // a note unchanged since the last read is not opened again   // the persisted index holds it with this look: nothing to read (#wi254 C8)
+            else folder = (written ? null : IndexDb.Of(root)?.RestoreNotes(dir, fingerprint, wi.Id)) ?? ReadFolder(dir, wi.Id, old.Folder, IndexDb.Of(root)?.KnownNotes(dir));   // a note unchanged since the last read is not opened again   // the persisted index holds it with this look: nothing to read (#wi254 C8)
             if (wi.Archived) folder = NotesApi.Thin(folder);   // #wi254 2.18: an archived item's notes are not held, only their numbers (read from the database when asked)
             now[folder.Dir ?? dir] = (fingerprint, folder);   // the folder's own path string as the key: one string per folder (#wi254 2.18)
             folders.Add(folder);
@@ -292,12 +292,12 @@ public static class NotesCache
         if (s.Published.TryGetValue(root, out Published? p)) s.Published[root] = p with { Version = -1 };
     }
     /// <summary>A notes folder read from disk, said at Debug (RTM_LOG=Debug) so a run log shows which folders a change reads.</summary>
-    private static NotesFolderRead ReadFolder(string dir, int workItemId, NotesFolderRead? before = null)
+    private static NotesFolderRead ReadFolder(string dir, int workItemId, NotesFolderRead? before = null, Func<string, (SavedNote Saved, long Hash)?>? known = null)
     {
         AppLog.Logger(nameof(NotesCache)).LogDebug("notes folder read {Folder} (#wi{Id})", dir, workItemId);
         Caches.S.Notes.Reading?.Invoke(dir);
         Interlocked.Increment(ref Caches.S.Notes.FolderReads);
-        return NotesApi.ReadFolder(dir, workItemId, before);
+        return NotesApi.ReadFolder(dir, workItemId, before, known);   // #wi254 2.19: a note the index database holds with the same content hash is not parsed
     }
 
     private static void Listed(State s, string dir)
@@ -363,7 +363,7 @@ public static class NotesCache
 
     /// <summary>A notes folder read whole, not kept: from the persisted index when it holds this look, else from the files.</summary>
     private static NotesFolderRead Whole(string root, string notesDir, long fingerprint, int workItemId) =>
-        IndexDb.Of(root)?.RestoreNotes(notesDir, fingerprint, workItemId) ?? ReadFolder(notesDir, workItemId);
+        IndexDb.Of(root)?.RestoreNotes(notesDir, fingerprint, workItemId) ?? ReadFolder(notesDir, workItemId, known: IndexDb.Of(root)?.KnownNotes(notesDir));
 
     /// <summary>
     /// An archived item's notes (#wi254 2.18: not held by the index): its folder is listed (no file opened) and its notes come from the persisted index when it holds that look, else from the files,

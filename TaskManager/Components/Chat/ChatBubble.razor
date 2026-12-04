@@ -5,38 +5,25 @@
 @inject IJSRuntime Js
 @inject IServiceProvider Services
 @* One part of a turn as a bubble (#wi247 C4, plan 2.2). Its kind is said in words on its first line, the colour only repeats it: board events blue (made an item), yellow (a note),
-   red (a decision) or grey (any other board change); tool calls and permissions purple; the plan neutral; a reply is plain text. A left click (or Enter) on an event opens its menu,
-   "Open within work item's feed"; on a reply, "Turn into note", "Turn into decision" (C7, plan 2.4: on the active pane's item, else the examined one, else the chat's last-touched one,
-   else the item picker asks) and "Copy". A reply made into a note shows "→ #nN". *@
+   red (a decision) or grey (any other board change); tool calls and permissions purple; the plan neutral; a reply is plain text. A double-click (or Enter, Space) on an event opens its
+   menu, "Open within work item's feed"; on a reply or a tool call, "Turn into note", "Turn into decision" (C7, plan 2.4: on the active pane's item, else the examined one, else the chat's
+   last-touched one, else the item picker asks), "New chat from this" (#wi255 n990: a new chat, the entry's text in its message box) and "Copy". A plain click opens nothing (#wi255 n988),
+   so a click or a drag selects text. A reply made into a note shows "→ #nN". Every bubble says its day and time (#wi255 n991); a tool call shows its command and output as code. *@
 @switch (Part)
 {
     case ReplyPart reply:
         <div class="bubble-wrap">
             @if (reply.Text.Length > 0)
             {
-                <Menu @ref="menu" Label="Reply" Class="bubble-menu" IgnoreModifiedClick>
+                <Menu @ref="menu" Label="Reply" Class="bubble-menu" DoubleClick>
                     <Activator>
-                        <div @ref="bubble" class="bubble reply desc" tabindex="0" aria-haspopup="menu" data-reply="@reply.Index" @onclick="Click" @onclick:stopPropagation @onkeydown="Key">@Ui.Markdown(reply.Text, Root)</div>
+                        <div class="bubble reply desc" tabindex="0" aria-haspopup="menu" data-reply="@reply.Index" @onkeydown="Key">@When(reply)@Ui.Markdown(reply.Text, Root)</div>
                     </Activator>
-                    <Items>
-                        @if (Chat is not null && Live)
-                        {
-                            <MenuItem OnClick="() => TurnIntoNote(reply, false)">Turn into note</MenuItem>
-                            <MenuItem OnClick="() => TurnIntoNote(reply, true)">Turn into decision</MenuItem>
-                        }
-                        <MenuItem OnClick="() => Copy(reply.Text)">Copy</MenuItem>
-                    </Items>
+                    <Items>@EntryItems(reply, reply.Text)</Items>
                 </Menu>
                 @if (reply.Note is int noted)
                 {
                     <a class="wl bubble-note" href="note/@noted" data-hint="@($"This reply is note #n{noted}")">→ #n@(noted)</a>
-                }
-                @if (picking is { } pick)
-                {   @* no item to put it on: the item picker asks, as the worklog's pickers do *@
-                    <PickerMenu TItem="WorkItem" Label="Put the note on a work item" ButtonText="" ButtonClass="bubble-pick" Placeholder="Filter work items…" OpenAtOnce
-                                Items="OpenItems" Text="@(w => [$"#wi{w.Id}", w.Title, w.Status])" OnPick="w => Write(pick.Reply, w.Id, pick.Decision)" OnClosed="() => picking = null">
-                        <ItemTemplate Context="w"><span class="mono">#wi@(w.Id)</span> @w.Title <span class="muted">· @w.Status</span></ItemTemplate>
-                    </PickerMenu>
                 }
             }
             @if (reply.Thought.Length > 0)
@@ -46,10 +33,10 @@
         </div>
         break;
     case EventPart ev:
-        <Menu @ref="menu" Label="@($"Event on #wi{ev.Item}")" Class="bubble-menu" IgnoreModifiedClick>
+        <Menu @ref="menu" Label="@($"Event on #wi{ev.Item}")" Class="bubble-menu" DoubleClick>
             <Activator>
-                <div @ref="bubble" class="bubble ev ev-@ev.Bubble @(ev.NotSynced ? "not-synced" : null)" tabindex="0" aria-haspopup="menu" data-event="@ev.EventId" @onclick="Click" @onclick:stopPropagation @onkeydown="Key">
-                    <div class="bubble-kind">event: @EventLabel(ev)@(ev.NotSynced ? " (not on this computer yet)" : null)</div>
+                <div class="bubble ev ev-@ev.Bubble @(ev.NotSynced ? "not-synced" : null)" tabindex="0" aria-haspopup="menu" data-event="@ev.EventId" @onkeydown="Key">
+                    <div class="bubble-kind">@When(ev)event: @EventLabel(ev)@(ev.NotSynced ? " (not on this computer yet)" : null)</div>
                     <div class="bubble-text">@(ev.Note is int note ? SayOfNote(ev.Say, note) : ev.Bubble == EventPart.Created ? ev.Say : $"{ev.Kind.Replace('-', ' ')}: {ev.Say.Replace(" -> ", " → ")}")</div>
                 </div>
             </Activator>
@@ -59,25 +46,34 @@
         </Menu>
         break;
     case ToolPart tool:
-        <div class="bubble tool" tabindex="0" role="group" aria-label="@($"Tool call: {tool.Title ?? tool.Kind ?? "tool"}, {tool.Status ?? "pending"}")">
-            <div class="bubble-kind">event: edited a file or used a tool</div>
-            <div class="bubble-text"><span class="tool-title">@(tool.Title ?? tool.Kind ?? "A tool")</span> <span class="tool-status">@(tool.Status ?? "pending")</span></div>
-            @if (tool.Paths.Count > 0)
-            {
-                <ul class="tool-paths">@foreach (string path in tool.Paths) { <li class="mono">@path</li> }</ul>
-            }
-            @foreach (ToolDiff diff in tool.Diffs)
-            {
-                <details class="tool-diff">
-                    <summary>Diff of @System.IO.Path.GetFileName(diff.Path)</summary>
-                    <pre class="mono">@DiffText(diff)</pre>
-                </details>
-            }
-        </div>
+        <Menu @ref="menu" Label="Tool call" Class="bubble-menu" DoubleClick>
+            <Activator>
+                <div class="bubble tool" tabindex="0" aria-haspopup="menu" aria-label="@($"Tool call: {ToolName(tool)}, {tool.Title ?? "no command"}, {tool.Status ?? "pending"}")" @onkeydown="Key">
+                    <div class="bubble-kind">@When(tool)tool: @ToolName(tool) <span class="tool-status">@(tool.Status ?? "pending")</span></div>
+                    <pre class="tool-cmd mono">@(tool.Title ?? tool.Kind ?? "A tool")</pre>
+                    @if (tool.Output is { Length: > 0 } output)
+                    {
+                        <pre class="tool-out mono" aria-label="Output">@output</pre>
+                    }
+                    @if (tool.Paths.Count > 0)
+                    {
+                        <ul class="tool-paths">@foreach (string path in tool.Paths) { <li class="mono">@path</li> }</ul>
+                    }
+                    @foreach (ToolDiff diff in tool.Diffs)
+                    {
+                        <details class="tool-diff">
+                            <summary>Diff of @System.IO.Path.GetFileName(diff.Path)</summary>
+                            <pre class="mono">@DiffText(diff)</pre>
+                        </details>
+                    }
+                </div>
+            </Activator>
+            <Items>@EntryItems(new ReplyPart(ToolText(tool)), ToolText(tool))</Items>
+        </Menu>
         break;
     case PlanPart plan:
         <div class="bubble plan" tabindex="0" role="group" aria-label="The agent's plan">
-            <div class="bubble-kind">plan</div>
+            <div class="bubble-kind">@When(plan)plan</div>
             <ol class="plan-list">
                 @foreach (PlanEntry entry in plan.Entries)
                 {
@@ -88,7 +84,7 @@
         break;
     case PermissionPart ask:
         <div class="bubble perm @(ask.Waiting ? "waiting" : null)" role="group" aria-label="Permission request">
-            <div class="bubble-kind">permission</div>
+            <div class="bubble-kind">@When(ask)permission</div>
             <div class="bubble-text">The agent asks to: @(ask.Title ?? "use a tool")</div>
             @if (ask.Waiting)
             {
@@ -106,6 +102,13 @@
             }
         </div>
         break;
+}
+@if (picking is { } pick)
+{   @* no item to put it on: the item picker asks, as the worklog's pickers do *@
+    <PickerMenu TItem="WorkItem" Label="Put the note on a work item" ButtonText="" ButtonClass="bubble-pick" Placeholder="Filter work items…" OpenAtOnce
+                Items="OpenItems" Text="@(w => [$"#wi{w.Id}", w.Title, w.Status])" OnPick="w => Write(pick.Reply, w.Id, pick.Decision)" OnClosed="() => picking = null">
+        <ItemTemplate Context="w"><span class="mono">#wi@(w.Id)</span> @w.Title <span class="muted">· @w.Status</span></ItemTemplate>
+    </PickerMenu>
 }
 
 @code {
@@ -185,21 +188,43 @@
         }
     }
 
-    private ElementReference bubble;
-
     /// <summary>
-    /// A click on a reply or event opens its menu, except one that ends a text selection (a drag, a double or triple click; chat.js waits for the second click of a double click),
-    /// a click on a link (it follows the link) and a Shift / Ctrl / ⌘-click. The bubble takes the click itself (the menu's own toggle never sees it), so every other menu in the app stays as it is.
+    /// The menu of a reply or a tool call (#wi255 n990): Turn into note / decision on the live chat (a tool call's note is its command and output, with no link back on the bubble),
+    /// New chat from this, Copy. <paramref name="note"/> is what a note is made of.
     /// </summary>
-    private async Task Click(MouseEventArgs e)
+    private RenderFragment EntryItems(ReplyPart note, string text) => __builder =>
     {
-        if (e.Detail > 1 || e.ShiftKey || e.CtrlKey || e.MetaKey) return;
-        try { if (await Js.InvokeAsync<bool>("rtmChat.ignoresClick", bubble)) return; }
-        catch (Exception ex) when (ex is JSException or InvalidOperationException) { }
-        menu?.Open();
+        @if (Chat is not null && Live)
+        {
+            <MenuItem OnClick="() => TurnIntoNote(note, false)">Turn into note</MenuItem>
+            <MenuItem OnClick="() => TurnIntoNote(note, true)">Turn into decision</MenuItem>
+        }
+        @if (Chat is not null)
+        {
+            <MenuItem OnClick="() => NewChatFrom(text)">New chat from this</MenuItem>
+        }
+        <MenuItem OnClick="() => Copy(text)">Copy</MenuItem>
+    };
+
+    /// <summary>#wi255 n990: New chat (asking first while a turn runs, as the overlay's does), its message box holding the entry's text, not sent.</summary>
+    private async Task NewChatFrom(string text)
+    {
+        if (Chat is { } chat && await ChatOverlay.StartNewChat(chat, Popups)) chat.Seed(text);
     }
 
-    /// <summary>Enter or Space on a bubble opens its menu, as a click does.</summary>
+    /// <summary>#wi255 n991: the entry's day and time, as the feed and the strip say it ("Fri 14:58").</summary>
+    private static RenderFragment When(ChatPart part) => __builder =>
+    {
+        <time class="bubble-when" datetime="@part.At.ToString("s", System.Globalization.CultureInfo.InvariantCulture)">@PromptFinder.When(part.At)</time>
+    };
+
+    /// <summary>Which tool: the agent's name for it (Bash, Edit), else its kind (execute, edit), else "tool".</summary>
+    private static string ToolName(ToolPart t) => t.Tool ?? t.Kind ?? "tool";
+
+    /// <summary>A tool call as text (Copy, a note, a new chat): its command, then its output.</summary>
+    private static string ToolText(ToolPart t) => t.Output is { Length: > 0 } output ? $"{t.Title ?? ToolName(t)}\n\n{output}" : t.Title ?? ToolName(t);
+
+    /// <summary>Enter or Space on a bubble opens its menu, as a double-click does.</summary>
     private void Key(KeyboardEventArgs e)
     {
         if (e.Key is "Enter" or " ") menu?.Open();
@@ -228,8 +253,8 @@
         try
         {
             await Js.InvokeVoidAsync("navigator.clipboard.writeText", text);
-            Popups.Toast("Copied the reply", ToastKind.Info);
+            Popups.Toast("Copied", ToastKind.Info);
         }
-        catch (Exception e) when (e is JSException or JSDisconnectedException or InvalidOperationException) { Popups.Toast("The reply could not be copied", ToastKind.Warning); }
+        catch (Exception e) when (e is JSException or JSDisconnectedException or InvalidOperationException) { Popups.Toast("It could not be copied", ToastKind.Warning); }
     }
 }

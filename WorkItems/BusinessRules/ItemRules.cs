@@ -77,10 +77,6 @@ internal static partial class ItemRules
         item.Status != "In Progress" && !item.Archived
         && (item.DependsOn ?? []).All(d => Queries.Get(d) is not { } dep || WorkItemsApi.IsResolved(dep));
 
-    /// <summary>Starting work adds the one who starts to the contributors: the list to write (null: leave it), from the list given or the item's own.</summary>
-    internal static IReadOnlyList<string>? ContributorsAfter(WorkItem item, IEnumerable<string>? given, string? status, string who) =>
-        given is null && status != "In Progress" ? null : [.. given ?? item.Contributors, .. status == "In Progress" ? [who] : Array.Empty<string>()];
-
     internal static IReadOnlyList<DeltaSpecFile> DeltaSpecs(WorkItem item, bool withText)
     {
         string specs = Path.Combine(item.Path, "specs");

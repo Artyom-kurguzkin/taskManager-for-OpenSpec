@@ -21,8 +21,14 @@ public static class NotesApi
         NotesModule.ForItem = forWorkItem;
     }
 
-    /// <summary>One change's notes/ folder read from disk now (nothing is kept).</summary>
-    public static NotesFolderRead ReadFolder(string notesDir, int workItemId, NotesFolderRead? before = null) => Queries.ReadFolder(notesDir, workItemId, before);
+    /// <summary>
+    /// One change's notes/ folder read from disk now (nothing is kept). <paramref name="known"/> (by file name): what the host's persisted index holds of a note with its content hash; a note whose
+    /// look moved and whose text hashes the same is taken from it, not parsed (#wi254 2.19: a checkout).
+    /// </summary>
+    public static NotesFolderRead ReadFolder(string notesDir, int workItemId, NotesFolderRead? before = null, Func<string, (SavedNote Saved, long Hash)?>? known = null) => Queries.ReadFolder(notesDir, workItemId, before, known);
+
+    /// <summary>The content hash of the note file at <paramref name="path"/> as it is now: what the host's persisted index keeps of each note (#wi254 2.19).</summary>
+    public static long HashOf(string path) => Queries.HashOf(path);
 
     /// <summary>
     /// Hands the module the host's reader of a note's body (#wi254 C8b: notes hold headers only): it answers from the persisted index or the bodies read last, or null to have the file read.
@@ -35,9 +41,9 @@ public static class NotesApi
 
     /// <summary>
     /// One change's notes/ folder read from disk for the host's persisted index, a file at a time (#wi254 C8b: file to row, nothing kept): for each note file, what the index keeps of it, the note's
-    /// header and its body, handed to <paramref name="row"/> and let go. Returns how many files were read.
+    /// header, its body and its content hash (<see cref="HashOf"/>), handed to <paramref name="row"/> and let go. Returns how many files were read.
     /// </summary>
-    public static int Stream(string notesDir, int workItemId, Action<SavedNote, Note, string> row, Func<string, bool>? only = null) => Queries.Stream(notesDir, workItemId, row, only);
+    public static int Stream(string notesDir, int workItemId, Action<SavedNote, Note, string, long> row, Func<string, bool>? only = null) => Queries.Stream(notesDir, workItemId, row, only);
 
     /// <summary>A folder read made again from what the persisted index kept (<see cref="Saved"/>), with no file opened: the same notes, owned by <paramref name="workItemId"/>.</summary>
     public static NotesFolderRead Restore(IReadOnlyList<SavedNote> saved, int workItemId) => Queries.Restore(saved, workItemId);
@@ -105,6 +111,10 @@ public static class NotesApi
     /// </summary>
     public static (bool Success, string Message, string Number) ConvertToSubtask(int id) => Conversions.ConvertToSubtask(id);
     /// <summary>
+    /// What Add entry's Subtask saves (#wi215 n995): the note's text and title as <see cref="SaveEdit"/> writes them, then the note promoted to a subtask from that text, in one command.
+    /// </summary>
+    public static (bool Success, string Message, string Number) SaveAsSubtask(int id, string? body, string? title) => Conversions.SaveAsSubtask(id, body, title);
+    /// <summary>
     /// Makes a note (a decision for <see cref="NoteKinds.Decision"/>) of the work item's subtask: titled with its text, dated now, by <paramref name="by"/>;
     /// the subtask stays, and a <c>converted</c> event is recorded. Id is the new note's.
     /// </summary>
@@ -170,6 +180,15 @@ public static class NotesApi
     /// it moved with it). Nothing is git-ignored and git is not run: the files are moved as plain files.
     /// </summary>
     public static AttachmentsMoveResult MovePlans(string repoRoot, string fromDir, string toDir) => AttachmentsFolder.Move(repoRoot, fromDir, toDir, plans: true);
+
+    /// <summary>#wi260: every attachment the work item names, in order: each note's attachments entries (files or http(s) links) with the note's id, then the description's links into the attachments folder's wi&lt;item&gt;/ (note null).</summary>
+    public static IReadOnlyList<(string Entry, int? Note)> AttachmentsOf(string repoRoot, int workItemId) => ItemAttachments.Of(repoRoot, workItemId);
+
+    /// <summary>
+    /// #wi260: the file of one of the item's attachments, for serving it: <paramref name="path"/> (repository-relative, absolute, or a file name the item's attachments name once) must be named by
+    /// the item (<see cref="AttachmentsOf"/>) and lie inside &lt;attachments folder&gt;/wi&lt;item&gt;/ with no link on the way; anything else is refused with the item's attachments listed.
+    /// </summary>
+    public static AttachmentFile ResolveAttachment(string repoRoot, int workItemId, string path) => ItemAttachments.Resolve(repoRoot, workItemId, path);
 
     /// <summary>Stores pasted data (e.g. a clipboard image) exactly like <see cref="AttachFile"/>.</summary>
     public static (bool Success, string Message) AttachBytes(int id, string fileName, byte[] bytes) => Commands.AttachBytes(id, fileName, bytes);

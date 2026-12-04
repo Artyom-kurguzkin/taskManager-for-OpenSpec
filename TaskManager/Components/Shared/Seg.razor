@@ -1,5 +1,5 @@
 @* Segmented control: real radio inputs (keyboard + screen readers), styled as pills. *@
-<div class="seg" role="radiogroup">
+<div class="seg" role="radiogroup" data-ctrl-tab="@(CtrlTab ? "" : null)">
     @foreach ((string value, string label) in Options)
     {
         <label class="seg-o @(value == Value ? "is-sel" : "hov")" data-sk>
@@ -16,4 +16,6 @@
     [Parameter] public string Value { get; set; } = "";
     [Parameter] public EventCallback<string> ValueChanged { get; set; }
     [Parameter] public IReadOnlyDictionary<string, int>? Counts { get; set; }
+    /// <summary>The page's tabs: Ctrl+Tab / Ctrl+Shift+Tab pick the next / previous option, wrapping (app.js, data-ctrl-tab; #wi215 1.11).</summary>
+    [Parameter] public bool CtrlTab { get; set; }
 }

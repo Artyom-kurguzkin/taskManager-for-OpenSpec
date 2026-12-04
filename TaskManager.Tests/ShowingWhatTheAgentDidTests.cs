@@ -102,7 +102,7 @@ public sealed class ShowingWhatTheAgentDidTests : IDisposable
         IRenderedComponent<ChatStream> column = Column(ctx, chat, repo.Path);
 
         IElement tool = Assert.Single(column.FindAll(".bubble.tool"));   // the three board calls show as their events, not as tool bubbles
-        Assert.Contains("event: edited a file or used a tool", tool.TextContent);
+        Assert.Contains("tool: edit", tool.TextContent);
         Assert.Contains(FakeAcpAgent.All.EditTitle, tool.TextContent);
         Assert.Contains("completed", tool.TextContent);
         Assert.Contains(Path.Combine(repo.Path, "README.md"), tool.TextContent);   // a host path
@@ -162,8 +162,8 @@ public sealed class ShowingWhatTheAgentDidTests : IDisposable
         EventPart decision = turn.Parts.OfType<EventPart>().Single(e => e.Bubble == EventPart.Decision);
         EventPart subtask = turn.Parts.OfType<EventPart>().Single(e => e.Bubble == EventPart.Board);
 
-        // a left click on the decision bubble opens its menu; its one entry opens the item at the entry
-        await column.InvokeAsync(() => column.Find(".bubble.ev-decision").Click());
+        // a double-click on the decision bubble opens its menu; its one entry opens the item at the entry
+        await column.InvokeAsync(() => column.Find(".bubble.ev-decision").DoubleClick());
         IElement open = Assert.Single(column.FindAll("[role=menu] [role=menuitem]"));
         Assert.Equal("Open within work item's feed", open.TextContent.Trim());
         await column.InvokeAsync(() => open.Click());
@@ -176,44 +176,120 @@ public sealed class ShowingWhatTheAgentDidTests : IDisposable
         Assert.Single(feed.FindAll(".wk-e.flash"));
 
         // a JSON event's own row: by its id, while the item is already open
-        await column.InvokeAsync(() => column.Find(".bubble.ev-board").Click());
+        await column.InvokeAsync(() => column.Find(".bubble.ev-board").DoubleClick());
         await column.InvokeAsync(() => column.Find("[role=menu] [role=menuitem]").Click());
         feed.WaitForAssertion(() => Assert.Contains("flash", feed.Find($".wk-e[data-event='{subtask.EventId}']").ClassList));
         Assert.Single(feed.FindAll(".wk-e.flash"));
         feed.WaitForAssertion(() => Assert.Equal($".wk-e[data-event='{subtask.EventId}']", ctx.JSInterop.Invocations["rtm.scrollToDay"].Last().Arguments[0]));
     }
 
-    [Fact(DisplayName = "A click that ends a text selection does not open a bubble's menu; a plain click, Enter and Space do")]
-    public async Task SelectingTextDoesNotOpenTheMenu()
+    [Fact(DisplayName = "A plain click does not open a bubble's menu; a double-click, Enter and Space do, on replies, events and tool calls")]
+    public async Task OnlyADoubleClickOpensTheMenu()
     {
-        int item = repo.CreateItem("Demo item for the selection");
+        int item = repo.CreateItem("Demo item for the double-click");
         await using FakeAcpAgent agent = new("all") { BoardItem = item };
         await using ChatSession chat = new(agent, new BoardBridge());
         await ChatTurns.AnsweredAsync(chat, Prompt, repo.Path, Wait);
-        await using BunitContext ctx = NewContext(workspace: true);
-        bool selecting = true;   // what chat.js says about the click just made: it ended a selection (or hit a link, or began a double click)
-        ctx.JSInterop.Setup<bool>("rtmChat.ignoresClick", _ => true).SetResult(selecting);
+        await using BunitContext ctx = NewContext();
+        ctx.Services.AddSingleton(chat);
+        Assert.True(ctx.Services.GetRequiredService<Workspace>().Open(repo.Path).Success);
         IRenderedComponent<ChatStream> column = Column(ctx, chat, repo.Path);
         void Opened(bool menu) { Assert.Equal(menu, column.FindAll(".menu-backdrop").Count == 1); Assert.Equal(menu, column.FindAll("[role=menu]").Count == 1); }
+        string[] Entries() => [.. column.FindAll("[role=menu] [role=menuitem]").Select(i => i.TextContent.Trim())];
 
-        await column.InvokeAsync(() => column.Find(".bubble.ev-decision").Click());
-        Opened(false);   // a selection: no menu, so no backdrop to swallow the next click
-        await column.InvokeAsync(() => column.Find(".bubble.ev-decision").Click(new MouseEventArgs { Detail = 2 }));
-        await column.InvokeAsync(() => column.Find(".bubble.ev-decision").Click(new MouseEventArgs { ShiftKey = true }));
-        Opened(false);   // a double click, and a Shift-click, are not the menu's click either
+        foreach (string bubble in new[] { ".bubble.ev-decision", ".bubble.reply", ".bubble.tool" })
+        {
+            await column.InvokeAsync(() => column.Find(bubble).Click());
+            Opened(false);   // a plain click (or the first click of a double-click, or one that ends a selection) opens nothing
+            await column.InvokeAsync(() => column.Find(bubble).Click(new MouseEventArgs { Detail = 2 }));
+            Opened(false);
+            await column.InvokeAsync(() => column.Find(bubble).DoubleClick());
+            Opened(true);    // the double-click does, at once
+            if (bubble != ".bubble.ev-decision") Assert.Equal(["Turn into note", "Turn into decision", "New chat from this", "Copy"], Entries());
+            await column.InvokeAsync(() => column.Find(".menu-backdrop").Click());
+            Opened(false);
 
-        await column.InvokeAsync(() => column.Find(".bubble.ev-decision").KeyDown(new KeyboardEventArgs { Key = "Enter" }));
-        Opened(true);    // the keyboard still opens it
-        await column.InvokeAsync(() => column.Find(".menu-backdrop").Click());
-        Opened(false);
-        await column.InvokeAsync(() => column.Find(".bubble.ev-decision").KeyDown(new KeyboardEventArgs { Key = " " }));
-        Opened(true);
-        await column.InvokeAsync(() => column.Find(".menu-backdrop").Click());
+            await column.InvokeAsync(() => column.Find(bubble).KeyDown(new KeyboardEventArgs { Key = "Enter" }));
+            Opened(true);    // the keyboard opens it too
+            await column.InvokeAsync(() => column.Find(".menu-backdrop").Click());
+            await column.InvokeAsync(() => column.Find(bubble).KeyDown(new KeyboardEventArgs { Key = " " }));
+            Opened(true);
+            await column.InvokeAsync(() => column.Find(".menu-backdrop").Click());
+            Opened(false);
+        }
+        Assert.Empty(ctx.JSInterop.Invocations.Where(i => i.Identifier == "rtmChat.ignoresClick"));   // nothing waits for a second click
+    }
 
-        // a plain click (chat.js: no selection, no link) opens it
-        ctx.JSInterop.Setup<bool>("rtmChat.ignoresClick", _ => true).SetResult(false);
-        await column.InvokeAsync(() => column.Find(".bubble.ev-decision").Click());
-        column.WaitForAssertion(() => Opened(true), Wait);
+    [Fact(DisplayName = "New chat from this starts a new chat with the entry's text in the message box")]
+    public async Task NewChatFromThis()
+    {
+        await using FakeAcpAgent agent = new("reply");
+        ChatStore store = new(new BoardStorageSettings(Path.Combine(Path.GetTempPath(), "rtm-c4-data-" + Guid.NewGuid().ToString("N")[..8]), StorageProviders.Builtin)) { Secrets = () => [] };
+        await using ChatSession chat = new(agent, store: store);
+        await chat.SendAsync("say something", repo.Path).WaitAsync(Wait);
+        string reply = chat.Turns[0].Reply;
+        Assert.NotEmpty(reply);
+        await using BunitContext ctx = NewContext();
+        ctx.Services.AddSingleton(chat);
+        ctx.Services.AddSingleton(store);
+        Assert.True(ctx.Services.GetRequiredService<Workspace>().Open(repo.Path).Success);
+        IRenderedComponent<ChatPanel> panel = ctx.Render<ChatPanel>();
+
+        await panel.InvokeAsync(() => panel.Find(".chat-turns .bubble.reply").DoubleClick());
+        await panel.InvokeAsync(() => panel.FindAll(".chat-turns [role=menu] [role=menuitem]").Single(i => i.TextContent.Trim() == "New chat from this").Click());
+
+        panel.WaitForAssertion(() => Assert.Empty(chat.Turns), Wait);   // a new chat, as New chat starts one (nothing running: no question)
+        panel.WaitForAssertion(() => Assert.Equal(reply, panel.Find("textarea.chat-input").GetAttribute("value")), Wait);   // seeded, not sent
+        Assert.Empty(panel.FindAll(".chat-turns .chat-turn"));
+    }
+
+    [Fact(DisplayName = "A tool call shows which tool on its title line, its command and its output as code, long lines wrapped")]
+    public async Task ToolCallIsCode()
+    {
+        int item = repo.CreateItem("Demo item for a tool's code");
+        await using FakeAcpAgent agent = new("all") { BoardItem = item };
+        await using ChatSession chat = new(agent, new BoardBridge());
+        await ChatTurns.AnsweredAsync(chat, Prompt, repo.Path, Wait);
+        await using BunitContext ctx = NewContext();
+
+        IRenderedComponent<ChatStream> column = Column(ctx, chat, repo.Path);
+
+        IElement tool = Assert.Single(column.FindAll(".bubble.tool"));
+        IElement head = tool.QuerySelector(".bubble-kind")!;
+        Assert.Contains("tool: edit", head.TextContent);   // which tool (its name, else its kind), after its time
+        Assert.Contains("completed", head.TextContent);
+        Assert.Equal(FakeAcpAgent.All.EditTitle, tool.QuerySelector("pre.tool-cmd")!.TextContent);   // the command, apart from
+        Assert.Equal(FakeAcpAgent.All.EditOutput, tool.QuerySelector("pre.tool-out")!.TextContent);   // its output
+        string css = ChatCss();
+        foreach (string block in new[] { "tool-cmd", "tool-out" })
+            Assert.Matches(@"\." + block + @"[^{]*\{[^}]*white-space:\s*pre-wrap", css);   // monospace blocks whose long lines wrap
+    }
+
+    [Fact(DisplayName = "Every chat entry shows its day and time")]
+    public async Task EntriesShowTheirTime()
+    {
+        int item = repo.CreateItem("Demo item for the times");
+        await using FakeAcpAgent agent = new("all") { BoardItem = item };
+        await using ChatSession chat = new(agent, new BoardBridge());
+        ChatSession.Turn turn = await ChatTurns.AnsweredAsync(chat, Prompt, repo.Path, Wait);
+        await using BunitContext ctx = NewContext();
+
+        IRenderedComponent<ChatStream> column = Column(ctx, chat, repo.Path);
+
+        Assert.Equal(PromptFinder.When(turn.At), column.Find(".chat-turn > time.chat-when").TextContent);   // the prompt, "Fri 14:58" as the feed and the strip say it
+        IReadOnlyList<IElement> bubbles = column.FindAll(".chat-turn .bubble");
+        Assert.Equal(turn.Parts.Count, bubbles.Count);
+        Assert.Equal(turn.Parts.Select(p => PromptFinder.When(p.At)), bubbles.Select(b => b.QuerySelector("time.bubble-when")?.TextContent));   // each reply, event, tool call, plan and question
+        Assert.All(bubbles, b => Assert.Matches(@"^[A-Z][a-z]{2} \d\d:\d\d$", b.QuerySelector("time.bubble-when")!.TextContent));
+
+    }
+
+    private static string ChatCss()
+    {
+        string? dir = AppContext.BaseDirectory;
+        while (dir is not null && !File.Exists(Path.Combine(dir, "TaskManager", "wwwroot", "css", "chat.css"))) dir = Path.GetDirectoryName(dir);
+        Assert.NotNull(dir);
+        return File.ReadAllText(Path.Combine(dir!, "TaskManager", "wwwroot", "css", "chat.css"));
     }
 
     [Fact(DisplayName = "An open project's empty chat says to type a message, until the first one is sent")]
@@ -305,9 +381,9 @@ public sealed class ShowingWhatTheAgentDidTests : IDisposable
         Assert.Single(agent.Received, m => (string?)m["method"] == "session/new");   // one session throughout
         Assert.Equal(repo.Path, chat.Project);
 
-        // New chat (the overlay): the chat ends and stays in its project's list; the new, empty one is on the project chosen now
-        await again.InvokeAsync(() => again.Find(".prompt-strip .strip-open").Click());
-        await again.InvokeAsync(() => again.Find(".chat-overlay button.ov-new").Click());
+        // New chat (the side menu's Chats section): the chat ends and stays in its project's list; the new, empty one is on the project chosen now
+        IRenderedComponent<ChatList> chats = ctx.Render<ChatList>();
+        await again.InvokeAsync(() => chats.Find("button.ov-new").Click());
         again.WaitForAssertion(() => { Assert.Empty(chat.Turns); Assert.Equal(other.Path, chat.Project); }, Wait);
         again.WaitForAssertion(() => Assert.Equal(Path.GetFileName(other.Path), again.Find(".chat-project").TextContent.Trim()), Wait);
         Assert.Equal(kept.Id, Assert.Single(store.List(repo.Path)).Id);
@@ -329,8 +405,8 @@ public sealed class ShowingWhatTheAgentDidTests : IDisposable
         await agent.PermissionAsked.Task.WaitAsync(Wait);
 
         // New chat while it runs: the question comes first; Cancel leaves the turn running and the chat as it was
-        await panel.InvokeAsync(() => panel.Find(".prompt-strip .strip-open").Click());
-        Task asked = panel.InvokeAsync(() => panel.Find(".chat-overlay button.ov-new").ClickAsync(new MouseEventArgs()));
+        IRenderedComponent<ChatList> chats = ctx.Render<ChatList>();
+        Task asked = panel.InvokeAsync(() => chats.Find("button.ov-new").ClickAsync(new MouseEventArgs()));
         panel.WaitForAssertion(() => Assert.NotNull(ui.Dialog), Wait);
         Assert.Equal("A turn is still running. Start a new chat anyway? The running turn is cancelled and kept in this chat.", ui.Dialog!.Text);
         ui.Close(null);
@@ -338,10 +414,9 @@ public sealed class ShowingWhatTheAgentDidTests : IDisposable
         Assert.True(chat.Running);
         Assert.Single(chat.Turns);
         Assert.DoesNotContain(agent.Received, m => (string?)m["method"] == "session/cancel");
-        Assert.NotEmpty(panel.FindAll(".chat-overlay"));   // the overlay is still open too
 
         // OK: the turn is cancelled (kept in the chat's file) and the new chat starts
-        asked = panel.InvokeAsync(() => panel.Find(".chat-overlay button.ov-new").ClickAsync(new MouseEventArgs()));
+        asked = panel.InvokeAsync(() => chats.Find("button.ov-new").ClickAsync(new MouseEventArgs()));
         panel.WaitForAssertion(() => Assert.NotNull(ui.Dialog), Wait);
         ui.Close("yes");
         await asked.WaitAsync(Wait);
@@ -351,8 +426,7 @@ public sealed class ShowingWhatTheAgentDidTests : IDisposable
         Assert.Contains(store.Load(repo.Path, kept.Id)!.Lines, l => l.Kind == "end" && (string?)l.Json["stopReason"] == "cancelled");
 
         // nothing running: no question
-        await panel.InvokeAsync(() => panel.Find(".prompt-strip .strip-open").Click());
-        await panel.InvokeAsync(() => panel.Find(".chat-overlay button.ov-new").ClickAsync(new MouseEventArgs())).WaitAsync(Wait);
+        await panel.InvokeAsync(() => chats.Find("button.ov-new").ClickAsync(new MouseEventArgs())).WaitAsync(Wait);
         Assert.Null(ui.Dialog);
     }
 
@@ -389,8 +463,8 @@ public sealed class ShowingWhatTheAgentDidTests : IDisposable
         Assert.Same(stored, chat.Finder.Stored);
 
         // New chat: the panel shows the new live chat
-        await panel.InvokeAsync(() => panel.Find(".prompt-strip .strip-open").Click());
-        await panel.InvokeAsync(() => panel.Find(".chat-overlay button.ov-new").ClickAsync(new MouseEventArgs())).WaitAsync(Wait);
+        IRenderedComponent<ChatList> chats = ctx.Render<ChatList>();
+        await panel.InvokeAsync(() => chats.Find("button.ov-new").ClickAsync(new MouseEventArgs())).WaitAsync(Wait);
         panel.WaitForAssertion(() => Assert.Empty(panel.FindAll(".chat-stored")), Wait);
         Assert.Null(chat.Finder.Stored);
         Assert.Empty(chat.Turns);
@@ -485,8 +559,8 @@ public sealed class ShowingWhatTheAgentDidTests : IDisposable
         ctx.Services.AddSingleton(store);
         Assert.True(ctx.Services.GetRequiredService<Workspace>().Open(repo.Path).Success);
         IRenderedComponent<ChatPanel> panel = ctx.Render<ChatPanel>();
-        await panel.InvokeAsync(() => panel.Find(".prompt-strip").DoubleClick());
-        await panel.InvokeAsync(() => panel.FindAll(".ov-chats .ov-chat").Single(c => c.TextContent.Contains("the older chat")).Click());
+        IRenderedComponent<ChatList> chats = ctx.Render<ChatList>();   // the side menu's Chats section (#wi255 n1001)
+        await panel.InvokeAsync(() => chats.FindAll(".ov-chats .ov-chat").Single(c => c.TextContent.Contains("the older chat")).Click());
         Assert.Contains("Stored chat", panel.Find(".chat-stored").TextContent);
 
         await ctx.DisposeComponentsAsync();   // the panel closed (Ctrl+Shift+.) and opened again

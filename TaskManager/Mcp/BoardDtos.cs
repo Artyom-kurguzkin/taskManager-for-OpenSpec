@@ -31,7 +31,14 @@ public sealed record ListResult(int Total, int Count, int? NextAfter, IReadOnlyL
 
 public sealed record SubtaskRow(string Number, string Text, bool Done, string Group, string? Agent);
 
-public sealed record NoteRow(int Id, string Title, string By, string Created, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Body = null, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Kind = null);
+public sealed record NoteRow(int Id, string Title, string By, string Created, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Body = null, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Kind = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<AttachmentRow>? Attachments = null);
+
+/// <summary>#wi260: one attachment of a note or the description. Size is null for a link (Type "link") or a file not on this computer; read a file with board_attachment.</summary>
+public sealed record AttachmentRow(string Path, long? Size, string Type);
+
+/// <summary>#wi260: what board_attach stored: the repository-relative path (NoteId null: the description's, which now links it).</summary>
+public sealed record AttachResult(int Id, int? NoteId, string Path, long Size, string Type, string Revision);
 
 /// <summary>One entry of the worklog. A note has Kind "note", its title as Text, its NoteId and (detailed only) Body; an event has its kind and text.</summary>
 public sealed record WorklogRow(
@@ -56,7 +63,8 @@ public sealed record GetResult(
     IReadOnlyList<SubtaskRow> Subtasks, IReadOnlyList<NoteRow> Notes, IReadOnlyList<DeltaSpecRow> DeltaSpecs,
     string? TestResultsFile, IReadOnlyList<TestRow> Tests, IReadOnlyList<CommitRow> Commits,
     IReadOnlyList<DependencyRow> DependsOn, IReadOnlyList<DependencyRow> Blocking,
-    IReadOnlyList<string> Docs, IReadOnlyList<WorklogRow> Worklog, int WorklogTotal);
+    IReadOnlyList<string> Docs, IReadOnlyList<WorklogRow> Worklog, int WorklogTotal,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<AttachmentRow>? DescriptionAttachments = null);
 
 public sealed record FeatureItem(int Id, string Title, string Status);
 

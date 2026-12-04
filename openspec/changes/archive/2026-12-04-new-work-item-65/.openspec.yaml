@@ -1,0 +1,16 @@
+schema: spec-driven
+created: 2026-12-04
+x-rtm:
+  id: 258
+  title: create work item menu
+  status: In Progress
+  priority: high
+  contributors: [Artyom-kurguzkin]
+  features: [work-feed]
+  label: bug
+  started: 2026-12-04
+  due: 2026-12-04
+  moved: 2026-12-04
+  tests: [{suite: MovingThroughMenusByKeyboardTests, test: 'The New work item in… project chooser opens with the first project focused; Up/Down and Tab move, Enter picks, Esc cancels'}, {suite: EditingTheFeedByDoubleClickTests, test: 'A picture pasted into the description shows as the image in the description, and above the text box while it is edited'}, {suite: ShowingItemFieldsInTheSideMenuTests, test: 'A new work item starts and is due today, made by the app or by an agent; an existing item keeps its dates'}]
+  agentBy: Claude wi258a
+  agentAt: 2026-12-04T22:16:49

@@ -14,7 +14,7 @@ namespace TaskManager.Tests;
 /// <summary>
 /// #wi255 1.2: the window's panes. The command palette (Alt+\) opens a browser view or a chat as a NEW pane beside the one the side menu tracks (the yellow dot); Ctrl+Alt+Left/Right
 /// swaps the tracked pane with its neighbour, Ctrl+Shift+Left/Right moves the tracking; every chat pane has its own chat; the layout is kept in the user settings; with a chat pane
-/// tracked, the left menu holds the prompts filter. The browser panes show an address no page has ("Page not found"), so no board is drawn.
+/// tracked, a double-click on its prompt strip opens the prompts filter over it (#wi255 n992: no Prompts section in the side menu). The browser panes show an address no page has ("Page not found"), so no board is drawn.
 /// </summary>
 public sealed class OpeningPanesTests : IDisposable
 {
@@ -310,8 +310,8 @@ public sealed class OpeningPanesTests : IDisposable
         Assert.Equal([800d, 400d], Widths(ctx));   // 300 + 500 to the left neighbour
     }
 
-    [Fact(DisplayName = "With a chat pane tracked the left menu holds the prompts filter as a section; the pane's strip opens it there")]
-    public async Task PromptsFilterInTheLeftMenu()
+    [Fact(DisplayName = "With a chat pane tracked the side menu has its Chat filters and Chats sections; a click on the pane's prompt strip opens only the prompts browser over the pane")]
+    public async Task ChatSectionsInTheMenuPromptsOverThePane()
     {
         await using FakeAcpAgent agent = new("reply");
         await using ChatSession chat = new(agent, store: store);
@@ -320,42 +320,62 @@ public sealed class OpeningPanesTests : IDisposable
         IRenderedComponent<MainLayout> layout = Layout(ctx);
         await layout.InvokeAsync(() => ui.ToggleMenuExpanded());
         layout.WaitForAssertion(() => Assert.NotEmpty(layout.FindAll("nav.side.expanded")), Wait);
-        Assert.Empty(layout.FindAll(".nav-sec-h[data-sec=prompts]"));   // a browser view tracked: no prompts filter
+        Assert.Empty(layout.FindAll(".nav-sec-h[data-sec=chat-filters]"));   // a browser view tracked: no chat sections
 
         await Pick(layout, "Chat");
-        layout.WaitForAssertion(() => Assert.NotNull(layout.Find("nav.side .nav-sec-h[data-sec=prompts]")), Wait);
-        Assert.Empty(layout.FindAll("section.pane .chat-overlay"));   // the pane has no overlay of its own any more
-        Assert.Empty(layout.FindAll("nav.side .chat-overlay"));       // folded until opened
+        layout.WaitForAssertion(() =>
+        {
+            Assert.NotNull(layout.Find("nav.side .nav-sec-h[data-sec=chat-filters]"));
+            Assert.NotNull(layout.Find("nav.side .nav-sec-h[data-sec=chats]"));
+        }, Wait);
+        Assert.Empty(layout.FindAll(".nav-sec-h[data-sec=prompts]"));   // the prompts list is not in the menu
+        Assert.Empty(layout.FindAll("section.pane .strip-open"));       // no three-dots button
+        Assert.Empty(layout.FindAll("section.pane .chat-overlay"));
 
-        // the strip's button in the pane opens the section in the menu
-        await layout.InvokeAsync(() => layout.Find("section.pane .strip-open").Click());
-        layout.WaitForAssertion(() => Assert.NotNull(layout.Find("nav.side .chat-overlay .ov-kinds")), Wait);
-        Assert.Empty(layout.FindAll("nav.side .ov-close"));   // a section, not an overlay to close
-
-        // the filter acts on the tracked pane's chat
+        // the sections open (folded at first, as every section) and act on the tracked pane's chat
+        await layout.InvokeAsync(() => layout.Find("nav.side .nav-sec-h[data-sec=chat-filters]").Click());
+        await layout.InvokeAsync(() => layout.Find("nav.side .nav-sec-h[data-sec=chats]").Click());
+        layout.WaitForAssertion(() =>
+        {
+            Assert.NotNull(layout.Find("nav.side #sec-chat-filters-body .ov-kinds"));
+            Assert.NotNull(layout.Find("nav.side #sec-chat-filters-body input.ov-search"));
+            Assert.NotNull(layout.Find("nav.side #sec-chats-body button.ov-new"));
+            Assert.NotNull(layout.Find("nav.side #sec-chats-body .ov-chats"));
+        }, Wait);
         ChatSession tracked = ctx.Services.GetRequiredService<ChatSessions>().For(ui.Panes.Active);
         await layout.InvokeAsync(() => layout.FindAll("nav.side .ov-kinds button").Single(b => b.TextContent.Trim() == "replies").Click());
         Assert.Contains("reply", tracked.Finder.Shown);
 
+        // a click on the strip opens the prompts browser over the pane, and only it
+        await layout.InvokeAsync(() => layout.Find("section.pane .prompt-strip").Click());
+        layout.WaitForAssertion(() => Assert.NotNull(layout.Find("section.pane .chat-overlay .ov-prompts")), Wait);
+        Assert.Empty(layout.FindAll(".chat-overlay .ov-kinds, .chat-overlay .ov-search, .chat-overlay .ov-chats, .chat-overlay .ov-new"));
+        Assert.Empty(layout.FindAll("nav.side .chat-overlay"));
+
+        // a browser view tracked again: the chat sections go
         await layout.InvokeAsync(() => layout.Instance.TrackPane(-1));
-        layout.WaitForAssertion(() => Assert.Empty(layout.FindAll(".nav-sec-h[data-sec=prompts]")), Wait);
+        layout.WaitForAssertion(() => Assert.Empty(layout.FindAll(".nav-sec-h[data-sec=chat-filters], .nav-sec-h[data-sec=chats]")), Wait);
     }
 
-    [Fact(DisplayName = "The prompts section in the menu is not drawn again when the tracked chat's agent session opens: what it shows (the chat's prompts and stored chats) did not change, and a filter button found before still works")]
-    public async Task PromptsSectionIgnoresTheAgentOpening()
+    [Fact(DisplayName = "The chat sections of the side menu are not drawn again when the tracked chat's agent session opens, and a filter button found before still works")]
+    public async Task ChatSectionsIgnoreTheAgentOpening()
     {
-        await using FakeAcpAgent agent = new("reply") { StartHold = new(TaskCreationOptions.RunContinuationsAsynchronously) };   // the chat pane opens its agent session ahead: held until the section is drawn
+        await using FakeAcpAgent agent = new("reply") { StartHold = new(TaskCreationOptions.RunContinuationsAsynchronously) };   // the chat pane opens its agent session ahead: held until the sections are drawn
         await using ChatSession chat = new(agent, store: store);
         await using BunitContext ctx = NewContext(agent, chat);
         UiService ui = ctx.Services.GetRequiredService<UiService>();
+        SettingsStore settings = ctx.Services.GetRequiredService<SettingsStore>();
+        settings.ToggleMenuSection("chat-filters");
+        settings.ToggleMenuSection("chats");
         IRenderedComponent<MainLayout> layout = Layout(ctx);
         await layout.InvokeAsync(() => ui.ToggleMenuExpanded());
         await Pick(layout, "Chat");
-        await layout.InvokeAsync(() => layout.Find("section.pane .strip-open").Click());
-        layout.WaitForAssertion(() => Assert.NotNull(layout.Find("nav.side .chat-overlay .ov-kinds")), Wait);
+        layout.WaitForAssertion(() => { Assert.NotNull(layout.Find("nav.side .ov-kinds")); Assert.NotNull(layout.Find("nav.side .ov-chats")); }, Wait);
         Assert.Same(chat, ctx.Services.GetRequiredService<ChatSessions>().For(ui.Panes.Active));
-        IRenderedComponent<TaskManager.Components.Chat.ChatOverlay> section = layout.FindComponents<TaskManager.Components.Chat.ChatOverlay>().Single(c => c.Instance.InMenu);
-        (int drawn, AngleSharp.Dom.IElement replies) = await layout.InvokeAsync(() => (section.RenderCount, layout.FindAll("nav.side .ov-kinds button").Single(b => b.TextContent.Trim() == "replies")));
+        IRenderedComponent<TaskManager.Components.Chat.ChatFilters> filters = layout.FindComponents<TaskManager.Components.Chat.ChatFilters>().Single();
+        IRenderedComponent<TaskManager.Components.Chat.ChatList> chats = layout.FindComponents<TaskManager.Components.Chat.ChatList>().Single();
+        (int filtersDrawn, int chatsDrawn, AngleSharp.Dom.IElement replies) = await layout.InvokeAsync(() =>
+            (filters.RenderCount, chats.RenderCount, layout.FindAll("nav.side .ov-kinds button").Single(b => b.TextContent.Trim() == "replies")));
 
         TaskCompletionSource opened = new(TaskCreationOptions.RunContinuationsAsynchronously);
         chat.Changed += () => { if (chat.AgentLine is null && agent.Received.Any(m => (string?)m["method"] == "session/new")) opened.TrySetResult(); };
@@ -363,7 +383,8 @@ public sealed class OpeningPanesTests : IDisposable
         await opened.Task.WaitAsync(Wait);
         await layout.InvokeAsync(() => { });   // what the chat's news posted to the window has run
 
-        Assert.Equal(drawn, section.RenderCount);
+        Assert.Equal(filtersDrawn, filters.RenderCount);
+        Assert.Equal(chatsDrawn, chats.RenderCount);
         await layout.InvokeAsync(() => replies.Click());   // the button found before the news: its handler is still the drawn one
         Assert.Contains("reply", chat.Finder.Shown);
     }
@@ -420,5 +441,65 @@ public sealed class OpeningPanesTests : IDisposable
         await layout.InvokeAsync(() => layout.Find("section.pane.active .chat-settings-btn").Click());
         Assert.Equal(3, panes.All.Count);
         Assert.Equal(Panes.ChatSettingsPath, panes.Active.Path);
+    }
+    [Fact(DisplayName = "Arrow keys move the board's selected item only when the board pane itself has the focus, not a control in it or another pane")]
+    public void ArrowsMoveTheBoardOnlyFromTheBoardPane()
+    {
+        foreach (string scenario in new[] { "board", "board-pane", "body-board-active", "single-board" })   // the board's wrapper, its pane, nothing focused with the board pane tracked, one pane
+            Assert.True(MovingThroughMenusByKeyboardTests.PressArrowDown(scenario).Board is ["ArrowDown"], scenario);
+        foreach (string scenario in new[] { "board-filter", "body-settings-active", "menu" })   // a control in the board pane, nothing focused with another pane tracked, another pane's menu
+            Assert.True(MovingThroughMenusByKeyboardTests.PressArrowDown(scenario).Board is [], scenario);
+    }
+
+    [Fact(DisplayName = "A click or Tab into a pane focuses it (each pane is focusable), and the yellow dot follows the focus")]
+    public async Task APaneTakesTheFocus()
+    {
+        await using FakeAcpAgent agent = new("reply");
+        await using ChatSession chat = new(agent, store: store);
+        await using BunitContext ctx = NewContext(agent, chat);
+        IRenderedComponent<MainLayout> layout = Layout(ctx);
+        await Pick(layout, "Chat");
+        Assert.Equal(["browser", "chat*"], Drawn(layout));
+        Assert.All(layout.FindAll("main.panes > section.pane"), p => Assert.Equal("-1", p.GetAttribute("tabindex")));   // a click on its background focuses the pane itself
+        await layout.InvokeAsync(() => layout.FindAll("main.panes > section.pane")[0].FocusIn());
+        Assert.Equal(["browser*", "chat"], Drawn(layout));
+    }
+
+    [Fact(DisplayName = "After swapping two panes and closing the first, Back in the remaining pane shows the board and a new browser view opens on the board")]
+    public async Task BackToTheBoardAfterSwapAndClose()
+    {
+        await using FakeAcpAgent agent = new("reply");
+        await using ChatSession chat = new(agent, store: store);
+        await using BunitContext ctx = NewContext(agent, chat);
+        NavigationManager nav = ctx.Services.GetRequiredService<NavigationManager>();
+        nav.NavigateTo("");   // the board
+        IRenderedComponent<MainLayout> layout = Layout(ctx);
+        Panes panes = PanesOf(ctx);
+        string Address() => nav.ToBaseRelativePath(nav.Uri);
+
+        await Pick(layout, "Browser view");   // a second pane, tracked
+        Pane first = panes.All[0], second = panes.Active;
+        await layout.InvokeAsync(() => panes.Navigate(panes.ItemTarget(second), "item/1"));   // a card on the second pane's board opens the item beside it, in the first pane (BoardPage)
+        Assert.Equal("item/1", first.Path);
+        await layout.InvokeAsync(() => layout.Instance.TrackPane(-1));   // a click in the item's pane
+        await layout.InvokeAsync(() => layout.Instance.SwapPane(1));   // Ctrl+Alt+Right: the item pane trades places
+        Assert.Equal([second, first], panes.All);
+        await layout.InvokeAsync(() => layout.Instance.TrackPane(-1));   // the board pane, now the first
+        await layout.InvokeAsync(() => layout.Instance.ClosePane());     // Ctrl+W
+        Assert.Equal([first], panes.All);
+        Assert.Equal("item/1", Address());
+
+        // a new browser view opens on the board, not on the item
+        await Pick(layout, "Browser view");
+        Assert.Equal("", panes.Active.Path);
+        Assert.Equal("", Address());
+        await layout.InvokeAsync(() => layout.Instance.ClosePane());
+        Assert.Equal("item/1", Address());
+
+        // Back in the remaining pane goes to the board
+        IRenderedComponent<TaskManager.Components.Shared.BackButton> back = ctx.Render<TaskManager.Components.Shared.BackButton>();
+        await back.InvokeAsync(() => back.Find(".sheet-close").Click());
+        Assert.Equal("", Address());
+        Assert.Equal("", panes.Active.Path);
     }
 }

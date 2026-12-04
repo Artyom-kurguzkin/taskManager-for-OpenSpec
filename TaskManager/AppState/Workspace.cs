@@ -253,7 +253,7 @@ public sealed partial class Workspace : IDisposable
         ItemsCache.Rescan(Path.GetFullPath(root));   // a project being opened is scanned for duplicate numbers once
         GitHistoryApi.Configure(root, reset: fresh);
         GitHistoryApi.Watch(root);
-        WorkItemsApi.ConfigureContributors(() => GitHistoryApi.IsRepository() ? (GitHistoryApi.HeadToken(), GitHistoryApi.AuthorsOfChange) : null);
+        WorkItemsApi.ConfigureContributors(() => GitHistoryApi.IsRepository() ? (GitHistoryApi.HeadToken(), GitHistoryApi.AuthorsOfChange) : null, GitHistoryApi.IsPerson);
         WorkItemsApi.ConfigureActor(() => Me);   // the worklog's events say the user did it
         if (settings.Current.LastRepo != OpenSpecStoreApi.RepoRoot) settings.UpdateSoon(s => s with { LastRepo = OpenSpecStoreApi.RepoRoot });   // the file is written on the pool (#wi247 1.43)
         sync?.Attach(root);
@@ -496,7 +496,7 @@ public sealed partial class Workspace : IDisposable
             // statuses, status log) is read here too, so the first board draw has it and the window never reads it (#wi247 1.45).
             Step("headers", "headers-read", p => { Writer(p).Reconcile().Wait(TimeSpan.FromSeconds(60)); _ = ItemsCache.Current(); _ = BoardConfigCache.Current(); }, l => l.HeadersIn.TrySetResult());
             Step("repo", "repo-loaded", p => { ConfigureProject(p); sync?.Attach(p); });
-            WorkItemsApi.ConfigureContributors(() => GitHistoryApi.IsRepository() ? (GitHistoryApi.HeadToken(), GitHistoryApi.AuthorsOfChange) : null);   // every item takes its commit authors again, from here
+            WorkItemsApi.ConfigureContributors(() => GitHistoryApi.IsRepository() ? (GitHistoryApi.HeadToken(), GitHistoryApi.AuthorsOfChange) : null, GitHistoryApi.IsPerson);   // every item takes its commit authors again, from here
             Step("git", "git-ready", p =>
             {
                 GitHistoryApi.Watch(p);
@@ -521,7 +521,7 @@ public sealed partial class Workspace : IDisposable
                 if (LoadOf(p) is { } l) l.DoneIn.TrySetResult();
             }
             Told();
-            Caches.TrimMemory("the start's load");   // the load's listings leave the heap fragmented (#wi254 2.18)
+            _ = Task.Delay(TimeSpan.FromSeconds(3)).ContinueWith(_ => Caches.TrimMemory("the start's load"), TaskScheduler.Default);   // the load's listings leave the heap fragmented (#wi254 2.18); once what it told has landed (2.19)
         }
         finally
         {

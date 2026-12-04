@@ -10,6 +10,5 @@ x-rtm:
   label: bug
   started: 2026-11-10
   moved: 2026-11-10
-  tests: [{suite: SwitchingProjectsTests, test: 'Opening a repository whose .gitignore ignores *.log adds an exception for events.log once, and git then sees the events file'}, {suite: SwitchingProjectsTests, test: 'A repository that does not ignore events.log, or is not a git repository, is left untouched'}, {suite: SwitchingProjectsTests, test: When events.log stays ignored after the exception the app says so and does not add the line again}]
-  agentBy: Claude
-  agentAt: 2026-11-10T21:13:35
+  agentBy: Claude wi254s3
+  agentAt: 2026-12-04T16:27:23

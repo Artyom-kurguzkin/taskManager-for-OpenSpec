@@ -10,6 +10,5 @@ x-rtm:
   started: 2026-12-01
   moved: 2026-12-01
   plan: DevResources/plans/statuses-reach-every-project-2026-12-01.md
-  tests: [{suite: RenamingAStatusTests, test: 'Rename status… on the shared header offers All projects, and every open project that has the status takes the new name with its items'}, {suite: RenamingAStatusTests, test: "Rename status… in one project's own column offers All projects too, and picking the project leaves the other projects' lists alone"}, {suite: RenamingAStatusTests, test: "Rename status… in one project's own column, with All projects picked, renames it in every open project that has it, whatever their other statuses"}]
-  agentBy: Claude
-  agentAt: 2026-12-01T10:15:58
+  agentBy: Claude wi254s3
+  agentAt: 2026-12-04T16:30:33

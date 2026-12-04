@@ -65,7 +65,7 @@ public sealed partial class BoardTools
         [Description("ISO date or date-time: only the worklog and notes from then on.")] string? since = null,
         [Description("At most this many worklog entries and notes, newest first.")] int? limit = null,
         [Description(RepoHelp)] string? repo = null) =>
-        Run(repo, _ =>
+        Run(repo, root =>
         {
             bool detailed = IsDetailed(format);
             HashSet<string>? wanted = Sections(sections);
@@ -93,13 +93,14 @@ public sealed partial class BoardTools
                 RevisionOf(item), Want("description") ? (cut ? description[..ConciseDescription] : description) : null, description.Length, cut,
                 item.Subtasks.Count(s => s.Done), item.Subtasks.Count,
                 Want("subtasks") ? [.. item.Subtasks.Select(s => new SubtaskRow(s.Number, s.Text, s.Done, s.Group, s.Agent))] : [],
-                [.. notes.Select(n => new NoteRow(n.Id, n.Title, n.By, n.Created.ToString("s", CultureInfo.InvariantCulture), detailed ? n.Body : null, n.Kind))],
+                [.. notes.Select(n => new NoteRow(n.Id, n.Title, n.By, n.Created.ToString("s", CultureInfo.InvariantCulture), detailed ? n.Body : null, n.Kind, detailed && n.Attachments.Count > 0 ? [.. n.Attachments.Select(a => AttachmentOf(root, a))] : null))],
                 Want("specs") ? [.. WorkItemsApi.GetDeltaSpecs(item, detailed || wanted is not null && wanted.Contains("specs")).Select(d => new DeltaSpecRow(d.Capability, d.Markdown))] : [],
                 Want("tests") ? run.File : null, Want("tests") ? [.. (item.Tests ?? []).Select(TestOutcome)] : [],
                 commits,
                 Want("links") ? [.. (item.DependsOn ?? []).Select(Dependency)] : [],
                 Want("links") ? [.. WorkItemsApi.GetBlocking(id).Select(b => new DependencyRow(b.Id, b.Title, b.Status, WorkItemsApi.IsResolved(b)))] : [],
-                Want("links") ? item.Docs ?? [] : [], worklog, worklogTotal);
+                Want("links") ? item.Docs ?? [] : [], worklog, worklogTotal,
+                detailed && Want("description") ? [.. NotesApi.AttachmentsOf(root, id).Where(a => a.Note is null).Select(a => AttachmentOf(root, a.Entry))] : null);
         });
 
     [McpServerTool(Name = "board_features", ReadOnly = true, UseStructuredContent = true)]

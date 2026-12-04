@@ -15,9 +15,10 @@
         }
         @if (d.Choices is { } choices)
         {
-            <div class="choices">
-                @foreach ((string value, string label) in choices) { <button type="button" class="btn choice" data-sk @onclick="() => Ui.Close(value)">@label</button> }
-            </div>
+            @* #wi258: a MenuList like every popup list: the first choice has the focus, Up/Down and Tab move, Enter picks, Esc cancels *@
+            <MenuList Class="choices" Role="listbox" Label="@d.Title" OnEscape="() => Ui.Close(null)">
+                @foreach ((string value, string label) in choices) { <MenuItem Look="btn choice" Role="option" data-sk OnClick="() => Ui.Close(value)">@label</MenuItem> }
+            </MenuList>
         }
         <div class="dialog-actions">
             <button type="button" class="btn ghost dialog-cancel" @onclick="() => Ui.Close(null)">@d.No</button>

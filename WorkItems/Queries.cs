@@ -122,7 +122,23 @@ internal static partial class Queries
     {
         WorkItem item = folder.Item.Id == id ? folder.Item : folder.Item with { Id = id };
         if (git is { } g && item.Assigned is null) item = item with { Contributors = [.. g.AuthorsOf(item.Folder)] };
+        else if (item.Assigned is not null && WorkItemsModule.IsPerson is { } isPerson && item.Contributors.Any(c => IsAgentName(c, item, isPerson))) item = item with { Contributors = [.. item.Contributors.Where(c => !IsAgentName(c, item, isPerson))] };   // #wi217: an agent saved earlier is not shown; the owner's next edit of the list writes without it
         return statuses.Contains(item.Status) ? item : item with { Status = "Backlog" };
+    }
+
+    /// <summary>#wi217: an agent's name among the saved contributors: not a person (<paramref name="isPerson"/>) and either <c>agent [..]</c>, the item's own agent stamp or a Claude (the default signer). A teammate who never committed stays.</summary>
+    private static bool IsAgentName(string name, WorkItem item, Func<string, bool> isPerson) => AgentShaped(name, item) && !isPerson(name);
+
+    private static bool AgentShaped(string name, WorkItem item) =>
+        name.StartsWith("agent [", StringComparison.OrdinalIgnoreCase) || name.Equals(item.AgentBy, StringComparison.OrdinalIgnoreCase) || name == "Claude" || name.StartsWith("Claude ", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>#wi217: the first item (by number, hidden and archived ones too) whose saved contributors hold <paramref name="name"/> (without case), not counting an agent saved there by an older version; null when none does.</summary>
+    internal static int? SavedContributorOn(string name)
+    {
+        string n = name.Trim();
+        if (n.Length == 0) return null;
+        return GetAll(includeHidden: true).OrderBy(i => i.Id)
+            .FirstOrDefault(i => i.Assigned is { } saved && saved.Any(c => c.Trim().Equals(n, StringComparison.OrdinalIgnoreCase)) && !AgentShaped(n, i))?.Id;
     }
 
     /// <summary>The item with its folder revision attached (an item the host kept between runs has none: it was not built from the folder in this run).</summary>

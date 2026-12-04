@@ -13,7 +13,8 @@ using TaskManager.Tests.Fakes;
 namespace TaskManager.Tests;
 
 /// <summary>
-/// #wi247 C6: the prompt strip beside the chat's column and the overlay it opens (select prompts, the event-type filter, the search box, the stored chats).
+/// #wi247 C6: the prompt strip beside the chat's column and the prompts browser it opens over the column (select prompts); #wi255 n1001: the event-type filter, the search box and
+/// the stored chats are the side menu's Chat filters and Chats sections (ChatFilters, ChatList), drawn here beside the panel as the menu draws them for the tracked chat pane.
 /// Each test drives the real ChatPanel over a scripted fake agent on a temporary demo repository; the chats are kept in a temporary data folder.
 /// </summary>
 public sealed class FindingPromptsTests : IDisposable
@@ -56,11 +57,11 @@ public sealed class FindingPromptsTests : IDisposable
 
     private static async Task OpenOverlay(IRenderedComponent<ChatPanel> panel)
     {
-        await panel.InvokeAsync(() => panel.Find(".prompt-strip").DoubleClick());
+        await panel.InvokeAsync(() => panel.Find(".prompt-strip").Click());
         Assert.NotNull(panel.Find(".chat-overlay"));
     }
 
-    private static IElement Kind(IRenderedComponent<ChatPanel> panel, string label) => panel.FindAll(".ov-kinds button").Single(b => b.TextContent.Trim() == label);
+    private static IElement Kind(IRenderedComponent<ChatFilters> filters, string label) => filters.FindAll(".ov-kinds button").Single(b => b.TextContent.Trim() == label);
 
     private static IElement PromptItem(IRenderedComponent<ChatPanel> panel, string prompt) => panel.FindAll(".ov-prompts .ov-prompt").Single(b => b.TextContent.Contains(prompt));
 
@@ -111,6 +112,39 @@ public sealed class FindingPromptsTests : IDisposable
         Assert.DoesNotContain("marked", marked[2].ClassList);
     }
 
+    [Fact(DisplayName = "A click on the bubbles navigation opens the prompts browser over the chat; a click on a dot jumps to its prompt")]
+    public async Task ClickOnTheStripOpensThePromptsBrowser()
+    {
+        await using FakeAcpAgent agent = new("reply");
+        await using ChatSession chat = new(agent);
+        await chat.SendAsync("fix the sync bug", repo.Path).WaitAsync(Wait);
+        await chat.SendAsync("add a test for it", repo.Path).WaitAsync(Wait);
+        await using BunitContext ctx = NewContext(chat);
+        IRenderedComponent<ChatPanel> panel = ctx.Render<ChatPanel>();
+        Assert.Empty(panel.FindAll(".chat-overlay"));
+        Assert.Empty(panel.FindAll(".strip-open"));   // no three-dots button (#wi255 n1001)
+
+        // a dot's click jumps to its prompt and opens nothing
+        await panel.InvokeAsync(() => panel.FindAll(".prompt-strip .strip-dot")[1].Click());
+        Assert.Equal(1, ctx.JSInterop.Invocations["rtmChat.jump"].Last().Arguments[1]);
+        Assert.Empty(panel.FindAll(".chat-overlay"));
+
+        // a click anywhere else in the strip opens the prompts browser over the column, and nothing but it
+        await panel.InvokeAsync(() => panel.Find(".prompt-strip").Click());
+        IElement overlay = panel.Find(".chat .chat-main .chat-overlay");
+        Assert.Equal("dialog", overlay.GetAttribute("role"));
+        Assert.Equal(["select prompts"], overlay.QuerySelectorAll(".ov-h").Select(h => h.TextContent.Trim()));
+        Assert.Equal(["fix the sync bug", "add a test for it"], overlay.QuerySelectorAll(".ov-prompts .ov-prompt .ov-text").Select(e => e.TextContent));
+        Assert.Empty(overlay.QuerySelectorAll(".ov-kinds, .ov-search, .ov-chats, .ov-new, [data-chat-split]"));
+
+        // clicked again it stays open; its close button closes it
+        await panel.InvokeAsync(() => panel.Find(".prompt-strip").Click());
+        Assert.True(chat.Finder.Open);
+        await panel.InvokeAsync(() => panel.Find(".chat-overlay .ov-close").Click());
+        Assert.Empty(panel.FindAll(".chat-overlay"));
+        Assert.False(chat.Finder.Open);
+    }
+
     [Fact(DisplayName = "With no prompt selected the filter searches all of them")]
     public async Task NothingSelectedSearchesAll()
     {
@@ -120,25 +154,28 @@ public sealed class FindingPromptsTests : IDisposable
         foreach (string p in prompts) await chat.SendAsync(p, repo.Path).WaitAsync(Wait);
         await using BunitContext ctx = NewContext(chat);
         IRenderedComponent<ChatPanel> panel = ctx.Render<ChatPanel>();
+        IRenderedComponent<ChatFilters> filters = ctx.Render<ChatFilters>();
         await OpenOverlay(panel);
 
         Assert.Equal(prompts, panel.FindAll(".ov-prompts .ov-prompt .ov-text").Select(e => e.TextContent));   // this chat's prompts, with their times
         Assert.All(panel.FindAll(".ov-prompts .ov-prompt"), b => Assert.Equal("false", b.GetAttribute("aria-pressed")));
 
-        IElement search = panel.Find("input.ov-search");
+        IElement search = filters.Find("input.ov-search");
         Assert.Equal("Search words in prompts and replies", search.GetAttribute("aria-label"));   // the full text as its name; a placeholder that fits 280 px
         Assert.Equal("search", search.GetAttribute("placeholder"));
         await panel.InvokeAsync(() => search.Input("SYNC"));
 
         Assert.Equal([prompts[0], prompts[2]], PromptsShown(panel));   // every prompt searched, case aside
-        await panel.InvokeAsync(() => Kind(panel, "replies").Click());
-        Assert.Equal("true", Kind(panel, "replies").GetAttribute("aria-pressed"));
+        Assert.Equal("Nothing selected: every prompt is searched.", filters.Find(".ov-hint").TextContent);
+        await panel.InvokeAsync(() => Kind(filters, "replies").Click());
+        Assert.Equal("true", Kind(filters, "replies").GetAttribute("aria-pressed"));
         Assert.Equal(2, panel.FindAll(".chat-turns .bubble").Count);
         Assert.All(panel.FindAll(".chat-turns .bubble"), b => Assert.Contains("reply", b.ClassList));
 
         // a selection narrows the search to it; clearing it searches all again
         await panel.InvokeAsync(() => PromptItem(panel, prompts[1]).Click());
         Assert.Empty(PromptsShown(panel));
+        filters.WaitForAssertion(() => Assert.Equal("1 selected.", filters.Find(".ov-hint").TextContent), Wait);
         await panel.InvokeAsync(() => PromptItem(panel, prompts[1]).Click());
         Assert.Equal([prompts[0], prompts[2]], PromptsShown(panel));
     }
@@ -153,12 +190,13 @@ public sealed class FindingPromptsTests : IDisposable
         foreach (string p in prompts) await ChatTurns.AnsweredAsync(chat, p, repo.Path, Wait);
         await using BunitContext ctx = NewContext(chat);
         IRenderedComponent<ChatPanel> panel = ctx.Render<ChatPanel>();
+        IRenderedComponent<ChatFilters> filters = ctx.Render<ChatFilters>();
         Assert.Equal(3, panel.FindAll(".chat-turns .bubble.ev-note").Count);
         await OpenOverlay(panel);
 
         await panel.InvokeAsync(() => PromptItem(panel, prompts[0]).Click());
         await panel.InvokeAsync(() => PromptItem(panel, prompts[2]).Click());
-        await panel.InvokeAsync(() => Kind(panel, "logged a note").Click());
+        await panel.InvokeAsync(() => Kind(filters, "logged a note").Click());
 
         Assert.Equal("true", PromptItem(panel, prompts[0]).GetAttribute("aria-pressed"));
         Assert.Equal("false", PromptItem(panel, prompts[1]).GetAttribute("aria-pressed"));
@@ -170,16 +208,18 @@ public sealed class FindingPromptsTests : IDisposable
         Assert.Contains(FakeAcpAgent.All.Note(prompts[2]), bubbles[1].TextContent);
 
         // two kinds at once
-        await panel.InvokeAsync(() => Kind(panel, "edited a file or used a tool").Click());
+        await panel.InvokeAsync(() => Kind(filters, "edited a file or used a tool").Click());
         Assert.Equal(4, panel.FindAll(".chat-turns .bubble").Count);
         Assert.Equal(2, panel.FindAll(".chat-turns .bubble.tool").Count);
 
-        // the filter choice is kept on this computer: a new panel opens with it
+        // the filter choice is kept on this computer: a new chat's menu section opens with it
         Assert.Equal(["note", "tool"], ctx.Services.GetRequiredService<SettingsStore>().Current.ChatKinds);
-        IRenderedComponent<ChatPanel> again = ctx.Render<ChatPanel>();
-        await OpenOverlay(again);
+        await using FakeAcpAgent another = new("reply");
+        await using ChatSession next = new(another);
+        IRenderedComponent<ChatFilters> again = ctx.Render<ChatFilters>(p => p.AddCascadingValue(next));
         Assert.Equal("true", Kind(again, "logged a note").GetAttribute("aria-pressed"));
         Assert.Equal("false", Kind(again, "logged a decision").GetAttribute("aria-pressed"));
+        Assert.Equal(["note", "tool"], next.Finder.Shown.Order());
     }
 
     [Fact(DisplayName = "Picking a chat from the list loads it")]
@@ -205,10 +245,11 @@ public sealed class FindingPromptsTests : IDisposable
         await chat.SendAsync("the live prompt", repo.Path).WaitAsync(Wait);
         await using BunitContext ctx = NewContext(chat);
         IRenderedComponent<ChatPanel> panel = ctx.Render<ChatPanel>();
-        await OpenOverlay(panel);
+        IRenderedComponent<ChatList> list = ctx.Render<ChatList>();
+        Assert.NotNull(list.Find("button.ov-new"));   // New chat heads the list
 
         // newest first, each with its first prompt, its day and time, and its item chips
-        IReadOnlyList<IElement> listed = panel.FindAll(".ov-chats .ov-chat");
+        IReadOnlyList<IElement> listed = list.FindAll(".ov-chats .ov-chat");
         Assert.Equal(3, listed.Count);
         Assert.Contains("the live prompt", listed[0].TextContent);
         Assert.Contains("this chat", listed[0].TextContent);
@@ -220,7 +261,6 @@ public sealed class FindingPromptsTests : IDisposable
 
         await panel.InvokeAsync(() => listed[1].Click());
 
-        Assert.Empty(panel.FindAll(".chat-overlay"));   // the column shows the chat it loaded
         Assert.Equal(["the older chat about the readme"], PromptsShown(panel));
         Assert.Single(panel.FindAll(".chat-turns .bubble.ev-board"));   // the subtask it added (#wi248: an agent no longer creates items)
         Assert.Contains(FakeAcpAgent.All.Note("the older chat about the readme"), panel.Find(".chat-turns .bubble.ev-note").TextContent);
@@ -232,9 +272,10 @@ public sealed class FindingPromptsTests : IDisposable
         Assert.Contains("Stored chat", panel.Find(".chat-stored").TextContent);
         Assert.Single(panel.FindAll(".strip-dot"));   // the strip follows the column
 
+        Assert.Equal("true", list.FindAll(".ov-chats .ov-chat")[1].GetAttribute("aria-current"));   // the list marks the chat shown
+
         // the other computer's chat: read only, and its event greyed with its copy
-        await OpenOverlay(panel);
-        await panel.InvokeAsync(() => panel.FindAll(".ov-chats .ov-chat")[2].Click());
+        await panel.InvokeAsync(() => list.FindAll(".ov-chats .ov-chat")[2].Click());
         Assert.Contains("read only", panel.Find(".chat-stored").TextContent);
         IElement missing = panel.Find(".chat-turns .bubble.ev");
         Assert.Contains("not-synced", missing.ClassList);
@@ -247,11 +288,8 @@ public sealed class FindingPromptsTests : IDisposable
         Assert.Equal(["the live prompt"], PromptsShown(panel));
     }
 
-    private static async Task Pick(IRenderedComponent<ChatPanel> panel, string firstPrompt)
-    {
-        await OpenOverlay(panel);
-        await panel.InvokeAsync(() => panel.FindAll(".ov-chats .ov-chat").Single(c => c.TextContent.Contains(firstPrompt)).Click());
-    }
+    private static async Task Pick(IRenderedComponent<ChatList> chats, string firstPrompt) =>
+        await chats.InvokeAsync(() => chats.FindAll(".ov-chats .ov-chat").Single(c => c.TextContent.Contains(firstPrompt)).Click());
 
     private static string[] MenuItems(IRenderedComponent<ChatPanel> panel) => [.. panel.FindAll(".chat-turns [role=menu] [role=menuitem]").Select(i => i.TextContent.Trim())];
 
@@ -271,9 +309,10 @@ public sealed class FindingPromptsTests : IDisposable
         PermissionPart ask = await ChatTurns.WaitingPermissionAsync(chat, Wait);
         await using BunitContext ctx = NewContext(chat);
         IRenderedComponent<ChatPanel> panel = ctx.Render<ChatPanel>();
+        IRenderedComponent<ChatList> chats = ctx.Render<ChatList>();
 
         // a stored chat shown while the live turn runs: its Try again cannot send now, and the live turn's status line is not drawn under it
-        await Pick(panel, "the prompt that failed");
+        await Pick(chats, "the prompt that failed");
         Assert.Equal(["the prompt that failed"], PromptsShown(panel));
         Assert.True(panel.Find(".chat-turns .chat-retry").HasAttribute("disabled"));
         Assert.Empty(panel.FindAll(".chat-turns .chat-status"));
@@ -285,11 +324,11 @@ public sealed class FindingPromptsTests : IDisposable
         Assert.Equal(["the prompt that failed"], PromptsShown(panel));
         Assert.False(panel.Find(".chat-turns .chat-retry").HasAttribute("disabled"));
 
-        // a stored reply offers Copy only: Turn into note could not show its link on a chat this run did not write; the prompt keeps its attachment
-        await Pick(panel, "the older chat");
+        // a stored reply offers New chat from this and Copy only: Turn into note could not show its link on a chat this run did not write; the prompt keeps its attachment
+        await Pick(chats, "the older chat");
         Assert.Contains("pasted.png", panel.Find(".chat-turns .chat-prompt-att").TextContent);
-        await panel.InvokeAsync(() => panel.Find(".chat-turns .bubble.reply").Click());
-        Assert.Equal(["Copy"], MenuItems(panel));
+        await panel.InvokeAsync(() => panel.Find(".chat-turns .bubble.reply").DoubleClick());
+        Assert.Equal(["New chat from this", "Copy"], MenuItems(panel));
         await panel.InvokeAsync(() => panel.Find(".chat-turns .menu-backdrop").Click());   // closed, as a click outside does
 
         // Enter in the input sends a live turn, and the column shows the live chat again
@@ -301,8 +340,8 @@ public sealed class FindingPromptsTests : IDisposable
         await chat.AnswerAsync(next, "allow").WaitAsync(Wait);
         await sent.WaitAsync(Wait);
         // and on the live chat a reply offers Turn into note again
-        await panel.InvokeAsync(() => panel.Find(".chat-turns .bubble.reply").Click());
-        Assert.Equal(["Turn into note", "Turn into decision", "Copy"], MenuItems(panel));
+        await panel.InvokeAsync(() => panel.Find(".chat-turns .bubble.reply").DoubleClick());
+        Assert.Equal(["Turn into note", "Turn into decision", "New chat from this", "Copy"], MenuItems(panel));
     }
 
     [Fact(DisplayName = "A bubble in a filtered column acts on the real turn")]
@@ -316,13 +355,12 @@ public sealed class FindingPromptsTests : IDisposable
         UiService ui = ctx.Services.GetRequiredService<UiService>();
         ui.Panes.Navigate(ui.Panes.Active, $"item/{item}");
         IRenderedComponent<ChatPanel> panel = ctx.Render<ChatPanel>();
-        await OpenOverlay(panel);
-        await panel.InvokeAsync(() => Kind(panel, "replies").Click());
-        await panel.InvokeAsync(() => panel.Find(".ov-close").Click());
+        IRenderedComponent<ChatFilters> filters = ctx.Render<ChatFilters>();
+        await panel.InvokeAsync(() => Kind(filters, "replies").Click());
         Assert.All(panel.FindAll(".chat-turns .bubble"), b => Assert.Contains("reply", b.ClassList));
 
         // Turn into note on a reply the filter copied: the real turn's reply gets the note, and the filtered bubble shows its link
-        await panel.InvokeAsync(() => panel.FindAll(".chat-turns .bubble.reply")[0].Click());
+        await panel.InvokeAsync(() => panel.FindAll(".chat-turns .bubble.reply")[0].DoubleClick());
         await panel.InvokeAsync(() => panel.FindAll(".chat-turns [role=menu] [role=menuitem]").Single(i => i.TextContent.Trim() == "Turn into note").Click());
         System.Diagnostics.Stopwatch waited = System.Diagnostics.Stopwatch.StartNew();   // the note is written by the project's board writer, on the pool (#wi254 C3)
         while (chat.Turns[0].Parts.OfType<ReplyPart>().First().Note is null && waited.Elapsed < Wait) await Task.Delay(20);

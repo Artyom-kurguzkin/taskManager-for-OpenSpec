@@ -75,6 +75,9 @@ public sealed class UiService
     /// <summary>The tab the Settings page is on: "general" or an open project's folder (#wi160). Per window, never saved; a project no longer open is General again.</summary>
     public string SettingsTab { get; set; } = "general";
 
+    /// <summary>The work item New work item just made (#wi215 1.14): its page focuses the title, and Tab from there opens the description's editor, once. Null once taken.</summary>
+    public int? JustCreated { get; set; }
+
     // ── The worklog on screen: the side menu shows its filters and actions, and the feed reads the filters from here ──
 
     /// <summary>Fired when a worklog opens or closes, or its filters or people change; the side menu and the feed redraw.</summary>
@@ -86,6 +89,8 @@ public sealed class UiService
         public WorklogActions Actions { get; } = actions;
         public Pane? Pane { get; } = pane;
         public WorklogFilters Filter { get; set; } = new();
+        /// <summary>The "who" filter is still the app's user it started on (#wi215 1.12), not a choice of the user: it follows the name once git answers.</summary>
+        public bool WhoIsMe { get; set; }
         public IReadOnlyList<string> People { get; set; } = [];
         public IReadOnlyList<WorklogDay> Days { get; set; } = [];
         public IReadOnlySet<DateTime> SelectedDays { get; set; } = new HashSet<DateTime>();
@@ -184,13 +189,6 @@ public sealed class UiService
         if (!expanded) Examine(null);   // no menu, nowhere to show the metadata
     }
 
-    /// <summary>#wi255 1.2: the menu opens (expanded) and is told to draw; already expanded, it draws again (a section of it may have opened).</summary>
-    public void ExpandMenu()
-    {
-        SetMenuExpanded(true);
-        LayoutChanged?.Invoke();
-    }
-
     /// <summary>Ctrl+Shift+&lt;: the menu's collapse button, from the keyboard. Same state; the menu is told to draw.</summary>
     public void ToggleMenuExpanded()
     {
@@ -250,17 +248,18 @@ public sealed class UiService
 
     /// <summary>
     /// A worklog came on screen, in <paramref name="pane"/>. Filters start over unless a worklog of that pane was already open (the pane moving from one
-    /// item to the next); the other panes' worklogs stay as they are.
+    /// item to the next); the other panes' worklogs stay as they are. Starting over, "who" is <paramref name="me"/> (the app's user, #wi215 1.12) when given.
     /// </summary>
-    public void OpenWorklog(WorklogActions actions, Pane? pane = null)
+    public void OpenWorklog(WorklogActions actions, Pane? pane = null, string? me = null)
     {
         WorklogState? before = worklogs.FirstOrDefault(w => w.Pane == pane);
         WorklogState state = new(actions, pane);   // days belong to one item's feed
         if (before is not null)
         {
-            (state.Filter, state.People) = (before.Filter, before.People);
+            (state.Filter, state.People, state.WhoIsMe) = (before.Filter, before.People, before.WhoIsMe);
             worklogs.Remove(before);
         }
+        else if (me is not null) (state.Filter, state.People, state.WhoIsMe) = (new WorklogFilters(Who: me), [me], true);
         worklogs.Add(state);
         WorklogChanged?.Invoke();
     }
@@ -279,13 +278,19 @@ public sealed class UiService
     public void FilterWorklog(WorklogFilters filters)
     {
         if (Current is not { } w || filters == w.Filter) return;
+        if (filters.Who != w.Filter.Who) w.WhoIsMe = false;   // the user's choice is kept from here on
         w.Filter = filters;
         WorklogChanged?.Invoke();
     }
 
-    public void SetWorklogPeople(IReadOnlyList<string> people, WorklogActions? from = null)
+    /// <summary>The people in the feed opened with <paramref name="from"/>. While "who" is still the app's user (<paramref name="me"/>, as known now) that user is one of them, entries or not.</summary>
+    public void SetWorklogPeople(IReadOnlyList<string> people, WorklogActions? from = null, string? me = null)
     {
-        if (StateOf(from) is not { } w || people.SequenceEqual(w.People)) return;
+        if (StateOf(from) is not { } w) return;
+        bool moved = false;
+        if (w.WhoIsMe && me is not null && w.Filter.Who != me) { w.Filter = w.Filter with { Who = me }; moved = true; }   // git's name answered after the OS user stood in
+        if (w.WhoIsMe && !people.Contains(w.Filter.Who)) people = [.. people.Append(w.Filter.Who).Order(StringComparer.OrdinalIgnoreCase)];
+        if (!moved && people.SequenceEqual(w.People)) return;
         w.People = people;
         if (w.Filter.Who != "all" && !people.Contains(w.Filter.Who)) w.Filter = w.Filter with { Who = "all" };   // that person is not in this item's feed
         WorklogChanged?.Invoke();

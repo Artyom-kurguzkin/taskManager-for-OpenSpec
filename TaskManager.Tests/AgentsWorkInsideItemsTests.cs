@@ -90,7 +90,7 @@ public class AgentsWorkInsideItemsTests
         JsonArray tools = list.Result!["tools"]!.AsArray();
         Assert.DoesNotContain("board_create", tools.Select(t => (string?)t!["name"]));
         Assert.DoesNotContain("board_create", bridge.ToolNames);   // the chat Settings' list
-        Assert.Equal(["board_features", "board_get", "board_list", "board_log", "board_note", "board_update", "board_validate"], bridge.ToolNames);
+        Assert.Equal(["board_attach", "board_attachment", "board_features", "board_get", "board_list", "board_log", "board_note", "board_update", "board_validate"], bridge.ToolNames);
         JsonObject update = tools.Single(t => (string?)t!["name"] == "board_update")!["inputSchema"]!["properties"]!.AsObject();
         Assert.False(update.ContainsKey("status"));
         Assert.True(update.ContainsKey("subtasks"));
@@ -110,7 +110,7 @@ public class AgentsWorkInsideItemsTests
                 Assert.False(text.Contains(asks, StringComparison.OrdinalIgnoreCase), $"the {name} still say \"{asks}\"");
         foreach (string text in new[] { BoardMcp.Instructions, guide })
             Assert.Contains("ask the owner", text);
-        Assert.StartsWith("<!-- repo-tasks-guide v22 ", guide);
+        Assert.StartsWith("<!-- repo-tasks-guide v24 ", guide);
         Assert.Contains("one short `board_log` per event", guide);   // an event goes to board_log; board_note is for a hand-off worth a note file
         Assert.DoesNotContain("one short `board_note` per event", guide);
         foreach (string text in new[] { BoardMcp.Instructions, guide })   // #wi254 C7: a worktree's own path reaches the base board; nobody has to name the main repository
@@ -223,43 +223,123 @@ public class AgentsWorkInsideItemsTests
         using (OpenSpecStoreApi.InRepo(tree)) Assert.Empty(WorkItemsApi.EventsVia(item, "chat:c7wt#p1"));   // the worktree's own copy got none of it
     }
 
-    // #wi217: an agent signed the owner's name. A board write never carries a real person's name: the repository's git user.name or a contributor who is not an agent.
-    [Fact(DisplayName = "An agent that signs as a contributor writes as agent [model], and is told so")]
-    public async Task AgentCannotSignAsAContributor()
+    // #wi217 (owner, 4 Dec): the board tools are used by agents only. A write names its agent, and a person's name is refused, never renamed.
+    [Fact(DisplayName = "An agent that signs as a commit author is refused, and nothing is written")]
+    public async Task AgentCannotSignAsACommitAuthor()
     {
         using DemoRepo repo = new();
         Git(repo.Path, "init", "-q");
-        Commit(repo.Path, "Ann Owner", "first commit");   // #wi217 1.7: a person is a commit author (or git user.name), not any contributor
-        int item = repo.CreateItem("Demo item with a human contributor");
-        using (OpenSpecStoreApi.InRepo(repo.Path)) Assert.True(WorkItemsApi.SetContributors(item, ["Ann Owner"]).Success);
-        BoardSession session = new(repo.Path, "Claude chat", Model: "Opus 5.5");
+        Commit(repo.Path, "Ann Owner", "first commit");
+        int item = repo.CreateItem("Demo item an agent signs as a person on");
+        int before = repo.Events(item).Count;
 
-        string logged = Text(await CallAsync(session, "board_log", new JsonObject { ["id"] = item, ["text"] = "pretending", ["kind"] = "found", ["agent"] = "ann owner" }));
-        JsonNode noted = (await CallAsync(session, "board_note", new JsonObject { ["id"] = item, ["body"] = "A note in her name", ["agent"] = "Ann Owner" })).Result!;
-        JsonNode updated = (await CallAsync(session, "board_update", new JsonObject { ["id"] = item, ["title"] = "Renamed by an agent", ["agent"] = "Ann Owner" })).Result!;
+        foreach ((string tool, JsonObject args) in new[]
+        {
+            ("board_log", new JsonObject { ["id"] = item, ["text"] = "pretending", ["kind"] = "found", ["agent"] = "ann owner" }),
+            ("board_note", new JsonObject { ["id"] = item, ["body"] = "A note in her name", ["agent"] = "Ann Owner" }),
+            ("board_update", new JsonObject { ["id"] = item, ["title"] = "Renamed by an agent", ["agent"] = "Ann Owner" }),
+        })
+        {
+            McpResponse r = await CallAsync(repo, tool, args);
+            Assert.True((bool?)r.Result!["isError"], tool);
+            Assert.Contains("is a person", Text(r));
+            Assert.Contains("commit author", Text(r));
+            Assert.DoesNotContain("agent [", Text(r));
+        }
 
-        Assert.StartsWith($"#wi{item} e", logged);
-        Assert.Contains("agent [Opus 5.5]", logged);
-        Assert.Contains("agent [Opus 5.5]", noted.ToJsonString());
-        Assert.Contains("agent [Opus 5.5]", updated.ToJsonString());
-        WorkItemEvent[] after = [.. repo.Events(item).SkipWhile(e => e.Kind != "found")];
-        Assert.NotEmpty(after);
-        Assert.All(after, e => Assert.Equal("agent [Opus 5.5]", e.By));
-        using (OpenSpecStoreApi.InRepo(repo.Path)) Assert.Equal("agent [Opus 5.5]", WorkItemsApi.Get(item)!.AgentBy);
+        Assert.Equal(before, repo.Events(item).Count);
+        using (OpenSpecStoreApi.InRepo(repo.Path)) Assert.Equal("Demo item an agent signs as a person on", WorkItemsApi.Get(item)!.Title);
     }
 
-    [Fact(DisplayName = "An agent that signs as the repository's git user.name writes as agent [model]")]
+    [Fact(DisplayName = "An agent that signs as the repository's git user.name is refused")]
     public async Task AgentCannotSignAsTheGitUser()
     {
         using DemoRepo repo = new();
         int item = repo.CreateItem("Demo item in a git repository");
         Git(repo.Path, "init", "-q");
         Git(repo.Path, "config", "user.name", "Gil Gitname");
+        int before = repo.Events(item).Count;
 
-        string logged = Text(await CallAsync(new BoardSession(repo.Path, "Claude chat", Model: "Sonnet 5"), "board_log", new JsonObject { ["id"] = item, ["text"] = "pretending", ["agent"] = "Gil Gitname" }));
+        McpResponse r = await CallAsync(repo, "board_log", new JsonObject { ["id"] = item, ["text"] = "pretending", ["agent"] = "Gil Gitname" });
 
-        Assert.Contains("agent [Sonnet 5]", logged);
-        Assert.Equal("agent [Sonnet 5]", repo.Events(item)[^1].By);
+        Assert.True((bool?)r.Result!["isError"]);
+        Assert.Contains("\"Gil Gitname\" is a person", Text(r));
+        Assert.Contains("git user.name", Text(r));
+        Assert.Equal(before, repo.Events(item).Count);
+    }
+
+    [Fact(DisplayName = "An agent that signs with a name saved as a contributor is refused")]
+    public async Task AgentCannotSignAsASavedContributor()
+    {
+        using DemoRepo repo = new();
+        Git(repo.Path, "init", "-q");
+        Commit(repo.Path, "Ann Owner", "first commit");
+        int saved = repo.CreateItem("Demo item with a teammate as contributor");
+        int other = repo.CreateItem("Demo item the agent works in");
+        using (OpenSpecStoreApi.InRepo(repo.Path)) Assert.True(WorkItemsApi.SetContributors(saved, ["Ann Owner", "Dee Newcomer"]).Success);   // Dee never committed
+        int before = repo.Events(other).Count;
+
+        McpResponse r = await CallAsync(repo, "board_log", new JsonObject { ["id"] = other, ["text"] = "pretending", ["agent"] = "dee newcomer" });
+
+        Assert.True((bool?)r.Result!["isError"]);
+        Assert.Contains("is a person", Text(r));
+        Assert.Contains($"contributor saved on #wi{saved}", Text(r));
+        Assert.Equal(before, repo.Events(other).Count);
+    }
+
+    [Fact(DisplayName = "A write without agent is refused, and every write tool lists agent as required")]
+    public async Task WriteWithoutAgentIsRefused()
+    {
+        using DemoRepo repo = new();
+        int item = repo.CreateItem("Demo item written without a name");
+        int before = repo.Events(item).Count;
+        BoardTools tools = new();
+
+        foreach (string? blank in new[] { null, "", "  " })
+        {
+            ModelContextProtocol.McpException log = await Assert.ThrowsAsync<ModelContextProtocol.McpException>(() => tools.BoardLog(item, "unsigned", agent: blank!, repo: repo.Path));
+            ModelContextProtocol.McpException note = await Assert.ThrowsAsync<ModelContextProtocol.McpException>(() => tools.BoardNote(item, "unsigned", agent: blank!, repo: repo.Path));
+            ModelContextProtocol.McpException update = await Assert.ThrowsAsync<ModelContextProtocol.McpException>(() => tools.BoardUpdate(item, agent: blank!, title: "unsigned", repo: repo.Path));
+            Assert.All(new[] { log, note, update }, e => Assert.Contains("signed with the agent's name", e.Message));
+        }
+        Assert.Equal(before, repo.Events(item).Count);
+
+        McpResponse list = await new BoardBridge().AnswerAsync(new McpRequest("repo-tasks-test", "r-list", "tools/list", new JsonObject()), new BoardSession(repo.Path, "Claude chat")).WaitAsync(Wait);
+        foreach (JsonNode? t in list.Result!["tools"]!.AsArray())
+        {
+            bool writes = (string)t!["name"]! is "board_log" or "board_note" or "board_update" or "board_attach";
+            string[] required = [.. (t["inputSchema"]!["required"]?.AsArray() ?? []).Select(n => (string)n!)];
+            Assert.Equal(writes, t["inputSchema"]!["properties"]!.AsObject().ContainsKey("agent"));
+            Assert.Equal(writes, required.Contains("agent"));
+            if (writes) Assert.DoesNotContain("RTM_AGENT", t.ToJsonString());
+        }
+        Assert.DoesNotContain("RTM_AGENT", BoardMcp.Instructions);
+        Assert.DoesNotContain("RTM_AGENT", AgentGuide.Text("DevResources/plans"));
+    }
+
+    [Fact(DisplayName = "The chat panel's board calls reach the board signed with the chat agent's own name")]
+    public async Task ChatCallsAreSignedByTheChatAgent()
+    {
+        using DemoRepo repo = new();
+        Git(repo.Path, "init", "-q");
+        Commit(repo.Path, "Ann Owner", "first commit");
+        int item = repo.CreateItem("Demo item the chat writes in");
+        await using FakeAcpAgent agent = new("all") { BoardItem = item };   // its board calls carry no `agent`, as a model may leave it out
+        await using ChatSession chat = new(agent, new BoardBridge()) { Id = "c217f" };
+
+        ChatSession.Turn turn = await ChatTurns.AnsweredAsync(chat, "log it", repo.Path, Wait);
+
+        WorkItemEvent[] written = [.. repo.Events(item).Where(e => e.Via == "chat:c217f#p1")];
+        Assert.Equal(["note-added", "note-added", "subtask-added"], turn.Parts.OfType<EventPart>().Select(e => e.Kind));
+        Assert.NotEmpty(written);
+        Assert.All(written, e => Assert.Equal(ChatSession.AgentName, e.By));
+        // a name the chat's model gives itself is kept; a person's is refused there too
+        McpResponse own = await CallAsync(new BoardSession(repo.Path, ChatSession.AgentName), "board_log", new JsonObject { ["id"] = item, ["text"] = "mine", ["agent"] = "Claude helper" });
+        McpResponse person = await CallAsync(new BoardSession(repo.Path, ChatSession.AgentName), "board_log", new JsonObject { ["id"] = item, ["text"] = "hers", ["agent"] = "Ann Owner" });
+        Assert.Equal("Claude helper", repo.Events(item).Last(e => e.Text == "mine").By);
+        Assert.True((bool?)person.Result!["isError"]);
+        Assert.DoesNotContain(repo.Events(item), e => e.Text == "hers");
+        Assert.Null(own.Error);
     }
 
     [Fact(DisplayName = "An agent's own name, and the owner's own writes, are signed as before")]
@@ -269,7 +349,7 @@ public class AgentsWorkInsideItemsTests
         int item = repo.CreateItem("Demo item signed by its writers");
         using (OpenSpecStoreApi.InRepo(repo.Path)) Assert.True(WorkItemsApi.SetContributors(item, ["Ann Owner"]).Success);
 
-        string logged = Text(await CallAsync(new BoardSession(repo.Path, "Claude chat", Model: "Opus 5.5"), "board_log", new JsonObject { ["id"] = item, ["text"] = "mine", ["agent"] = "Claude wi217" }));
+        string logged = Text(await CallAsync(new BoardSession(repo.Path, "Claude chat"), "board_log", new JsonObject { ["id"] = item, ["text"] = "mine", ["agent"] = "Claude wi217" }));
         using (OpenSpecStoreApi.InRepo(repo.Path))
         using (WorkItemsApi.ActingAs("Ann Owner"))
             Assert.True(WorkItemsApi.LogEvent(item, "log", "the owner's own line").Success);
@@ -287,15 +367,96 @@ public class AgentsWorkInsideItemsTests
         Commit(repo.Path, "Bo Builder", "built it", "Co-Authored-By: Claude wi300 <noreply@anthropic.com>");
         int item = repo.CreateItem("Demo item with a former agent as contributor");
         using (OpenSpecStoreApi.InRepo(repo.Path)) Assert.True(WorkItemsApi.SetContributors(item, ["Claude wi100", "Bo Builder"]).Success);   // no item carries Claude wi100 as its agent stamp now
-        BoardSession session = new(repo.Path, "Claude chat", Model: "Opus 5.5");
+        BoardSession session = new(repo.Path, "Claude chat");
 
         string former = Text(await CallAsync(session, "board_log", new JsonObject { ["id"] = item, ["text"] = "a former agent", ["agent"] = "Claude wi100" }));
         string coAuthor = Text(await CallAsync(session, "board_log", new JsonObject { ["id"] = item, ["text"] = "a co-author", ["agent"] = "Claude wi300" }));
-        string author = Text(await CallAsync(session, "board_log", new JsonObject { ["id"] = item, ["text"] = "a commit author", ["agent"] = "bo builder" }));
+        McpResponse author = await CallAsync(session, "board_log", new JsonObject { ["id"] = item, ["text"] = "a commit author", ["agent"] = "bo builder" });
 
-        Assert.DoesNotContain("agent [", former + coAuthor);
-        Assert.Contains("agent [Opus 5.5]", author);
-        Assert.Equal(["Claude wi100", "Claude wi300", "agent [Opus 5.5]"], repo.Events(item).TakeLast(3).Select(e => e.By));
+        Assert.StartsWith($"#wi{item} e", former);
+        Assert.StartsWith($"#wi{item} e", coAuthor);
+        Assert.True((bool?)author.Result!["isError"]);
+        Assert.Equal(["Claude wi100", "Claude wi300"], repo.Events(item).TakeLast(2).Select(e => e.By));
+    }
+
+    // #wi217 (n983): at work item level only the people who bear responsibility are contributors; an agent's writes never add the agent.
+    [Fact(DisplayName = "An agent's writes never add the agent to the contributors")]
+    public async Task AgentWritesDoNotAddContributors()
+    {
+        using DemoRepo repo = new();
+        Git(repo.Path, "init", "-q");
+        Commit(repo.Path, "Ann Owner", "first commit");
+        int listed = repo.CreateItem("Demo item with an owner's list");
+        int derived = repo.CreateItem("Demo item without a saved list");
+        using (OpenSpecStoreApi.InRepo(repo.Path)) Assert.True(WorkItemsApi.SetContributors(listed, ["Ann Owner"]).Success);
+
+        foreach (int id in new[] { listed, derived })
+        {
+            await OkAsync(repo, "board_log", new JsonObject { ["id"] = id, ["text"] = "working", ["kind"] = "started", ["agent"] = "Claude wi217e" });
+            await OkAsync(repo, "board_note", new JsonObject { ["id"] = id, ["body"] = "A hand-off", ["agent"] = "Claude wi217e" });
+            await OkAsync(repo, "board_update", new JsonObject { ["id"] = id, ["title"] = "Renamed by an agent", ["subtasks"] = new JsonArray(new JsonObject { ["text"] = "A step" }), ["agent"] = "Claude wi217e" });
+        }
+
+        using (OpenSpecStoreApi.InRepo(repo.Path))
+        {
+            Assert.Equal(["Ann Owner"], WorkItemsApi.Get(listed)!.Contributors);
+            Assert.Null(WorkItemsApi.Get(derived)!.Assigned);   // still the commit authors, none saved by the agent
+            Assert.Equal("Claude wi217e", WorkItemsApi.Get(listed)!.AgentBy);   // the stamp is the agent's, not a contributor
+        }
+        Assert.DoesNotContain(repo.Events(listed).Concat(repo.Events(derived)), e => e.Kind.StartsWith("contributor") && e.By == "Claude wi217e");
+    }
+
+    [Fact(DisplayName = "An agent that passes contributors naming an agent is refused, and nothing is written")]
+    public async Task AgentContributorsArePersonsOnly()
+    {
+        using DemoRepo repo = new();
+        Git(repo.Path, "init", "-q");
+        Commit(repo.Path, "Ann Owner", "first commit");
+        int item = repo.CreateItem("Demo item an agent sets contributors on");
+        int before = repo.Events(item).Count;
+
+        McpResponse r = await CallAsync(repo, "board_update", new JsonObject { ["id"] = item, ["title"] = "Renamed with contributors", ["contributors"] = new JsonArray("Ann Owner", "Claude wi217e", "agent [Opus 5.5]"), ["agent"] = "Claude wi217e" });
+        JsonNode persons = await OkAsync(repo, "board_update", new JsonObject { ["id"] = item, ["contributors"] = new JsonArray("Ann Owner"), ["agent"] = "Claude wi217e" });
+
+        Assert.True((bool?)r.Result!["isError"]);
+        Assert.Contains("\"Claude wi217e\", \"agent [Opus 5.5]\"", Text(r));
+        Assert.Contains("not a person", Text(r));
+        using (OpenSpecStoreApi.InRepo(repo.Path))
+        {
+            Assert.Equal("Demo item an agent sets contributors on", WorkItemsApi.Get(item)!.Title);
+            Assert.Equal(["Ann Owner"], WorkItemsApi.Get(item)!.Assigned);   // persons only: accepted
+        }
+        Assert.DoesNotContain(repo.Events(item).Skip(before), e => e.Kind == "title" || e.Text.Contains("Claude wi217e"));
+        Assert.NotNull(persons);
+    }
+
+    [Fact(DisplayName = "Agent names already saved as contributors are not shown, and the owner's next contributor edit drops them")]
+    public async Task SavedAgentNamesAreHiddenAndDropped()
+    {
+        using DemoRepo repo = new();
+        Git(repo.Path, "init", "-q");
+        Commit(repo.Path, "Ann Owner", "first commit");
+        Commit(repo.Path, "Bo Builder", "second commit");
+        int item = repo.CreateItem("Demo item that carries an agent as contributor");
+        WorkItemsApi.ConfigureContributors(null, GitHistory.GitHistoryApi.IsPerson);   // what the app installs
+        using (OpenSpecStoreApi.InRepo(repo.Path))
+        using (GitHistory.GitHistoryApi.InRepo(repo.Path))
+        {
+            Assert.True(WorkItemsApi.SetContributors(item, ["Ann Owner", "Claude titlebar2", "Dee Newcomer"]).Success);   // saved before this fix; Dee is the owner's teammate, who never committed
+            Assert.Equal(["Ann Owner", "Dee Newcomer"], WorkItemsApi.Get(item)!.Contributors);
+        }
+
+        JsonNode got = JsonNode.Parse(Text(await CallAsync(repo, "board_get", new JsonObject { ["id"] = item })))!;
+        JsonNode listed = JsonNode.Parse(Text(await CallAsync(repo, "board_list", new JsonObject { ["format"] = "detailed", ["contributor"] = "Claude titlebar2" })))!;
+
+        Assert.Equal(["Ann Owner", "Dee Newcomer"], got["contributors"]!.AsArray().Select(c => (string)c!));
+        Assert.Equal(0, (int)listed["total"]!);
+        using (OpenSpecStoreApi.InRepo(repo.Path))
+        using (GitHistory.GitHistoryApi.InRepo(repo.Path))
+        {
+            Assert.True(WorkItemsApi.SetContributors(item, [.. WorkItemsApi.Get(item)!.Contributors, "Bo Builder"]).Success);   // the owner adds a person, from what the page shows
+            Assert.Equal(["Ann Owner", "Dee Newcomer", "Bo Builder"], WorkItemsApi.Get(item)!.Assigned);
+        }
     }
 
     // #wi217 1.6: the agents the app starts commit as agent [model], never under the owner's git config (the screenshot's row was such a commit).
@@ -412,6 +573,161 @@ public class AgentsWorkInsideItemsTests
         Assert.Equal(subject, c.Subject);
         Assert.Equal("Zoë Ödegaard", c.Author);
         Assert.Equal(subject, GitHistory.GitHistoryApi.ReadCommit(c.Hash)?.Subject);   // git show, one commit
+    }
+
+    // #wi260: an agent reads and writes the feed's attachments over MCP (board_get lists them, board_attachment returns one, board_attach stores one).
+    private const string Png1x1 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
+
+    /// <summary>A note on the item, by the app, with a PNG attached the way a paste attaches it; the note id and the attachment's path.</summary>
+    private static (int Note, string Path) NoteWithImage(DemoRepo repo, int item, string name = "screen shot.png")
+    {
+        using IDisposable inRepo = OpenSpecStoreApi.InRepo(repo.Path);
+        Notes.PublicDTOs.WrittenNote w = Notes.NotesApi.Write(item, "Ann Owner", new Notes.PublicDTOs.NoteDraft("A note with a screenshot"), _ => []);
+        Assert.True(w.Success, w.Message);
+        Assert.True(Notes.NotesApi.AttachBytes(w.NoteId, name, Convert.FromBase64String(Png1x1)).Success);
+        return (w.NoteId, Notes.NotesApi.Get(w.NoteId)!.Attachments.Single());
+    }
+
+    [Fact(DisplayName = "board_get detailed lists each note's and the description's attachments")]
+    public async Task GetListsAttachments()
+    {
+        using DemoRepo repo = new();
+        int item = repo.CreateItem("Demo item with attachments");
+        (int note, string notePath) = NoteWithImage(repo, item);
+        string descPath;
+        using (OpenSpecStoreApi.InRepo(repo.Path))
+        {
+            (bool ok, string path) = Notes.NotesApi.AttachItemImage(repo.Path, item, "plan.png", Convert.FromBase64String(Png1x1));
+            Assert.True(ok, path);
+            descPath = path;
+            Assert.True(WorkItemsApi.SetDescription(item, WorkItemsApi.GetDescription(item).TrimEnd() + $"\n\n![]({path})\n").Success);
+        }
+
+        JsonNode got = (await OkAsync(repo, "board_get", new JsonObject { ["id"] = item, ["format"] = "detailed" }))["structuredContent"]!;
+        JsonNode concise = (await OkAsync(repo, "board_get", new JsonObject { ["id"] = item }))["structuredContent"]!;
+
+        JsonNode a = got["notes"]!.AsArray().Single(n => (int)n!["id"]! == note)!["attachments"]!.AsArray().Single()!;
+        Assert.Equal(notePath, (string?)a["path"]);
+        Assert.Equal(Convert.FromBase64String(Png1x1).Length, (long?)a["size"]);
+        Assert.Equal("image/png", (string?)a["type"]);
+        JsonNode d = got["descriptionAttachments"]!.AsArray().Single()!;
+        Assert.Equal(descPath, (string?)d["path"]);
+        Assert.Equal("image/png", (string?)d["type"]);
+        Assert.Null(concise["descriptionAttachments"]);   // concise stays short
+    }
+
+    [Fact(DisplayName = "An agent reads an image attachment back as image content, and a text one as text")]
+    public async Task ReadsAnImageBack()
+    {
+        using DemoRepo repo = new();
+        int item = repo.CreateItem("Demo item with a screenshot");
+        (int note, string path) = NoteWithImage(repo, item);
+        using (OpenSpecStoreApi.InRepo(repo.Path)) Assert.True(Notes.NotesApi.AttachBytes(note, "output.log", System.Text.Encoding.UTF8.GetBytes("line one\nline two ✓\n")).Success);
+
+        JsonNode image = await OkAsync(repo, "board_attachment", new JsonObject { ["id"] = item, ["path"] = path });
+        JsonNode text = await OkAsync(repo, "board_attachment", new JsonObject { ["id"] = item, ["path"] = "output.log" });   // a file name the item's attachments name once is enough
+
+        JsonNode block = image["content"]!.AsArray().Single(c => (string?)c!["type"] == "image")!;
+        Assert.Equal("image/png", (string?)block["mimeType"]);
+        Assert.Equal(Png1x1, (string?)block["data"]);
+        Assert.Contains(text["content"]!.AsArray(), c => (string?)c!["type"] == "text" && (string?)c["text"] == "line one\nline two ✓\n");
+    }
+
+    [Fact(DisplayName = "An agent attaches a file to a note: it is stored, the attachment-added event recorded and the note lists it")]
+    public async Task AttachesToANote()
+    {
+        using DemoRepo repo = new();
+        int item = repo.CreateItem("Demo item an agent attaches to");
+        JsonNode written = (await OkAsync(repo, "board_note", new JsonObject { ["id"] = item, ["body"] = "Results", ["agent"] = "Claude wi260a" }))["structuredContent"]!;
+        int note = (int)written["noteId"]!;
+        byte[] bytes = System.Text.Encoding.UTF8.GetBytes("Passed!  - Failed: 0, Passed: 3");
+
+        JsonNode r = (await OkAsync(repo, "board_attach", new JsonObject { ["id"] = item, ["note"] = note, ["fileName"] = "results.txt", ["content"] = Convert.ToBase64String(bytes), ["agent"] = "Claude wi260a" }))["structuredContent"]!;
+
+        string path = (string)r["path"]!;
+        Assert.Equal($"local/task-tracking/wi{item}/n{note}/results.txt", path);
+        Assert.Equal(bytes, File.ReadAllBytes(Path.Combine(repo.Path, path)));
+        using (OpenSpecStoreApi.InRepo(repo.Path)) Assert.Equal([path], Notes.NotesApi.Get(note)!.Attachments);
+        WorkItemEvent added = repo.Events(item).Last(e => e.Kind == "attachment-added");
+        Assert.Equal("Claude wi260a", added.By);
+        string log = File.ReadAllText(repo.LogPath(item));
+        Assert.Contains(Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes)).ToLowerInvariant(), log);   // the same event the app writes: path, size, sha256
+        JsonNode back = await OkAsync(repo, "board_attachment", new JsonObject { ["id"] = item, ["path"] = path });
+        Assert.Contains(back["content"]!.AsArray(), c => (string?)c!["text"] == "Passed!  - Failed: 0, Passed: 3");
+    }
+
+    [Fact(DisplayName = "An agent attaches an image to the description, which links it")]
+    public async Task AttachesToTheDescription()
+    {
+        using DemoRepo repo = new();
+        int item = repo.CreateItem("Demo item with a description image");
+
+        JsonNode r = (await OkAsync(repo, "board_attach", new JsonObject { ["id"] = item, ["fileName"] = "mock.png", ["content"] = Png1x1, ["agent"] = "Claude wi260a" }))["structuredContent"]!;
+
+        string path = (string)r["path"]!;
+        Assert.Equal($"local/task-tracking/wi{item}/mock.png", path);
+        Assert.True(File.Exists(Path.Combine(repo.Path, path)));
+        using (OpenSpecStoreApi.InRepo(repo.Path)) Assert.Contains($"![]({path})", WorkItemsApi.GetDescription(item));
+        JsonNode back = await OkAsync(repo, "board_attachment", new JsonObject { ["id"] = item, ["path"] = path });
+        Assert.Contains(back["content"]!.AsArray(), c => (string?)c!["type"] == "image");
+    }
+
+    [Fact(DisplayName = "Reading a path outside the item's attachments is refused")]
+    public async Task TraversalIsRefused()
+    {
+        using DemoRepo repo = new();
+        int item = repo.CreateItem("Demo item read from");
+        int other = repo.CreateItem("Another demo item");
+        NoteWithImage(repo, item);
+        (_, string othersPath) = NoteWithImage(repo, other, "theirs.png");
+        string unlisted = Path.Combine(repo.Path, "local", "task-tracking", $"wi{item}", "unlisted.txt");
+        File.WriteAllText(unlisted, "no event names me");
+        string proposal;
+        using (OpenSpecStoreApi.InRepo(repo.Path)) proposal = Path.Combine(WorkItemsApi.Get(item)!.Path, "proposal.md");
+
+        foreach (string path in new[] { $"local/task-tracking/wi{item}/../../../{Path.GetRelativePath(repo.Path, proposal).Replace('\\', '/')}", proposal, $"local/task-tracking/wi{item}/unlisted.txt", othersPath, "../secret.txt" })
+        {
+            McpResponse r = await CallAsync(repo, "board_attachment", new JsonObject { ["id"] = item, ["path"] = path });
+            Assert.True((bool?)r.Result!["isError"], path);
+            Assert.Contains("not an attachment of", Text(r));
+        }
+    }
+
+    [Fact(DisplayName = "An attachment over 10 MB is refused, and nothing is written")]
+    public async Task OversizeIsRefused()
+    {
+        using DemoRepo repo = new();
+        int item = repo.CreateItem("Demo item with a big file");
+        int before = repo.Events(item).Count;
+
+        McpResponse r = await CallAsync(repo, "board_attach", new JsonObject { ["id"] = item, ["fileName"] = "big.bin", ["content"] = Convert.ToBase64String(new byte[10 * 1024 * 1024 + 1]), ["agent"] = "Claude wi260a" });
+
+        Assert.True((bool?)r.Result!["isError"]);
+        Assert.Contains("10 MB", Text(r));
+        Assert.Equal(before, repo.Events(item).Count);
+        Assert.False(Directory.Exists(Path.Combine(repo.Path, "local")));
+    }
+
+    [Fact(DisplayName = "board_attach without agent is refused")]
+    public async Task AttachNeedsAnAgent()
+    {
+        using DemoRepo repo = new();
+        int item = repo.CreateItem("Demo item attached to without a name");
+        int before = repo.Events(item).Count;
+        BoardTools tools = new();
+
+        foreach (string? blank in new[] { null, "", "  " })
+        {
+            ModelContextProtocol.McpException e = await Assert.ThrowsAsync<ModelContextProtocol.McpException>(() => tools.BoardAttach(item, "a.txt", content: Convert.ToBase64String([1, 2]), agent: blank!, repo: repo.Path));
+            Assert.Contains("signed with the agent's name", e.Message);
+        }
+        Assert.Equal(before, repo.Events(item).Count);
+        Assert.False(Directory.Exists(Path.Combine(repo.Path, "local")));
+        McpResponse list = await new BoardBridge().AnswerAsync(new McpRequest("repo-tasks-test", "r-list", "tools/list", new JsonObject()), new BoardSession(repo.Path, "Claude chat")).WaitAsync(Wait);
+        JsonNode attach = list.Result!["tools"]!.AsArray().Single(t => (string?)t!["name"] == "board_attach")!;
+        Assert.Contains("agent", attach["inputSchema"]!["required"]!.AsArray().Select(n => (string?)n));
+        JsonNode read = list.Result!["tools"]!.AsArray().Single(t => (string?)t!["name"] == "board_attachment")!;
+        Assert.False(read["inputSchema"]!["properties"]!.AsObject().ContainsKey("agent"));   // a read
     }
 
     /// <summary>An empty commit by <paramref name="author"/>, with an optional trailer paragraph.</summary>

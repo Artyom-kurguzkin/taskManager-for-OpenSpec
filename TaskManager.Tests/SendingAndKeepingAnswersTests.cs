@@ -475,8 +475,8 @@ public sealed class SendingAndKeepingAnswersTests : IDisposable
         ui.Examine((repo.Path, examined));   // the active pane's item comes first
         IRenderedComponent<ChatStream> column = ctx.Render<ChatStream>(p => p.Add(c => c.Turns, chat.Turns).Add(c => c.Root, repo.Path));
 
-        await column.InvokeAsync(() => column.Find(".bubble.reply").Click());
-        Assert.Equal(["Turn into note", "Turn into decision", "Copy"], column.FindAll("[role=menu] [role=menuitem]").Select(i => i.TextContent.Trim()));
+        await column.InvokeAsync(() => column.Find(".bubble.reply").DoubleClick());
+        Assert.Equal(["Turn into note", "Turn into decision", "New chat from this", "Copy"], column.FindAll("[role=menu] [role=menuitem]").Select(i => i.TextContent.Trim()));
         await column.InvokeAsync(() => column.FindAll("[role=menu] [role=menuitem]")[0].Click());
 
         string reply = string.Concat(FakeAcpAgent.ReplyChunks("summarise it"));
@@ -505,7 +505,7 @@ public sealed class SendingAndKeepingAnswersTests : IDisposable
 
         // with no item in the active pane, the examined item takes it; as a decision
         ui.Panes.Navigate(ui.Panes.Active, "board");
-        await column.InvokeAsync(() => column.Find(".bubble.reply").Click());
+        await column.InvokeAsync(() => column.Find(".bubble.reply").DoubleClick());
         await column.InvokeAsync(() => column.FindAll("[role=menu] [role=menuitem]")[1].Click());
         await Until(() => { using (OpenSpecStoreApi.InRepo(repo.Path)) return NotesApi.GetAll().Any(n => n.WorkItemId == examined); });
         using (OpenSpecStoreApi.InRepo(repo.Path)) Assert.True(Assert.Single(NotesApi.GetAll(), n => n.WorkItemId == examined).IsDecision);
@@ -533,7 +533,7 @@ public sealed class SendingAndKeepingAnswersTests : IDisposable
         UiService ui = ctx.Services.GetRequiredService<UiService>();
         ui.Panes.Navigate(ui.Panes.Active, $"item/{item}");
         IRenderedComponent<ChatStream> column = ctx.Render<ChatStream>(p => p.Add(c => c.Turns, chat.Turns).Add(c => c.Root, repo.Path));
-        await column.InvokeAsync(() => column.Find(".bubble.reply").Click());
+        await column.InvokeAsync(() => column.Find(".bubble.reply").DoubleClick());
         IElement turn = column.FindAll("[role=menu] [role=menuitem]")[0];
         string folder;
         using (OpenSpecStoreApi.InRepo(repo.Path)) folder = Path.GetFileName(WorkItems.WorkItemsApi.Get(item)!.Path);

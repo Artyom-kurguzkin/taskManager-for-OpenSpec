@@ -1,13 +1,14 @@
 using System.Globalization;
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Web;
+using Microsoft.JSInterop;
 using TaskManager.Components.Pages;
 using WorkItems.PublicDTOs;
 using TaskManager.Helpers;
 
 namespace TaskManager.Components.Pages;
 
-public partial class Roadmap
+public partial class Roadmap : IDisposable
 {
     // A click draws the calendar only for what it changed: the handlers below say so (StateHasChanged). A click on a bar or row is the board's (it draws, and the
     // calendar with it as its parameters are set); the controls stop the click, so it is not taken for one on the background, which lets go of the examined item.
@@ -34,66 +35,166 @@ public partial class Roadmap
     /// <summary>The menu of a column's group (project root, column key): the board's column actions. Null leaves the group names plain text.</summary>
     [Parameter] public RenderFragment<(string Root, string Column)>? GroupMenu { get; set; }
 
+    /// <summary>The saved resolution (day, week, fortnight, month, year), first day in view and fold of the items column: read when the calendar opens (#wi259).</summary>
+    [Parameter] public string? Scale { get; set; }
+    [Parameter] public DateOnly? At { get; set; }
+    [Parameter] public bool ItemsShut { get; set; }
+    /// <summary>The resolution, the first day in view or the fold changed: the view options keep them.</summary>
+    [Parameter] public EventCallback<(string Scale, DateOnly At, bool ItemsShut)> OnView { get; set; }
+    /// <summary>A bar was dragged (#wi259): the project's root, the item and its new start and due dates.</summary>
+    [Parameter] public EventCallback<(string Root, int Id, DateOnly? Started, DateOnly? Due)> OnDates { get; set; }
+
     [Inject] private IServiceProvider Services { get; set; } = default!;
+    [Inject] private IJSRuntime Js { get; set; } = default!;
 
     /// <summary>The day by the app's clock.</summary>
     private DateOnly Today => Ui.Today(Ui.ClockOf(Services));
-    private DateOnly? anchored;   // the month shown; the clock's day until a move
-    private DateOnly anchor { get => anchored ?? Today; set => anchored = value; }
-    private string zoom = "month";
-    private readonly HashSet<string> collapsed = [];   // groups folded shut, by key
-
-    // Worked out once per set of parameters (the groups) and once per move or zoom (the window), not each time the markup asks.
+    private string scale = "day";
+    private bool itemsShut;
     private RoadmapWindow? window;
-    private DateOnly windowAnchor;
-    private string windowZoom = "";
-    private RoadmapWindow Window
-    {
-        get
-        {
-            if (window is null || windowAnchor != anchor || windowZoom != zoom) (window, windowAnchor, windowZoom) = (RoadmapModel.Window(anchor, zoom), anchor, zoom);
-            return window;
-        }
-    }
-    private int Cw => zoom == "quarter" ? 44 : 26;   // column width in px
+    private RoadmapWindow Window => window!;
+    private (DateOnly First, DateOnly Last) seen;   // the days in view, as the script last said
+    private readonly HashSet<string> collapsed = [];   // groups folded shut, by key
+    private ElementReference scroller;
+    private DotNetObjectReference<Roadmap>? self;
+    private double? scrollTo;   // after the next draw: scroll the timeline to this many pixels ...
+    private double shift;       // ... or by this many (columns were added on the left)
+
     private IReadOnlyList<RoadmapGroup>? groups;
     private IReadOnlyList<RoadmapGroup> Groups => groups ??= RoadmapModel.Groups(Projects, Multi);
 
-    protected override void OnParametersSet() => groups = null;
+    protected override void OnParametersSet()
+    {
+        groups = null;
+        if (window is not null) return;   // the saved spot is read once, when the calendar opens; after that the calendar keeps its own
+        scale = RoadmapModel.ScaleOf(Scale);
+        itemsShut = ItemsShut;
+        Place(At ?? RoadmapModel.Lead(Today, scale));
+    }
 
-    private void Zoom(string key) { zoom = key; StateHasChanged(); }
-    private void Go(DateOnly to) { anchor = to; StateHasChanged(); }
+    /// <summary>Draws the window around <paramref name="first"/> and scrolls it to be the first day in view after the draw.</summary>
+    private void Place(DateOnly first)
+    {
+        window = RoadmapModel.Window(first, scale);
+        seen = (first, first.AddDays((int)(1200 / Window.Pd)));
+        scrollTo = Window.DayOf(first) * Window.Pd;
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+        {
+            self = DotNetObjectReference.Create(this);
+            double px = scrollTo ?? 0;
+            scrollTo = null;
+            shift = 0;
+            await Js.InvokeVoidAsync("rtm.rmWatch", scroller, self, px);
+            return;
+        }
+        if (scrollTo is double to) { scrollTo = null; shift = 0; await Js.InvokeVoidAsync("rtm.rmScrollTo", scroller, to); }
+        else if (shift != 0) { double by = shift; shift = 0; await Js.InvokeVoidAsync("rtm.rmShift", scroller, by); }
+    }
+
+    public void Dispose() => self?.Dispose();
+
+    /// <summary>The script: the view scrolled near an edge; a chunk of columns more on that side (on the left, the view is moved by as much so it stays on the same days).</summary>
+    [JSInvokable]
+    public void Extend(int dir)
+    {
+        RoadmapWindow before = Window;
+        window = RoadmapModel.Extend(before, dir);
+        if (dir < 0) shift += (before.Start.DayNumber - Window.Start.DayNumber) * Window.Pd;
+        StateHasChanged();
+    }
+
+    /// <summary>The script: the scroll settled with these days (from the window's start) in view. The header names them; the first is kept as the view's spot.</summary>
+    [JSInvokable]
+    public async Task Seen(int first, int last)
+    {
+        (DateOnly First, DateOnly Last) now = (Window.Start.AddDays(first), Window.Start.AddDays(Math.Max(first, last)));
+        if (now == seen) return;
+        string label = RangeLabel;
+        seen = now;
+        if (RangeLabel != label) StateHasChanged();
+        await Saved();
+    }
+
+    /// <summary>The script: a bar was dragged by <paramref name="days"/> days by an edge (start, end) or its middle (move); the new dates go to the board, which writes them.</summary>
+    [JSInvokable]
+    public async Task BarDragged(int id, string root, string edge, int days)
+    {
+        if (Groups.SelectMany(g => g.Rows).FirstOrDefault(r => r.Root == root && r.Item.Id == id) is not { } row) return;
+        if (RoadmapModel.Dragged(row.Item, edge, days) is not { } to) return;
+        await OnDates.InvokeAsync((root, id, to.Started, to.Due));
+    }
+
+    private Task Saved() => OnView.InvokeAsync((scale, seen.First, itemsShut));
+
+    private async Task Zoom(string key)
+    {
+        if (key == scale) return;
+        scale = key;
+        Place(seen.First);
+        StateHasChanged();
+        await Saved();
+    }
+
+    private void GoToday()
+    {
+        Place(RoadmapModel.Lead(Today, scale));
+        StateHasChanged();
+    }
+
+    private async Task Fold()
+    {
+        itemsShut = !itemsShut;
+        StateHasChanged();
+        await Saved();
+    }
+
     private string Colour(RoadmapRow r)
     {
         RoadmapSource? p = Projects.FirstOrDefault(p => p.Root == r.Root);
         return BoardModel.ColourOf(r.Item, ColorBy, Today, p?.Colours);
     }
 
+    /// <summary>The days in view, by month (by year at the year resolution).</summary>
     private string RangeLabel
     {
         get
         {
-            DateOnly first = new(anchor.Year, anchor.Month, 1);
-            return Ui.Month(first) + " – " + Ui.Month(first.AddMonths(zoom == "quarter" ? 5 : 2));
+            Func<DateOnly, string> name = scale == "year" ? d => d.Year.ToString(CultureInfo.InvariantCulture) : Ui.Month;
+            string a = name(seen.First), b = name(seen.Last);
+            return a == b ? a : a + " – " + b;
         }
     }
 
-    /// <summary>The month names across the header: each starts at its first column and runs to the next month's.</summary>
-    private IEnumerable<(string Label, int Col, int Span)> Months
+    /// <summary>The header's upper line: the months across it (the years at the month and year resolutions), each from its first day to the next one's.</summary>
+    private IEnumerable<(string Label, int X, int Days)> Spans
     {
         get
         {
             RoadmapWindow w = Window;
-            DateOnly first = new(anchor.Year, anchor.Month, 1);
-            int count = zoom == "quarter" ? 6 : 3;
-            for (int i = 0; i < count; i++)
+            bool years = scale is "month" or "year";
+            for (DateOnly d = w.Start; d <= w.End;)
             {
-                DateOnly m = first.AddMonths(i);
-                int col = i == 0 ? 0 : w.ColumnOf(m), next = i == count - 1 ? w.Columns : w.ColumnOf(m.AddMonths(1));
-                yield return (zoom == "quarter" ? Ui.MonthName(m) : Ui.MonthLong(m), col, next - col);
+                DateOnly next = years ? new DateOnly(d.Year, 1, 1).AddYears(1) : new DateOnly(d.Year, d.Month, 1).AddMonths(1);
+                DateOnly end = next > w.End ? w.End.AddDays(1) : next;
+                yield return (years ? d.Year.ToString(CultureInfo.InvariantCulture) : scale == "day" ? Ui.MonthLong(d) : Ui.Month(d), w.DayOf(d), end.DayNumber - d.DayNumber);
+                d = next;
             }
         }
     }
+
+    /// <summary>A column's tick: its day of the month, the month's short name at the month resolution, the year at the year resolution; "first" where a month (a year) begins in it.</summary>
+    private (string Label, bool First) Tick(DateOnly day, int days) => scale switch
+    {
+        "month" => (day.ToString("MMM", CultureInfo.InvariantCulture), day.Month == 1),
+        "year" => (day.Year.ToString(CultureInfo.InvariantCulture), false),
+        _ => (day.Day.ToString(CultureInfo.InvariantCulture), day.Day <= days),
+    };
+
+    private static string Num(double v) => v.ToString("0.###", CultureInfo.InvariantCulture);
 
     private (RoadmapBar Bar, string Text)? GroupBar(IReadOnlyList<RoadmapRow> rows)
     {

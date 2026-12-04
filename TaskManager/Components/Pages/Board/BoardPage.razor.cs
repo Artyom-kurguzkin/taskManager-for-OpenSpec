@@ -394,6 +394,10 @@ public partial class BoardPage
         shown.Status == written.Status && shown.Priority == written.Priority && (shown.Label ?? "") == (written.Label ?? "")
         && shown.Contributors.SequenceEqual(written.Contributors) && shown.Features.Select(f => f.Path).SequenceEqual(written.Features.Select(f => f.Path));
 
+    /// <summary>A project's colour map: the one it had when it holds the same (a card draws again only when what it shows changed, #wi254 2.19).</summary>
+    private IReadOnlyDictionary<string, string> SameColours(string root, IReadOnlyDictionary<string, string> made) =>
+        projects.FirstOrDefault(p => p.Root == root)?.Colours is { } had && had.Count == made.Count && made.All(c => had.TryGetValue(c.Key, out string? v) && v == c.Value) ? had : made;
+
     /// <summary>Builds the columns, rows and cards from what was read, for the current options; no repository read. Stamps the cards and the grid, which draw again for it.</summary>
     private void Reproject()
     {
@@ -409,7 +413,7 @@ public partial class BoardPage
         IReadOnlyList<FieldValue> statusColumns = BoardModel.StatusColumns(reads.Select(x => x.Statuses), reads.Count > 1 ? O.Merges : null);
         // Build reads the project's own git history and files (the commit filter, which waits for git at the start), so it runs inside it
         projects = reads.Select(x => new Project(x.Root, Path.GetFileName(x.Root), x.Items, x.Features, x.Names,
-            Workspace.In(x.Root, () => BoardModel.Build(x.Items, x.Features, x.Lanes, (Workspace.IsGitReady(x.Root) ? Opt : Opt with { Commit = "any" }) with { ShowEmpty = true }, Today, statusColumns)), BoardModel.ColourMap(O.ColorBy, x.Items, x.Features), x.Statuses, x.Dirty, x.Failing, x.Bugs)).ToList();
+            Workspace.In(x.Root, () => BoardModel.Build(x.Items, x.Features, x.Lanes, (Workspace.IsGitReady(x.Root) ? Opt : Opt with { Commit = "any" }) with { ShowEmpty = true }, Today, statusColumns)), SameColours(x.Root, BoardModel.ColourMap(O.ColorBy, x.Items, x.Features)), x.Statuses, x.Dirty, x.Failing, x.Bugs)).ToList();
         // empty categories go once every project is built: a column is dropped only when it is empty in all of them
         IReadOnlyList<IReadOnlyList<BoardSection>> kept = BoardModel.DropEmpty([.. projects.Select(p => p.Sections)], Opt);
         IReadOnlyList<bool> drawn = BoardModel.DrawnProjects(kept, Opt);
@@ -419,20 +423,32 @@ public partial class BoardPage
         projects = [.. projects.Select(p => p with { Sections = BoardModel.MarkAbsent(p.Sections, Opt, p.Statuses, aligned) })];
         projectedFor = O;
         loadVersion++;
-        cardHandlers.Clear();   // the callbacks act on this load's project and columns; the cards are drawn again for the new ones
+        if (cardHandlers.Count > 4 * Math.Max(1024, projects.Sum(p => p.Items.Count))) { cardHandlers.Clear(); cardVersion++; }   // #wi254 2.19: the callbacks find their project, column and item when called, so they outlive a load; only a pile of gone ones is let go
         selectedColumns.RemoveWhere(k => !HeadColumns.Contains(k));
         selected.RemoveWhere(s => !projects.Any(p => p.Root == s.Root && p.Items.Any(i => i.Id == s.Id)));
         cachedFor = null;   // the examined item's neighbours are read again
         if (Popups.Examined is (string xr, int xi) && !projects.Any(p => p.Root == xr && p.Items.Any(i => i.Id == xi))) Popups.Examine(null);
         selectedProjects.RemoveWhere(r => !Multi || !projects.Any(p => p.Root == r));
         selectedRows.RemoveWhere(k => !projects.Any(p => p.Sections.Any(s => RowKeys(s).Contains(k))));   // a hidden row, or another row field
-        // a row that is what it was (same item, place and column content) keeps its instance, so the grid has nothing new to build for it
-        Dictionary<string, GridRow> was = [];
-        foreach (GridRow r in rows) was.TryAdd(r.Key, r);
-        rows = [.. projects.SelectMany((p, n) => !p.Drawn ? [] : BoardModel.Rows(p.Sections, p.Names, p.Root, p.Name, n * 1000, p.Bugs))
-            .Select(r => was.TryGetValue(r.Key, out GridRow? old) && old with { Column = r.Column } == r && old.Column.Key == r.Column.Key && old.Column.Label == r.Column.Label
-                && old.Column.Items.SequenceEqual(r.Column.Items) ? old : r)];
-        groups = rows.GroupBy(r => r.Group).ToDictionary(g => g.Key, g => (g.First().Column, g.First().Category, g.First().Root));
+        // #wi254 2.19: the list's rows are made for the list only (the board, the calendar and the charts draw from the projects' columns): a change on a large board makes no row per item
+        RowsMade = 0;
+        if (View != "list") { rows = []; groups = []; }
+        else
+        {
+            // a row that is what it was (same item, place and column content) keeps its instance, so the grid has nothing new to build for it; a column's content is compared once, not per row
+            Dictionary<string, GridRow> was = [];
+            foreach (GridRow r in rows) was.TryAdd(r.Key, r);
+            Dictionary<(BoardColumn, BoardColumn), bool> sameColumn = [];
+            bool Same(BoardColumn a, BoardColumn b)
+            {
+                if (ReferenceEquals(a, b)) return true;
+                if (!sameColumn.TryGetValue((a, b), out bool same)) sameColumn[(a, b)] = same = a.Key == b.Key && a.Label == b.Label && a.Items.SequenceEqual(b.Items);
+                return same;
+            }
+            rows = [.. projects.SelectMany((p, n) => !p.Drawn ? [] : BoardModel.Rows(p.Sections, p.Names, p.Root, p.Name, n * 1000, p.Bugs))
+                .Select(r => was.TryGetValue(r.Key, out GridRow? old) && old with { Column = r.Column } == r && Same(old.Column, r.Column) ? old : Made(r))];
+            groups = rows.GroupBy(r => r.Group).ToDictionary(g => g.Key, g => (g.First().Column, g.First().Category, g.First().Root));
+        }
         if (gridSettings is null && O.ListSettings is string json)
             try { gridSettings = System.Text.Json.JsonSerializer.Deserialize<DataGridSettings>(json); ForgetVisibility(gridSettings); } catch (System.Text.Json.JsonException) { }
         if (grid is null) FillGroups();   // before the grid's first render: grouped from the start, not flat first and regrouped after it (a second pass over every row)
@@ -465,8 +481,16 @@ public partial class BoardPage
         return [.. items.Where(i => i.Tests is { Count: > 0 } links && links.Any(t => failed.Contains((t.Suite, t.Test)))).Select(i => i.Id)];
     }
 
-    /// <summary>Stamps what the board's cards were made for: a load makes new items, columns and callbacks, so every card is drawn again for it (and only then).</summary>
+    /// <summary>Stamps a load: the list's grid draws again for it (<see cref="listVersion"/> goes with it); the cards do not (#wi254 2.19: a card draws when what it shows changed).</summary>
     private long loadVersion;
+
+    /// <summary>What the cards' callbacks are of: moves only when they are let go of (a card holding a gone one is drawn again).</summary>
+    private long cardVersion;
+
+    /// <summary>How many list rows the last projection made new (the others kept their instance; none outside the list view): a test checks that a one-item change makes few.</summary>
+    internal int RowsMade { get; private set; }
+
+    private GridRow Made(GridRow row) { RowsMade++; return row; }
 
     /// <summary>One card's callbacks, kept for the load (a card draws only when its key changes, so the callbacks it holds must stay the ones of its load).</summary>
     private sealed record CardHandlers(EventCallback<MouseEventArgs> Click, EventCallback<WorkItem> DragStart, EventCallback<WorkItem> Drop, EventCallback<WorkItem> Review);
@@ -476,11 +500,16 @@ public partial class BoardPage
     private CardHandlers HandlersOf(Project p, BoardColumn col, WorkItem it, string? swim)
     {
         if (cardHandlers.TryGetValue((p.Root, it.Id, col.Key, swim), out CardHandlers? h)) return h;
+        // #wi254 2.19: the callbacks find the project, the column and the item as the page holds them when called: they stay the card's across loads, so a load draws only the cards that changed
+        string root = p.Root, column = col.Key;
+        int id = it.Id;
+        Project? Now() => projects.FirstOrDefault(x => x.Root == root);
+        BoardColumn? ColumnNow(Project now) => now.Sections.SelectMany(s => swim is null ? s.Columns : (s.Rows ?? []).Where(r => r.Key == swim).SelectMany(r => r.Columns)).FirstOrDefault(c => c.Key == column);
         return cardHandlers[(p.Root, it.Id, col.Key, swim)] = new CardHandlers(
-            EventCallback.Factory.Create<MouseEventArgs>(this, e => CardClick(p, it, e)),
-            EventCallback.Factory.Create<WorkItem>(this, i => StartCardDrag(p, i, col.Key, swim)),
-            EventCallback.Factory.Create<WorkItem>(this, (Func<WorkItem, Task>)(t => DropBefore(p, col, t, swim))),
-            EventCallback.Factory.Create<WorkItem>(this, i => ReviewItem(p, i)));
+            EventCallback.Factory.Create<MouseEventArgs>(this, e => { if (Now() is { } now && now.Items.FirstOrDefault(i => i.Id == id) is { } item) CardClick(now, item, e); }),
+            EventCallback.Factory.Create<WorkItem>(this, i => { if (Now() is { } now) StartCardDrag(now, i, column, swim); }),
+            EventCallback.Factory.Create<WorkItem>(this, (Func<WorkItem, Task>)(t => Now() is { } now && ColumnNow(now) is { } c ? DropBefore(now, c, t, swim) : Task.CompletedTask)),
+            EventCallback.Factory.Create<WorkItem>(this, i => { if (Now() is { } now) ReviewItem(now, i); }));
     }
 
     /// <summary>A heading's click that only selects (Shift / Ctrl / ⌘): it draws the page when it did, and a plain click, which changes nothing, draws nothing.</summary>
@@ -504,11 +533,16 @@ public partial class BoardPage
 
     // ── Calendar view: the Roadmap component draws the board's columns as groups, or the rows with the columns inside them ──
     private IReadOnlyList<RoadmapSource> RoadmapProjects => projects.Where(p => p.Drawn).Select(p => new RoadmapSource(p.Root, p.Name, p.Sections, p.Colours)).ToList();
-    /// <summary>A click on a calendar bar or row: a modifier click toggles it in the selection, a plain one selects it alone or opens it (ItemClick).</summary>
+    /// <summary>A click on a calendar bar or row: Ctrl/⌘ toggles it in the selection, Shift selects the range in date order (#wi253), a plain one selects it alone or opens it (ItemClick).</summary>
     private void PickFrom((string Root, int Id, MouseEventArgs E) at)
     {
         Project p = ProjectOf(at.Root);
-        if (at.E.ShiftKey || at.E.CtrlKey || at.E.MetaKey) { itemClicked = true; ToggleSelect(p, p.Items.First(i => i.Id == at.Id)); StateHasChanged(); }   // itemClicked: on its way up, the background must not let go of it
+        if (at.E.ShiftKey || at.E.CtrlKey || at.E.MetaKey)
+        {
+            itemClicked = true;   // on its way up, the background must not let go of it
+            ModifiedSelect(p, p.Items.First(i => i.Id == at.Id), at.E, () => [RoadmapModel.DateOrder(p.Sections.SelectMany(s => s.Columns).SelectMany(c => c.Items))]);
+            StateHasChanged();
+        }   // itemClicked: on its way up, the background must not let go of it
         else ItemClick(p, at.Id, at.E);
     }
     private bool SelectedOf(string root, int id) => selected.Contains((root, id));
@@ -520,6 +554,24 @@ public partial class BoardPage
     private Action? calendarBackground;
     /// <summary>The calendar's background click: one delegate for the page's life, and it draws nothing itself (letting go of the examined item draws by ExamineChanged).</summary>
     private Action CalendarBackgroundHandler => calendarBackground ??= EventUtil.AsNonRenderingEventHandler(CalendarBackground);
+
+    /// <summary>The calendar's resolution, first day in view and items fold (#wi259): kept with the view options, which draws nothing (the calendar keeps its own while open).</summary>
+    private void CalendarView((string Scale, DateOnly At, bool ItemsShut) v)
+    {
+        BoardOptions o = O with { CalendarScale = v.Scale, CalendarAt = v.At, CalendarItemsShut = v.ItemsShut };
+        if (o != O) Remember(o);
+    }
+    private Action<(string, DateOnly, bool)>? calendarView;
+    private Action<(string, DateOnly, bool)> CalendarViewHandler => calendarView ??= EventUtil.AsNonRenderingEventHandler<(string, DateOnly, bool)>(CalendarView);
+
+    /// <summary>A calendar bar dragged (#wi259): its new dates are shown at once and written as the Details' date editor writes them (WorkItemsApi.SetDates, one write).</summary>
+    private Task CalendarDates((string Root, int Id, DateOnly? Started, DateOnly? Due) at)
+    {
+        Project p = ProjectOf(at.Root);
+        WorkItem it = p.Items.First(i => i.Id == at.Id);
+        return RunInBackground(() => WorkItemsApi.SetDates(it.Id, at.Started, at.Due),
+            () => ShowItems(p, [it with { Started = at.Started, Due = at.Due, Modified = Ui.Now(Time) }]), Wi(it), root: p.Root);
+    }
 
     // ── Analytics view: the Analytics component charts the active project's items (after the contributor, agent and period filters) ──
     private IReadOnlyList<WorkItem> AnalyticsItems => Active is { } p ? BoardModel.Filtered(p.Items, O, Today, p.Features) : [];
@@ -620,7 +672,7 @@ public partial class BoardPage
         if (O.ColorBy != "none") args.Attributes["data-tint"] = "";   // a wash of it over the whole row
         args.Attributes["onclick"] = EventUtil.AsNonRenderingEventHandler<MouseEventArgs>(e =>   // the board's select click, anywhere on the row; it renders only when it changed something
         {
-            if (e.ShiftKey || e.CtrlKey || e.MetaKey) { ToggleSelect(p, it); StateHasChanged(); }
+            if (e.ShiftKey || e.CtrlKey || e.MetaKey) { ModifiedSelect(p, it, e, () => [ListOrder(p)]); StateHasChanged(); }
             else RowItemClick(p, it.Id, e);
         });
         args.Attributes["ondragstart"] = EventCallback.Factory.Create<DragEventArgs>(this, () => StartCardDrag(p, it, row.Column.Key, SwimOf(row)));
@@ -784,10 +836,10 @@ public partial class BoardPage
         else Popups.Panes.Navigate(target, path);   // split: the list stays, the item opens beside it
     }
 
-    /// <summary>A click selects the card (and only it); on the one selected card it opens it; Shift-click (or Ctrl/⌘-click) adds it to the selection or removes it. A drag fires no click.</summary>
+    /// <summary>A click selects the card (and only it); on the one selected card it opens it; Ctrl/⌘-click adds it to the selection or removes it; Shift-click selects the range from the anchor within its row (#wi253). A drag fires no click.</summary>
     private void CardClick(Project p, WorkItem it, MouseEventArgs e)
     {
-        if (e.ShiftKey || e.CtrlKey || e.MetaKey) ToggleSelect(p, it);
+        if (e.ShiftKey || e.CtrlKey || e.MetaKey) ModifiedSelect(p, it, e, () => BoardModel.CardOrders(p.Sections));
         else ItemClick(p, it.Id, e);
     }
 
@@ -810,6 +862,7 @@ public partial class BoardPage
         openedByClick = null;
         selected.Clear();
         selected.Add(key);
+        anchor = key;
         selectedProjects.Clear();
         selectedRows.Clear();
         selectedColumns.Clear();
@@ -867,7 +920,30 @@ public partial class BoardPage
         selectedRows.Clear();
         selectedColumns.Clear();
         Toggle(selected, (p.Root, it.Id));
+        anchor = (p.Root, it.Id);
     }
+
+    private (string Root, int Id)? anchor;   // #wi253: the last item clicked or Ctrl-clicked, where a Shift+click range starts
+
+    /// <summary>
+    /// A modifier click on an item (#wi253): Shift selects from the anchor to it in the view's order (<see cref="BoardModel.Range"/> over <paramref name="orders"/>), adding to the
+    /// selection and keeping the anchor; Ctrl/⌘, or a Shift-click with no range (no anchor, another project, another board row), toggles the item and makes it the anchor.
+    /// </summary>
+    private void ModifiedSelect(Project p, WorkItem it, MouseEventArgs e, Func<IEnumerable<IReadOnlyList<int>>> orders)
+    {
+        if (e.ShiftKey && anchor is (string root, int from) && root == p.Root && BoardModel.Range(orders(), from, it.Id) is { } range)
+        {
+            selectedProjects.Clear();
+            selectedRows.Clear();
+            selectedColumns.Clear();
+            selected.UnionWith(range.Select(id => (p.Root, id)));
+        }
+        else ToggleSelect(p, it);
+    }
+
+    /// <summary>The list's order for a Shift+click range: the project's rows as the grid shows them (after its sorts and filters).</summary>
+    private IReadOnlyList<int> ListOrder(Project p) =>
+        [.. ((IEnumerable<GridRow>?)grid?.View ?? rows).Where(r => r.Item is not null && r.Root == p.Root).Select(r => r.Item!.Id)];
 
     private void SelectAll(Project p, BoardColumn col) => selected.UnionWith(col.Items.Select(i => (p.Root, i.Id)));
 
@@ -1229,6 +1305,7 @@ public partial class BoardPage
         if (!ok) { Popups.Toast(message, ToastKind.Warning); return; }
         LogAction("CreateItem", $"#wi{id}");
         Popups.Toast($"Created #wi{id}", ToastKind.Success);
+        Popups.JustCreated = id;   // its page: Tab from the title goes into the description
         if (p is not null) OpenItem(p, id); else Nav.NavigateTo($"item/{id}");
     }
 

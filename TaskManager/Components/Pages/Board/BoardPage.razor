@@ -42,7 +42,8 @@ else if (projects.Count == 0)
 }
 else if (View == "calendar")
 {
-    <Roadmap Projects="RoadmapProjects" Multi="Multi" ColorBy="@O.ColorBy" OnOpen="PickFrom" SelectedOf="SelectedOf" OnBackground="CalendarBackgroundHandler" ExamineOf="ExamineOf" GroupMenu="CalendarGroupMenu" />
+    <Roadmap Projects="RoadmapProjects" Multi="Multi" ColorBy="@O.ColorBy" OnOpen="PickFrom" SelectedOf="SelectedOf" OnBackground="CalendarBackgroundHandler" ExamineOf="ExamineOf" GroupMenu="CalendarGroupMenu"
+              Scale="@O.CalendarScale" At="O.CalendarAt" ItemsShut="O.CalendarItemsShut" OnView="CalendarViewHandler" OnDates="CalendarDates" />
 }
 else if (View == "analytics")
 {
@@ -107,7 +108,7 @@ else if (View == "list")
                 }
             </Template>
             <Columns>
-                @* no gutter and no tick boxes: Shift-click selects a row, as it does a card, and a held press drags it (app.js) *@
+                @* no gutter and no tick boxes: Ctrl-click selects a row and Shift-click a range, as on the board, and a held press drags it (app.js) *@
                 <RadzenDataGridColumn TItem="GridRow" Property="Id" Title="ID" Visible="@Shown("ID")" HeaderTemplate="@Head("ID")" Width="72px" CssClass="num" Filterable="false">
                     <Template Context="row">@if (row.Item is not null) { <span class="muted num id clip" data-hint="#wi@(row.Id)">#wi@(row.Id)</span> }</Template>
                 </RadzenDataGridColumn>
@@ -262,12 +263,11 @@ else
     </div></div>
 }
 
-@if (selected.Count > 0)
+@if (selected.Count >= 2)   // one selected item gets no bar (#wi253 n997)
 {
     <div class="actionbar" data-sk>
         <span class="n">@selected.Count selected</span>
-        @if (selected.Count >= 2) { <button class="btn primary" data-sk @onclick="Merge">Merge into one work item</button> }
-        else { <span class="muted">select one more to merge</span> }
+        <button class="btn primary" data-sk @onclick="Merge">Merge into one work item</button>
         <button class="btn ghost hide-sel" data-sk @onclick="HideSelected">Hide</button>
         <button class="btn ghost" @onclick="() => selected.Clear()">Clear</button>
     </div>
@@ -420,8 +420,8 @@ else
             {
                 CardHandlers h = HandlersOf(p, col, it, swim);
                 @* a card draws when what it shows changed (its RenderKey): the page drawing is not that; its callbacks are cached per load *@
-                <WorkItemCard Item="it" Options="O" Names="p.Names" Colours="p.Colours" Uncommitted="p.Dirty.Contains(it.Id)" Selected="selected.Contains((p.Root, it.Id))" Examine="@ExamineClass(p, it.Id)"
-                              Version="loadVersion" TestsFailing="p.Failing.Contains(it.Id)" Today="today" OpenBugs="p.Bugs.GetValueOrDefault(it.Id)"
+                <WorkItemCard @key="it.Id" Item="it" Options="O" Names="p.Names" Colours="p.Colours" Uncommitted="p.Dirty.Contains(it.Id)" Selected="selected.Contains((p.Root, it.Id))" Examine="@ExamineClass(p, it.Id)"
+                              Version="cardVersion" TestsFailing="p.Failing.Contains(it.Id)" Today="today" OpenBugs="p.Bugs.GetValueOrDefault(it.Id)"
                               OnClick="h.Click" OnDragStart="h.DragStart" OnDrop="h.Drop" OnReview="h.Review" />
             }
         }

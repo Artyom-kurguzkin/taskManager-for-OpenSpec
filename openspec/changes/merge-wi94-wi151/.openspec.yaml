@@ -10,7 +10,6 @@ x-rtm:
   label: feature
   started: 2026-12-03
   moved: 2026-12-03
-  tests: [{suite: UsingTheWorklogTests, test: A worklog of a folder that is not a git repository reads again without starting a git process}, {suite: SeeingOutsideEditsLiveTests, test: The app's own save into folders that did not exist yet is not reported back either}]
   mergedFrom: [94, 151]
-  agentBy: Claude
-  agentAt: 2026-11-12T05:12:21
+  agentBy: Claude wi254s3
+  agentAt: 2026-12-04T16:27:23

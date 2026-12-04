@@ -197,7 +197,6 @@ public sealed class BoardWriter : IDisposable
         // again with the same content is not found at all, so it asks nothing)
         Caches.AskAdopt(Root, EditedWithoutEvent(OpenSpecStoreApi.ChangesSince(cursor).Paths));
         if (WriterLock.Refusal(Root) is null) CompleteMoves();   // decision 3: only the holder of the board's writer lock completes a move (another instance may be in the middle of it)
-        _ = Task.Run(() => Caches.TrimMemory("a reconcile"));   // off the writer; nothing when the heap holds little garbage (#wi254 2.18)
         return (true, "");
     }
 

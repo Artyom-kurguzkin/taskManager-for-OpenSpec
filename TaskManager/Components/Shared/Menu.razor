@@ -2,7 +2,7 @@
    The list is positioned (fixed) next to the activator by wwwroot/js/app.js, so scroll containers can't clip it. Its keys are MenuList's (#wi255 1.17): the first entry
    focused on open, Up/Down and Tab move, Enter picks, Esc closes and the focus goes back to the activator. *@
 <div class="menu-wrap @Class">
-    <div @ref="anchor" class="menu-activator" @onclick="Toggle">@Activator</div>
+    <div @ref="anchor" class="menu-activator" @onclick="Toggle" @ondblclick="@(DoubleClick ? Open : (Action?)null)" @oncontextmenu="@(RightClick ? Open : (Action?)null)" @oncontextmenu:preventDefault="RightClick">@Activator</div>
     @if (open)
     {
         <div class="menu-backdrop" @onclick="Close"></div>
@@ -17,6 +17,10 @@
     [Parameter] public string Label { get; set; } = "";
     /// <summary>Opens on a Shift-click of the activator only (a plain click stays the activator's own); <see cref="Open"/> opens it from the keyboard.</summary>
     [Parameter] public bool ShiftClick { get; set; }
+    /// <summary>Opens on a double-click of the activator; a plain click does nothing (#wi215 1.13: the feed's entries).</summary>
+    [Parameter] public bool DoubleClick { get; set; }
+    /// <summary>Opens on a right-click of the activator (the web view's own context menu is not shown); a plain click does nothing.</summary>
+    [Parameter] public bool RightClick { get; set; }
     /// <summary>A Shift / Ctrl / ⌘-click of the activator does not open the list (it is the surrounding row's select click).</summary>
     [Parameter] public bool IgnoreModifiedClick { get; set; }
     /// <summary>Shows the list from the first render, next to the activator (a picker that a menu item asked for).</summary>
@@ -33,6 +37,7 @@
 
     private void Toggle(MouseEventArgs e)
     {
+        if (DoubleClick || RightClick) return;   // only the double or right click opens it
         if (ShiftClick && !e.ShiftKey) return;
         if (IgnoreModifiedClick && (e.ShiftKey || e.CtrlKey || e.MetaKey)) return;
         open = !open;

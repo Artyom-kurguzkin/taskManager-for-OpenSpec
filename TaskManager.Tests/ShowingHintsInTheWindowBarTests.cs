@@ -83,7 +83,7 @@ public sealed class ShowingHintsInTheWindowBarTests : IDisposable
         SettingsStore settings = ctx.Services.GetRequiredService<SettingsStore>();
         (string Path, string? View, string Drawn)[] pages = [("", "board", ".col-h[data-hint]"), ("", "list", ".row-title[data-hint]"), ("", "calendar", ".rm-grid"), ("", "analytics", ".an-chart"),
             ($"item/{item}", null, ".split-btn[data-hint]"), ($"note/{note}", null, ".note-grid"), ("settings", null, ".open-current-log[data-hint]"),
-            (Panes.ChatPath, null, ".strip-open[data-hint]"), (Panes.ChatSettingsPath, null, ".chat-set-name[data-hint]")];
+            (Panes.ChatPath, null, ".prompt-strip[data-hint]"), (Panes.ChatSettingsPath, null, ".chat-set-name[data-hint]")];
         foreach ((string path, string? view, string drawn) in pages)
         {
             if (view is not null) settings.SaveBoard(repo.Path, settings.Board(repo.Path) with { View = view });

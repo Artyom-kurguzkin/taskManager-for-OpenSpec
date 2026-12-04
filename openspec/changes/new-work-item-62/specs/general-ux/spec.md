@@ -99,6 +99,13 @@ The window bar SHALL be the app's own title bar: icon, title, hint, minimise, ma
 - **WHEN** the user presses Alt+Space
 - **THEN** the window's system menu (Restore, Move, Size, Minimise, Maximise, Close) opens at the bar
 
+### Requirement: The focused pane owns the keys
+Arrow keys SHALL act on what has the keyboard focus: a menu, list, text field or other control gets them alone. Work items SHALL move by arrows only when the board or list pane itself has the focus.
+
+#### Scenario: Menu in another pane
+- **WHEN** the focus is in the chat settings page's menu and ArrowDown is pressed
+- **THEN** the menu's selection moves and the board's selected item does not
+
 ## REMOVED Requirements
 
 ### Requirement: Ctrl+Shift+> opens a right panel

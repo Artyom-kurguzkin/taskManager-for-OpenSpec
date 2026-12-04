@@ -1,37 +1,74 @@
 ## ADDED Requirements
 
+### Requirement: Every write names its agent
+The board tools are used by agents only. Every tool that writes (board_log, board_note, board_update) SHALL require `agent`, the agent's own name, and its schema SHALL list it as required. A call without `agent`, or with a blank one, SHALL be refused saying the call must be signed with the agent's name, and nothing SHALL be written; no environment variable, caller or default SHALL stand in for it.
+
+#### Scenario: A write without agent
+- **WHEN** an agent calls board_log, board_note or board_update without `agent`, or with a blank one
+- **THEN** the call is refused, saying it must be signed with the agent's name
+- **AND** nothing is written
+
+#### Scenario: The tools list
+- **WHEN** an agent lists the board tools
+- **THEN** board_log, board_note and board_update list `agent` as required, and no read tool takes it
+
 ### Requirement: Agents never sign as a real person
-A write that comes through the board tools (HTTP, the stdio relay or the chat panel) SHALL NOT be signed with a person's name (see Who is a person). Such a name SHALL be replaced by `agent [<model>]` and the tool's answer SHALL say so.
+A write through the board tools whose `agent` is a person (see Who is a person) SHALL be refused, the answer naming the name and why it is a person's, and nothing SHALL be written. The name SHALL NOT be replaced by another.
 
 #### Scenario: An agent passes a commit author's name
 - **WHEN** an agent calls board_log, board_note or board_update with `agent` set to someone who authored a commit in the repository
-- **THEN** the events, the note and the agent stamp are signed `agent [<model>]`
-- **AND** the answer says the name was replaced and by what
+- **THEN** each call is refused, saying that name is a person, a commit author
+- **AND** the item's events, notes, title and agent stamp are as they were
 
 #### Scenario: An agent passes the git user.name
 - **WHEN** an agent calls board_log with `agent` set to the repository's git user.name
-- **THEN** the event is signed `agent [<model>]`, not with that name
+- **THEN** the call is refused, saying that name is the git user.name, and no event is written
+
+#### Scenario: An agent passes a saved contributor's name
+- **WHEN** an agent calls board_log with `agent` set to a teammate who never committed but is saved as a contributor on an item
+- **THEN** the call is refused, naming that item, and no event is written
 
 ### Requirement: Who is a person
-A person SHALL be the repository's git user.name or anyone who authored a commit in the repository (all branches), compared without case. A name of the form `agent [..]`, a name found only in Co-Authored-By trailers and a contributor who never committed SHALL NOT be persons. The commit authors SHALL be kept per repository and read again when HEAD moves.
+A person SHALL be the repository's git user.name, anyone who authored a commit in the repository (all branches), or a name the owner saved as a contributor on any item, compared without case. A name of the form `agent [..]`, a name found only in Co-Authored-By trailers and an agent's name saved as a contributor by an older version SHALL NOT be persons. The commit authors SHALL be kept per repository and read again when HEAD moves.
 
 #### Scenario: A former agent's name and a co-author's name
-- **WHEN** an agent signs with a contributor's name that no commit authored, or with a name found only in a Co-Authored-By trailer
+- **WHEN** an agent signs with an agent's name an older version saved as a contributor, or with a name found only in a Co-Authored-By trailer
 - **THEN** the event keeps that name
 
-### Requirement: The model in a replaced name
-The model in `agent [<model>]` SHALL be the one the caller gives (the chat panel's chosen model), else RTM_AGENT, else Claude.
-
-#### Scenario: A chat running Opus 5.5
-- **WHEN** an agent in a chat whose chosen model is Opus 5.5 signs with a person's name
-- **THEN** the write is signed `agent [Opus 5.5]`
-
 ### Requirement: Own names stay
-An agent's own name SHALL be kept, and writes the owner makes in the app SHALL stay signed by the owner.
+An agent's own name SHALL be kept as given, and writes the owner makes in the app SHALL stay signed by the owner.
 
 #### Scenario: An agent's own name and the owner's writes
 - **WHEN** an agent signs with its own name and the owner then writes in the app
 - **THEN** the agent's event carries the agent's name and the owner's event carries the owner's name
+
+### Requirement: The chat panel signs with its agent's name
+A board call from the chat panel's agent SHALL reach the tools with `agent` set: the name the agent gave, else the chat agent's own name. The chat SHALL never pass a person's name, and a person's name the agent gives SHALL be refused as for any agent.
+
+#### Scenario: The chat's agent leaves agent out
+- **WHEN** the chat's agent calls board_note and board_update without `agent`
+- **THEN** the notes and the subtask are written, signed with the chat agent's own name
+
+#### Scenario: The chat's agent gives a person's name
+- **WHEN** the chat's agent calls board_log with `agent` set to a commit author
+- **THEN** the call is refused and no event is written
+
+### Requirement: Agents are not contributors
+A write through the board tools SHALL NOT add the agent to an item's contributors. A `contributors` that names anyone who is not a person (an agent, the caller too) SHALL be refused, nothing of the call being written. A saved contributor that is an agent (`agent [..]`, the item's agent, a Claude) and no person SHALL NOT be shown, and the owner's next edit of the list SHALL write without it.
+
+#### Scenario: An agent logs, notes and updates
+- **WHEN** an agent calls board_log, board_note and board_update on an item
+- **THEN** the item's contributors are as they were
+
+#### Scenario: An agent passes itself in contributors
+- **WHEN** an agent calls board_update with a new title and `contributors` naming a commit author, itself and `agent [Opus 5.5]`
+- **THEN** the call is refused, naming the two agents, and the title and contributors are as they were
+- **AND** the same call with the commit author alone saves the commit author
+
+#### Scenario: An agent saved by an older version
+- **WHEN** an item's saved contributors hold an agent's name and a teammate who never committed, and the owner then adds a person
+- **THEN** the board and board_get show the teammate and the person, not the agent
+- **AND** the saved list has the agent gone
 
 ### Requirement: The app's agents commit as agents
 An agent the app starts (the chat's agent, in the project's sandbox or on this computer) SHALL commit as `agent [<model>]` with a noreply email, never under the owner's git identity. The model SHALL be the chat's chosen model, else the one the chat settings kept, else Claude. In the sandbox the identity SHALL be git config set through `sbx exec`; on this computer it SHALL be the agent's environment.

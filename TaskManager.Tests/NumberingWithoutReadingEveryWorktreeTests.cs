@@ -390,6 +390,8 @@ public sealed class NumberingWithoutReadingEveryWorktreeTests : IDisposable
             Assert.NotEmpty(page!.FindAll(".wk-loading"));   // the feed says it is reading
         }
         finally { release.Set(); }
+        UiService ui = ctx.Services.GetRequiredService<UiService>();
+        await page!.InvokeAsync(() => ui.FilterWorklog(ui.WorklogFilter with { Who = "all" }));   // the note is someone else's: the feed starts on the app's user (#wi215 1.12)
         for (int i = 0; i < 400 && !page!.Markup.Contains("A note on disk"); i++) await Task.Delay(50);   // the pool's read arrives and draws (the page's markup is the live one)
         Assert.Contains("A note on disk", page!.Markup);
         Assert.DoesNotContain("wk-loading", page.Markup);
@@ -2170,8 +2172,8 @@ public sealed class NumberingWithoutReadingEveryWorktreeTests : IDisposable
             string before = File.ReadAllText(log);
 
             EditOutside(yaml, "First", "Edited by hand");
-            await writer.Reconcile([yaml]).WaitAsync(Wait);
-            await Eventually(() => writer.Ran("AdoptEdits") > adopted && File.ReadAllText(log).Contains("Edited by hand"));
+            await writer.Reconcile([yaml]).WaitAsync(Wait);   // its walk queued the AdoptEdits on this writer before it ended
+            await BoardWriter.Idle().WaitAsync(Wait);   // the AdoptEdits ended: Ran counts a command when it starts, and the log is not read while the command still writes it
             await workspace.Resolved.WaitAsync(Wait);
 
             Assert.Equal(adopted + 1, writer.Ran("AdoptEdits"));
@@ -2224,7 +2226,7 @@ public sealed class NumberingWithoutReadingEveryWorktreeTests : IDisposable
         Assert.True(watcher.ElapsedMilliseconds < 2000, $"the watcher's change took {watcher.ElapsedMilliseconds} ms");
         gate.Set();
         await held.WaitAsync(Wait);
-        await Eventually(() => writer.Ran("ResolveMerge") > resolved && !File.ReadAllText(tasks).Contains("<<<<<<<"));
+        await BoardWriter.Idle().WaitAsync(Wait);   // the ResolveMerge the watcher queued ended: Ran counts a command when it starts, and tasks.md is not read while the command still writes it
         await workspace.Resolved.WaitAsync(Wait);
 
         Assert.Equal(resolved + 1, writer.Ran("ResolveMerge"));
@@ -3013,7 +3015,7 @@ public sealed class NumberingWithoutReadingEveryWorktreeTests : IDisposable
             Assert.False(made);
             Assert.Contains("pid 4242 on OTHERPC since 2026-12-03 09:00", why);
             TaskManager.Mcp.BoardTools tools = new();
-            ModelContextProtocol.McpException refused = await Assert.ThrowsAsync<ModelContextProtocol.McpException>(() => tools.BoardLog(a, "started here", repo: main.Path));
+            ModelContextProtocol.McpException refused = await Assert.ThrowsAsync<ModelContextProtocol.McpException>(() => tools.BoardLog(a, "started here", agent: "Claude test", repo: main.Path));
             Assert.Contains("pid 4242 on OTHERPC since 2026-12-03 09:00", refused.Message);
             Assert.Equal("First", (await tools.BoardGet(a, repo: main.Path)).Title);   // reads work
             Assert.Single(Directory.GetDirectories(Changes), d => Path.GetFileName(d) != "archive");
@@ -3025,7 +3027,7 @@ public sealed class NumberingWithoutReadingEveryWorktreeTests : IDisposable
             Assert.Null(workspace.ReadOnly(main.Path));
             (made, why, _) = await workspace.CreateItem();
             Assert.True(made, why);
-            await tools.BoardLog(a, "started here", repo: main.Path);
+            await tools.BoardLog(a, "started here", agent: "Claude test", repo: main.Path);
             Assert.Contains("started here", File.ReadAllText(main.LogPath(a)));
         }
         finally { held.Dispose(); }
@@ -3817,5 +3819,136 @@ public sealed class NumberingWithoutReadingEveryWorktreeTests : IDisposable
             Closed(again);
         }
         finally { DeleteData(data); }
+    }
+
+    // ── #wi254 2.19 (scale leftovers 3) ──
+
+    [Fact(DisplayName = "A warm start whose paint from the index database is slow (a seam) still paints from it: a reconcile queued meanwhile (the 5 s timer) waits for the paint instead of reading the board in batches, and the writer's sequence goes on from the saved one")]
+    public async Task ASlowPaintIsNotOvertakenByAReconcile()
+    {
+        int a = main.CreateItem("First");
+        main.CreateItem("Second");
+        foreach (string file in Directory.GetFiles(Changes, "*", SearchOption.AllDirectories)) File.SetLastWriteTimeUtc(file, DateTime.UtcNow.AddMinutes(-5));
+        string data = TempData("db-slow-paint");
+        try
+        {
+            Workspace first = await StartedWithIndex(data);
+            using (OpenSpecStoreApi.InRepo(main.Path)) Assert.True(WorkItemsApi.AddSubtask(a, "a step").Success);   // a write: the saved sequence is above 0
+            await BoardWriter.Idle().WaitAsync(Wait);
+            long saved = first.Writer(main.Path).Seq;
+            Assert.True(saved > 0);
+            Closed(first);
+
+            IsolatedModuleState.Begin();   // a new process
+            ItemsCache.UseIndex(Path.Combine(data, "index"));
+            Caches.Install();
+            using SemaphoreSlim entered = new(0), go = new(0);
+            Caches.S.IndexBeforePaint = () => { entered.Release(); go.Wait(Wait); };   // the paint is slow (a first launch of a new copy, a cold disk)
+            using Workspace again = new(new SettingsStore(Path.Combine(data, "settings.json")), new UiService());
+            Task<bool> registered = Task.Run(() => again.Register(main.Path).Success);
+            Assert.True(await entered.WaitAsync(Wait));
+            Task<CommandResult> reconcile;
+            using (OpenSpecStoreApi.InRepo(main.Path)) reconcile = BoardWriter.For(main.Path).Reconcile();   // the 5 s timer fires while the paint is still reading
+            await Task.WhenAny(reconcile, Task.Delay(1000));
+            go.Release();
+            Assert.True(await registered.WaitAsync(Wait));
+            Assert.False(again.IsLoading(main.Path));   // painted at Register: the board is drawn before the load
+            await reconcile.WaitAsync(Wait);
+            await StartLoad(again);
+
+            using IDisposable repo = OpenSpecStoreApi.InRepo(main.Path);
+            Assert.Equal(["First", "Second"], ItemsCache.LastSeen()!.Items.Select(i => i.Title).Order());
+            BoardWriter writer = again.Writer(main.Path);
+            Assert.True(writer.Seq >= saved);
+            Assert.All(writer.History.Where(h => h.Wrote), h => Assert.True(h.Seq > saved));   // painted: the sequence goes on from the saved one (a board read in batches instead starts again at 0)
+            Closed(again);
+        }
+        finally { DeleteData(data); }
+    }
+
+    [Fact(DisplayName = "A change to one item of a board of 40 draws that one card again, not the other 39, and makes no list row while the board view is shown")]
+    public async Task AOneItemChangeDrawsOneCard()
+    {
+        Caches.Install();
+        List<int> ids = [.. Enumerable.Range(1, 40).Select(n => main.CreateItem("Item " + n))];
+        await using BunitContext ctx = NewContext();
+        Workspace workspace = ctx.Services.GetRequiredService<Workspace>();
+        IRenderedComponent<TaskManager.Components.Pages.BoardPage> page = ctx.Render<TaskManager.Components.Pages.BoardPage>();
+        page.WaitForAssertion(() => Assert.Equal(40, page.FindComponents<WorkItemCard>().Count), Wait);
+        await BoardWriter.Idle().WaitAsync(Wait);
+        Dictionary<int, int> before = page.FindComponents<WorkItemCard>().ToDictionary(c => c.Instance.Item.Id, c => c.RenderCount);
+
+        int changed = ids[17];
+        using (OpenSpecStoreApi.InRepo(main.Path)) Assert.True(WorkItemsApi.AddSubtask(changed, "one more step").Success);
+        await page.InvokeAsync(() => workspace.Notify());
+        page.WaitForAssertion(() => Assert.Contains("one more step", page.FindComponents<WorkItemCard>().Single(c => c.Instance.Item.Id == changed).Instance.Item.Subtasks.Select(s => s.Text)), Wait);
+
+        List<int> drawn = [.. page.FindComponents<WorkItemCard>().Where(c => c.RenderCount != before.GetValueOrDefault(c.Instance.Item.Id)).Select(c => c.Instance.Item.Id)];
+        Assert.Equal([changed], drawn);
+        Assert.Equal(0, page.Instance.RowsMade);   // the board view makes no list row
+    }
+
+    [Fact(DisplayName = "After a checkout (every note file's time moved, the text the same but one) the index commit and the notes pass parse only the note whose text changed: the others are known by the content hash the index database holds, their rows take the new look and keep their bodies")]
+    public async Task ACheckoutParsesOnlyTheNotesWhoseTextChanged()
+    {
+        (int item, List<int> notes) = ItemWithNotes("Checked out", 5);
+        foreach (string file in Directory.GetFiles(Changes, "*", SearchOption.AllDirectories)) File.SetLastWriteTimeUtc(file, DateTime.UtcNow.AddMinutes(-5));
+        string data = TempData("db-checkout");
+        try
+        {
+            using Workspace workspace = await StartedWithIndex(data);
+            string db = IndexFileOf(data, main.Path), dir = FolderOf(item);
+            Assert.Equal(5L, Scalar(db, "SELECT count(*) FROM notes WHERE hash IS NOT NULL"));
+            string changed = Directory.GetFiles(Path.Combine(dir, "notes"), "n*.md").Order(StringComparer.Ordinal).Last();
+            File.AppendAllText(changed, "\nChanged by the checkout.\n");
+            DateTime checkout = DateTime.UtcNow.AddMinutes(-1);
+            foreach (string file in Directory.GetFiles(dir, "*", SearchOption.AllDirectories)) File.SetLastWriteTimeUtc(file, checkout);   // the checkout wrote every file
+
+            List<string> parsed = [];
+            Notes.NotesModule.Parsed = parsed;
+            try
+            {
+                using (OpenSpecStoreApi.InRepo(main.Path)) await workspace.Writer(main.Path).Reconcile().WaitAsync(Wait);
+                await BoardWriter.Idle().WaitAsync(Wait);
+                using (OpenSpecStoreApi.InRepo(main.Path)) Assert.Equal(5, NotesCache.Current().Notes.Count(n => n.WorkItemId == item));   // the notes pass
+            }
+            finally { Notes.NotesModule.Parsed = null; }
+
+            Assert.Equal([changed], parsed.Distinct(StringComparer.OrdinalIgnoreCase));   // the commit and the notes pass parsed the changed note alone
+            string unchanged = Directory.GetFiles(Path.Combine(dir, "notes"), "n*.md").Order(StringComparer.Ordinal).First();
+            System.IO.FileInfo info = new(unchanged);
+            string rel = Path.GetRelativePath(main.Path, unchanged).Replace('\\', '/');
+            Assert.Equal($"{info.Length}|{info.LastWriteTimeUtc.Ticks}", Scalar(db, $"SELECT stamp FROM notes WHERE path = '{rel}'"));   // the row took the new look: the next start trusts it
+            Assert.Contains("Body 0 of Checked out.", (string?)Scalar(db, $"SELECT body FROM notes WHERE path = '{rel}'"));
+            Assert.Contains("Changed by the checkout.", (string?)Scalar(db, $"SELECT body FROM notes WHERE path = '{Path.GetRelativePath(main.Path, changed).Replace('\\', '/')}'"));
+            _ = notes;
+            Closed(workspace);
+        }
+        finally { DeleteData(data); }
+    }
+
+    [Fact(DisplayName = "The memory trim (a blocking, compacting collection) runs only when the board is idle: not while a board writer has commands queued, not within 2 s of a landing")]
+    public async Task TheMemoryTrimWaitsForIdle()
+    {
+        Caches.Install();
+        main.CreateItem("One");
+        BoardWriter writer = BoardWriter.For(main.Path);
+        using ManualResetEventSlim go = new(false);
+        Task<CommandResult> held, queued;
+        using (OpenSpecStoreApi.InRepo(main.Path))
+        {
+            held = writer.Do("Held", () => { go.Wait(Wait); return (true, ""); });
+            queued = writer.Do("Queued", () => (true, ""));
+        }
+        try
+        {
+            Assert.True(SpinWait.SpinUntil(() => writer.Running == "Held", Wait));
+            Assert.Equal("busy", Caches.TrimMemory("a test"));   // an agent's burst is queued: no pause in the middle of it
+        }
+        finally { go.Set(); }
+        await Task.WhenAll(held, queued).WaitAsync(Wait);
+        await BoardWriter.Idle().WaitAsync(Wait);
+        using (OpenSpecStoreApi.InRepo(main.Path)) Caches.RaiseLanded();
+        Assert.Equal("landed", Caches.TrimMemory("a test"));   // the pages are drawing what just landed
     }
 }

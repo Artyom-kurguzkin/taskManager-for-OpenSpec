@@ -74,7 +74,7 @@ The app SHALL serve the board tools to the chat's agent over the same connection
 The chat's column SHALL show each turn's parts in the order they happened: replies as text, and bubbles whose kind is said in words and repeated by colour (created a task, logged a note, logged a decision, any other board change, a file edit or tool call). Tool calls and file edits MUST NOT be written to the board's event log. A board tool call SHALL show as the event it wrote, not also as a tool call.
 
 #### Scenario: Open an event in the item's feed
-- **WHEN** the owner clicks an event bubble and chooses "Open within work item's feed"
+- **WHEN** the owner double-clicks an event bubble, or presses Enter or Space on it, and chooses "Open within work item's feed"
 - **THEN** the active pane shows that work item of the chat's project with the entry scrolled into view and flashed
 
 #### Scenario: A file edit

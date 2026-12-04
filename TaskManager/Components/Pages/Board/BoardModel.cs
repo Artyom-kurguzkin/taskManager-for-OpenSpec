@@ -37,7 +37,10 @@ public sealed record BoardOptions(
     IReadOnlyList<StatusMerge>? Merges = null,   // status columns the user said mean the same thing, shown as one column when several projects are open (never written into a project)
     string Commit = "any",                       // the filter: any | uncommitted | a commit's short hash: only the work items whose files that commit (or the work tree) changed
     IReadOnlyDictionary<string, IReadOnlyList<string>>? Categories = null,   // the filter by category: status | priority | label | feature to the values picked (an item needs one of them for each category); a missing or empty category filters nothing
-    bool MergesInLogs = false)   // the merges are events in the projects' logs (#wi244), and Merges is what replaying them left: false = Merges is still what an older version saved here, and is written to the logs once
+    bool MergesInLogs = false,   // the merges are events in the projects' logs (#wi244), and Merges is what replaying them left: false = Merges is still what an older version saved here, and is written to the logs once
+    string CalendarScale = "day",           // the calendar's column (#wi259): day | week | fortnight | month | year
+    DateOnly? CalendarAt = null,            // the first day the calendar showed (its scroll spot); null = just before today
+    bool CalendarItemsShut = false)         // the calendar's items column folded to a narrow rail
 {
     /// <summary>The options as the list view reads them: its groups and subgroups in place of the board's columns and rows (none until chosen).</summary>
     public BoardOptions ForList() => this with { GroupBy = ListGroupBy ?? BoardModel.NoSwimlane, Swimlane = ListSwimlane ?? BoardModel.NoSwimlane };
@@ -431,6 +434,30 @@ public static class BoardModel
 
     /// <summary>A section's rows: one row across all its columns when the options ask for none.</summary>
     public static IReadOnlyList<SwimRow> Swimlanes(BoardSection section) => section.Rows ?? [new("", "", section.Columns)];
+
+    /// <summary>
+    /// The Shift+click range (#wi253): the ids from the anchor to the clicked one, both included, in the first order that holds both (the order a view shows);
+    /// null when none does, and the click then adds the one item. The list gives its rows, the calendar its days (<see cref="RoadmapModel.DateOrder"/>), the board <see cref="CardOrders"/>.
+    /// </summary>
+    public static IReadOnlyList<T>? Range<T>(IEnumerable<IReadOnlyList<T>> orders, T anchor, T clicked)
+    {
+        foreach (IReadOnlyList<T> order in orders)
+        {
+            int a = -1, c = -1;
+            for (int i = 0; i < order.Count && (a < 0 || c < 0); i++)
+            {
+                if (a < 0 && EqualityComparer<T>.Default.Equals(order[i], anchor)) a = i;
+                if (c < 0 && EqualityComparer<T>.Default.Equals(order[i], clicked)) c = i;
+            }
+            if (a >= 0 && c >= 0) return [.. order.Skip(Math.Min(a, c)).Take(Math.Abs(a - c) + 1)];
+        }
+        return null;
+    }
+
+    /// <summary>The board's orders for <see cref="Range"/>: each row's cards column by column, left to right (with no rows, the one row is the whole section, so a range runs
+    /// from the anchor to its column's end, through the columns between, to the clicked card); a range never crosses rows.</summary>
+    public static IEnumerable<IReadOnlyList<int>> CardOrders(IReadOnlyList<BoardSection> sections) =>
+        sections.SelectMany(Swimlanes).Select(r => (IReadOnlyList<int>)[.. r.Columns.SelectMany(c => c.Items).Select(i => i.Id)]);
 
     /// <summary>
     /// The list view's rows, in board order: column by column, and with rows set the row values inside each column (in the board's row

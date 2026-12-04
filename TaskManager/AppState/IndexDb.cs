@@ -27,7 +27,7 @@ public sealed record SearchHit(string Kind, int Id, int ItemId, string Title, st
 internal sealed class IndexDb : IDisposable
 {
     /// <summary>Goes up when the schema or what is kept changes; a database of another version is deleted and built again from the files.</summary>
-    internal const int SchemaVersion = 3;   // 3 (#wi254 C8b): a note's title column is its own title (no frontmatter problem), and a notes folder's look is the one both sides make (NotesLook)
+    internal const int SchemaVersion = 4;   // 3 (#wi254 C8b): a note's title column is its own title (no frontmatter problem), and a notes folder's look is the one both sides make (NotesLook); 4 (2.19): a note's content hash (added to a 3 in place: its rows' hashes unknown until written again)
 
     private const int PoolSize = 4;
 
@@ -50,7 +50,7 @@ internal sealed class IndexDb : IDisposable
         CREATE INDEX items_board ON items(archived, status);
         CREATE INDEX items_id ON items(id);
         CREATE TABLE notes(n INTEGER PRIMARY KEY, id INT NOT NULL, item_id INT NOT NULL, folder TEXT NOT NULL, path TEXT NOT NULL UNIQUE, kind TEXT, title TEXT NOT NULL, by TEXT,
-                           created TEXT, modified TEXT, stamp TEXT, file_number INT NOT NULL, meta TEXT NOT NULL, body TEXT NOT NULL);
+                           created TEXT, modified TEXT, stamp TEXT, file_number INT NOT NULL, meta TEXT NOT NULL, body TEXT NOT NULL, hash INT);
         CREATE INDEX notes_folder ON notes(folder);
         CREATE INDEX notes_item ON notes(item_id);
         CREATE TABLE events(folder TEXT NOT NULL, n INT NOT NULL, at TEXT NOT NULL, by TEXT, kind TEXT NOT NULL, text TEXT, from_id INT, via TEXT, eid TEXT, PRIMARY KEY(folder, n)) WITHOUT ROWID;
@@ -244,6 +244,11 @@ internal sealed class IndexDb : IDisposable
             rw = OpenRw();
             long version = (long)(Scalar(rw, "PRAGMA user_version") ?? 0L);
             if (version == 0 && (long)(Scalar(rw, "SELECT count(*) FROM sqlite_master") ?? 0L) == 0) { CreateSchema(rw); return rw; }
+            if (version == 3)   // #wi254 2.19: the content hash column is added in place (a rebuild of a large board takes minutes); the rows' hashes are unknown until a note is written again
+            {
+                Exec(rw, $"ALTER TABLE notes ADD COLUMN hash INT; PRAGMA user_version={SchemaVersion};");
+                version = SchemaVersion;
+            }
             if (version != SchemaVersion) { Log().LogInformation("The index of {Root} is of version {Version}, not {Schema}: it is built again from the files", Name, version, SchemaVersion); return Recreate(); }
             string? repo = Scalar(rw, "SELECT value FROM meta WHERE key='repo'") as string;
             if (repo is not null && !string.Equals(Key(repo), Root, StringComparison.OrdinalIgnoreCase)) { Log().LogInformation("The index file of {Root} is of {Other}: built again", Name, repo); return Recreate(); }
@@ -489,6 +494,41 @@ internal sealed class IndexDb : IDisposable
             }
             catch (Exception e) when (e is SqliteException or JsonException or NotSupportedException or InvalidOperationException) { return null; }
         }
+    }
+
+    /// <summary>
+    /// What the database holds of the notes of the notes folder <paramref name="notesDir"/> with their content hash, by file name, read on a read-only connection when first asked (#wi254 2.19): a
+    /// notes read whose files' looks moved (a checkout) takes the header of a note whose text hashes the same from here instead of parsing it. Null for a note it does not hold with a hash.
+    /// </summary>
+    internal Func<string, (SavedNote Saved, long Hash)?> KnownNotes(string notesDir)
+    {
+        Dictionary<string, (SavedNote, long)>? rows = null;
+        return name =>
+        {
+            if (rows is null)
+            {
+                rows = new(StringComparer.OrdinalIgnoreCase);
+                try
+                {
+                    string rel = Rel(Path.GetDirectoryName(notesDir)!);
+                    Read(c =>
+                    {
+                        using SqliteCommand cmd = c.CreateCommand();
+                        cmd.CommandText = $"SELECT {NoteHeader}, n.hash FROM notes n WHERE n.folder = $p AND n.hash IS NOT NULL";
+                        cmd.Parameters.AddWithValue("$p", rel);
+                        using SqliteDataReader r = cmd.ExecuteReader();
+                        while (r.Read())
+                        {
+                            SavedNote saved = new(Full(r.GetString(1)), (int)r.GetInt64(2), r.GetString(3), r.GetString(4), r.IsDBNull(5) ? "" : r.GetString(5), Time(r.GetString(6)), Time(r.GetString(7)));
+                            rows[Path.GetFileName(saved.File)] = (saved, r.GetInt64(8));
+                        }
+                        return 0;
+                    });
+                }
+                catch (Exception e) when (e is SqliteException or InvalidOperationException or IOException) { }   // a cache: the notes are parsed
+            }
+            return rows.TryGetValue(name, out var row) ? row : null;
+        };
     }
 
     // ── The writer's commit ──
@@ -768,14 +808,14 @@ internal sealed class IndexDb : IDisposable
     private (int Rows, int Notes, int Read, long Trusted) WriteNotes(SqliteConnection c, SqliteTransaction tx, string rel, ItemsCache.Folder folder, int itemId, DateTime now)
     {
         string look = folder.NotesLook;
-        Dictionary<string, (string? Stamp, long ItemId)> held = new(StringComparer.OrdinalIgnoreCase);   // by file name
+        Dictionary<string, (string? Stamp, long ItemId, long? Hash)> held = new(StringComparer.OrdinalIgnoreCase);   // by file name
         using (SqliteCommand rowsOf = c.CreateCommand())
         {
             rowsOf.Transaction = tx;
-            rowsOf.CommandText = "SELECT path, stamp, item_id FROM notes WHERE folder = $p";
+            rowsOf.CommandText = "SELECT path, stamp, item_id, hash FROM notes WHERE folder = $p";
             rowsOf.Parameters.AddWithValue("$p", rel);
             using SqliteDataReader r = rowsOf.ExecuteReader();
-            while (r.Read()) held[r.GetString(0)[(r.GetString(0).LastIndexOf('/') + 1)..]] = (r.IsDBNull(1) ? null : r.GetString(1), r.GetInt64(2));
+            while (r.Read()) held[r.GetString(0)[(r.GetString(0).LastIndexOf('/') + 1)..]] = (r.IsDBNull(1) ? null : r.GetString(1), r.GetInt64(2), r.IsDBNull(3) ? null : r.GetInt64(3));
         }
         if (look.Length == 0)
         {
@@ -793,22 +833,37 @@ internal sealed class IndexDb : IDisposable
             count += d;
         }
         if (held.Values.Any(h => h.ItemId != itemId)) n += Run(c, tx, "UPDATE notes SET item_id = $i WHERE folder = $p", ("$p", rel), ("$i", itemId));   // a provisional number that moved: no file read
-        using (SqliteCommand ins = c.CreateCommand(), del = c.CreateCommand())
+        using (SqliteCommand ins = c.CreateCommand(), del = c.CreateCommand(), restamp = c.CreateCommand())
         {
+            restamp.Transaction = tx;
+            restamp.CommandText = "UPDATE notes SET stamp = $s, modified = $m WHERE path = $p";   // no title or body changed: the FTS triggers do not run
+            SqliteParameter rs = restamp.Parameters.Add("$s", SqliteType.Text), rm = restamp.Parameters.Add("$m", SqliteType.Text), rp = restamp.Parameters.Add("$p", SqliteType.Text);
+            // #wi254 2.19: a note whose look moved (a checkout) and whose text hashes as the row's is the same note: its row takes the new look, nothing is parsed or written again
+            bool Differs(string name)
+            {
+                if (!held.TryGetValue(name, out var row)) return true;
+                if (row.Stamp == files[name]) return false;   // a row with the file's look stays as it is
+                if (row.Hash is not long hash) return true;
+                string file = Path.Combine(folder.Dir, "notes", name);
+                if (Notes.NotesApi.HashOf(file) != hash) return true;
+                (rs.Value, rm.Value, rp.Value) = (files[name], System.IO.File.GetLastWriteTime(file).ToString("O", CultureInfo.InvariantCulture), notesRel + name);
+                n += restamp.ExecuteNonQuery();
+                return false;
+            }
             del.Transaction = tx;
             del.CommandText = "DELETE FROM notes WHERE path = $p";   // the old row first, so the FTS delete trigger runs (a REPLACE would not fire it)
             SqliteParameter dp = del.Parameters.Add("$p", SqliteType.Text);
             ins.Transaction = tx;
             ins.CommandText = """
-                INSERT OR REPLACE INTO notes(id, item_id, folder, path, kind, title, by, created, modified, stamp, file_number, meta, body)
-                VALUES ($id, $item, $f, $p, $k, $t, $by, $c, $m, $s, $fn, $meta, $body)
+                INSERT OR REPLACE INTO notes(id, item_id, folder, path, kind, title, by, created, modified, stamp, file_number, meta, body, hash)
+                VALUES ($id, $item, $f, $p, $k, $t, $by, $c, $m, $s, $fn, $meta, $body, $h)
                 """;
             SqliteParameter[] p = [ins.Parameters.Add("$id", SqliteType.Integer), ins.Parameters.Add("$item", SqliteType.Integer), ins.Parameters.Add("$f", SqliteType.Text), ins.Parameters.Add("$p", SqliteType.Text),
                 ins.Parameters.Add("$k", SqliteType.Text), ins.Parameters.Add("$t", SqliteType.Text), ins.Parameters.Add("$by", SqliteType.Text), ins.Parameters.Add("$c", SqliteType.Text), ins.Parameters.Add("$m", SqliteType.Text),
-                ins.Parameters.Add("$s", SqliteType.Text), ins.Parameters.Add("$fn", SqliteType.Integer), ins.Parameters.Add("$meta", SqliteType.Text), ins.Parameters.Add("$body", SqliteType.Text)];
+                ins.Parameters.Add("$s", SqliteType.Text), ins.Parameters.Add("$fn", SqliteType.Integer), ins.Parameters.Add("$meta", SqliteType.Text), ins.Parameters.Add("$body", SqliteType.Text), ins.Parameters.Add("$h", SqliteType.Integer)];
             try
             {
-                Notes.NotesApi.Stream(Path.Combine(folder.Dir, "notes"), itemId, (saved, note, body) =>
+                Notes.NotesApi.Stream(Path.Combine(folder.Dir, "notes"), itemId, (saved, note, body, hash) =>
                 {
                     read++;
                     dp.Value = Rel(saved.File);
@@ -826,9 +881,10 @@ internal sealed class IndexDb : IDisposable
                     p[10].Value = saved.FileNumber;
                     p[11].Value = saved.Meta;
                     p[12].Value = body;
+                    p[13].Value = hash;
                     n += ins.ExecuteNonQuery();
                     count++;
-                }, name => !(held.TryGetValue(name, out var row) && row.Stamp == files[name]));   // a row with the file's look stays as it is
+                }, Differs);
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { look = Untrusted; }   // a file held or gone meanwhile: what was written stands, the next start reads the folder
         }

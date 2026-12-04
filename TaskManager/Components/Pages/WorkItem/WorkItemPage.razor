@@ -28,8 +28,8 @@
 <div class="sheet" data-sk="soft">
     <div class="head">
         <h2 class="num">#wi@(item.Id)</h2>
-        <input class="title-in hov" data-sk value="@item.Title" aria-label="Title"
-               @onchange="e => SetTitle((string)e.Value!)" />
+        <input @ref="titleBox" class="title-in hov" data-sk value="@item.Title" aria-label="Title"
+               @onchange="e => SetTitle((string)e.Value!)" @onkeydown="TitleKey" @onfocusout="TitleLeft" />
         @if (item.Hidden)
         {
             <button class="btn ghost hide-item" data-hint="Shows it on the board again" @onclick="() => RunInBackground(() => WorkItemsApi.Unhide(Id))">Restore</button>
@@ -48,12 +48,12 @@
        linked tasks (subtasks, what this item waits on, what waits on it, and what is related to it). *@
     @* the top of the feed (#wi252): while it is out of view the side menu's Details section folds (app.js, rtm.watchFeedTop) *@
     <div class="feed-top" @ref="feedTop" aria-hidden="true"></div>
-    <div class="item-views"><Seg Name="item-view" Options="Views" Value="@view" ValueChanged="SetView" /></div>
+    <div class="item-views"><Seg Name="item-view" Options="Views" Value="@view" ValueChanged="SetView" CtrlTab /></div>
 
     @if (view == "worklog")
     {
         @* the worklog reads again on its own, from the workspace's Changed event, like this page: no callback up to Load() *@
-        <Worklog Item="item" Root="@ItemRoot" FocusNote="focusNote" OnOpenSubtask="OpenSubtask" NoteHtml="NoteHtml" />
+        <Worklog @ref="worklog" Item="item" Root="@ItemRoot" FocusNote="focusNote" OnOpenSubtask="OpenSubtask" NoteHtml="NoteHtml" />
     }
     else
     {
@@ -504,9 +504,32 @@
         base.Dispose();
     }
 
+    // #wi215 1.14: a work item New work item just made opens with the focus in its title, and Tab from there goes into the description's editor, once.
+    private ElementReference titleBox;
+    private Worklog? worklog;
+    private int? titleFocusedFor;
+
+    private bool JustCreated => item is not null && Popups.JustCreated == Id;
+
+    private void TitleKey(KeyboardEventArgs e)
+    {
+        if (e.Key != "Tab" || e.ShiftKey || e.CtrlKey || e.AltKey || !JustCreated) return;
+        Popups.JustCreated = null;
+        view = "worklog";
+        worklog?.EditDescription();
+    }
+
+    /// <summary>The focus left the title another way (a click elsewhere): the item is no longer the one just made.</summary>
+    private void TitleLeft() { if (JustCreated) Popups.JustCreated = null; }
+
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
         await PublishFields();
+        if (JustCreated && titleFocusedFor != Id)
+        {
+            titleFocusedFor = Id;
+            try { await titleBox.FocusAsync(); } catch (Exception e) when (e is JSException or InvalidOperationException) { }
+        }
         if (firstRender && await IsNarrow()) { narrow = true; StateHasChanged(); }
         if (focusSub) { focusSub = false; try { await subBox.FocusAsync(); } catch (InvalidOperationException) { } }
         if (scrollToSub && flashSub is not null)

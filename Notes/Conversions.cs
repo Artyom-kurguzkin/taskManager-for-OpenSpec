@@ -94,9 +94,20 @@ internal static partial class Conversions
         return null;
     }
 
-    internal static (bool Success, string Message, string Number) ConvertToSubtask(int id)
+    internal static (bool Success, string Message, string Number) ConvertToSubtask(int id) => NotesApi.Get(id) is Note note ? ConvertToSubtask(note) : (false, NotFound, "");
+
+    internal static (bool Success, string Message, string Number) SaveAsSubtask(int id, string? body, string? title)
     {
         if (NotesApi.Get(id) is not Note note) return (false, NotFound, "");
+        (bool ok, string message, _) = Commands.SaveEdit(id, body, title);
+        if (!ok) return (false, message, "");
+        // promoted from what was just written: the notes held may not have read the file yet
+        return ConvertToSubtask(note with { Title = title?.Trim() is { Length: > 0 } t ? t : note.Title, Body = body?.Replace("\r\n", "\n") ?? note.Body });
+    }
+
+    private static (bool Success, string Message, string Number) ConvertToSubtask(Note note)
+    {
+        int id = note.Id;
         if (PromotedNotes(note.WorkItemId).Contains(id)) return (false, "That note is already a subtask", "");
         if (SubtaskText(note) is not string text) return (false, "Write something in the note first: its title or first line becomes the subtask", "");
         HashSet<string> had = [.. WorkItemsApi.Get(note.WorkItemId)?.Subtasks.Select(s => s.Number) ?? []];

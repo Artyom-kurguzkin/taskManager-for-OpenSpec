@@ -84,10 +84,10 @@ public sealed class AgentEndpoint : IAsyncDisposable
                 return;
             }
             if (!open && ctx.Request.Path != "/activate" && options.BeforeCall is { } before) await before();   // an activation does not wait for the repository load
-            // what the relay knows about its agent: where it works and what it is called (percent-encoded: a header is ASCII)
-            (string?, string?) caller = (Header(ctx, "X-Rtm-Repo"), Header(ctx, "X-Rtm-Agent"));
+            // what the relay knows about its agent: where it works (percent-encoded: a header is ASCII). Its name is not taken from here: every write names its agent (#wi217)
+            string? caller = Header(ctx, "X-Rtm-Repo");
             Task rest = Task.CompletedTask;
-            void Enter() { BoardMcp.Caller.Value = caller; rest = next(); }   // the rest of the pipeline starts in the starter's context and keeps it across its awaits
+            void Enter() { BoardMcp.CallerRepo.Value = caller; rest = next(); }   // the rest of the pipeline starts in the starter's context and keeps it across its awaits
             if (starter is null) Enter(); else ExecutionContext.Run(starter, _ => Enter(), null);
             await rest;
         });

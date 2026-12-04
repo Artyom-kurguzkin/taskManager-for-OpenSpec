@@ -2,17 +2,31 @@ using WorkItems.PublicDTOs;
 
 namespace TaskManager.Components.Pages;
 
-/// <summary>The span of time the roadmap shows: whole months (a column per day) or whole weeks (a column per week).</summary>
-public sealed record RoadmapWindow(DateOnly Start, DateOnly End, string Zoom)
+/// <summary>
+/// The days the calendar has drawn (#wi259): from <see cref="Start"/> (the first day of a column) to <see cref="End"/>, at a resolution (<see cref="Scale"/>: day, week,
+/// fortnight, month or year per column). Everything on it is placed by its day: <see cref="DayOf"/> days from the start, <see cref="Pd"/> pixels a day.
+/// </summary>
+public sealed record RoadmapWindow(DateOnly Start, DateOnly End, string Scale)
 {
-    /// <summary>Days per column: 1 at month zoom, 7 at quarter zoom.</summary>
-    public int Unit => Zoom == "quarter" ? 7 : 1;
-    public int Columns => (End.DayNumber - Start.DayNumber + 1) / Unit;
-    public int ColumnOf(DateOnly day) => (day.DayNumber - Start.DayNumber) / Unit;
+    public int Days => End.DayNumber - Start.DayNumber + 1;
+    public int DayOf(DateOnly day) => day.DayNumber - Start.DayNumber;
+    public double Pd => RoadmapModel.PxPerDay(Scale);
+    public bool Holds(DateOnly day) => day >= Start && day <= End;
+
+    /// <summary>The columns: each one's first day and its length in days.</summary>
+    public IEnumerable<(DateOnly Day, int Days)> Columns()
+    {
+        for (DateOnly d = Start; d <= End;)
+        {
+            DateOnly next = RoadmapModel.Step(d, Scale, 1);
+            yield return (d, next.DayNumber - d.DayNumber);
+            d = next;
+        }
+    }
 }
 
-/// <summary>A work item drawn on the roadmap: columns from the window's start; the flags say it continues past an edge.</summary>
-public sealed record RoadmapBar(int Col, int Span, bool StartsBefore, bool EndsAfter);
+/// <summary>A work item drawn on the roadmap: <see cref="X"/> days from the window's start, <see cref="Days"/> long; the flags say it continues past an edge.</summary>
+public sealed record RoadmapBar(int X, int Days, bool StartsBefore, bool EndsAfter);
 
 /// <summary>A project's board sections, the roadmap's source (its columns are the groups).</summary>
 public sealed record RoadmapSource(string Root, string Name, IReadOnlyList<BoardSection> Sections, IReadOnlyDictionary<string, string>? Colours = null);
@@ -43,17 +57,71 @@ public static class RoadmapModel
 
     public static DateOnly Monday(DateOnly day) => day.AddDays(-(((int)day.DayOfWeek + 6) % 7));
 
-    /// <summary>Three months at month zoom, two quarters at quarter zoom (widened to whole weeks), from the 1st of the anchor's month.</summary>
-    public static RoadmapWindow Window(DateOnly anchor, string zoom)
+    /// <summary>The resolutions, each the calendar's column.</summary>
+    public static readonly IReadOnlyList<(string Key, string Label)> Scales = [("day", "Day"), ("week", "Week"), ("fortnight", "Fortnight"), ("month", "Month"), ("year", "Year")];
+
+    public static string ScaleOf(string? key) => Scales.Any(s => s.Key == key) ? key! : "day";
+
+    /// <summary>Pixels a day: a day column is 26px, a week 56px, a fortnight 70px, a month about 91px, a year about 219px.</summary>
+    public static double PxPerDay(string scale) => scale switch { "week" => 8, "fortnight" => 5, "month" => 3, "year" => 0.6, _ => 26 };
+
+    /// <summary>Columns drawn at once on each side, and added when the view scrolls near an edge: about a screen's width.</summary>
+    private static int Chunk(string scale) => scale switch { "week" => 26, "fortnight" => 20, "month" => 16, "year" => 7, _ => 60 };
+
+    /// <summary>The first day of the column that holds <paramref name="day"/>: itself, its Monday, its fortnight's Monday (counted from 1 Jan 0001, a Monday), the 1st, 1 January.</summary>
+    public static DateOnly Align(DateOnly day, string scale) => scale switch
     {
-        DateOnly first = new(anchor.Year, anchor.Month, 1);
-        if (zoom != "quarter") return new(first, first.AddMonths(3).AddDays(-1), "month");
-        DateOnly last = first.AddMonths(6).AddDays(-1);
-        return new(Monday(first), last.AddDays(6 - (((int)last.DayOfWeek + 6) % 7)), "quarter");
+        "week" => Monday(day),
+        "fortnight" => DateOnly.FromDayNumber(day.DayNumber - day.DayNumber % 14),
+        "month" => new(day.Year, day.Month, 1),
+        "year" => new(day.Year, 1, 1),
+        _ => day,
+    };
+
+    /// <summary>The first day of a column <paramref name="n"/> columns on from the column starting on <paramref name="day"/>.</summary>
+    public static DateOnly Step(DateOnly day, string scale, int n) => scale switch
+    {
+        "week" => day.AddDays(7 * n),
+        "fortnight" => day.AddDays(14 * n),
+        "month" => day.AddMonths(n),
+        "year" => day.AddYears(n),
+        _ => day.AddDays(n),
+    };
+
+    /// <summary>The window around <paramref name="at"/> (the first day in view): a chunk of columns before it and two after.</summary>
+    public static RoadmapWindow Window(DateOnly at, string scale)
+    {
+        scale = ScaleOf(scale);
+        DateOnly first = Align(at, scale);
+        return new(Step(first, scale, -Chunk(scale)), Step(first, scale, 2 * Chunk(scale)).AddDays(-1), scale);
     }
 
-    /// <summary>The anchor one step on: a month at month zoom, a quarter at quarter zoom.</summary>
-    public static DateOnly Move(DateOnly anchor, string zoom, int dir) => anchor.AddMonths(dir * (zoom == "quarter" ? 3 : 1));
+    /// <summary>The window with a chunk of columns more before it (<paramref name="dir"/> below 0) or after it.</summary>
+    public static RoadmapWindow Extend(RoadmapWindow w, int dir) =>
+        dir < 0 ? w with { Start = Step(w.Start, w.Scale, -Chunk(w.Scale)) } : w with { End = Step(w.End.AddDays(1), w.Scale, Chunk(w.Scale)).AddDays(-1) };
+
+    /// <summary>Where Today scrolls to: the column before today's, so today is near the left with a little of the past in view.</summary>
+    public static DateOnly Lead(DateOnly today, string scale) => Step(Align(today, scale), scale, -1);
+
+    /// <summary>
+    /// The dates after a bar is dragged <paramref name="days"/> days (#wi259): by its left edge (start) or right edge (end) that end moves, never past the other, and both
+    /// dates are set; by its middle (move) both move, and a date not set stays unset. Null when nothing changes.
+    /// </summary>
+    public static (DateOnly? Started, DateOnly? Due)? Dragged(WorkItem it, string edge, int days)
+    {
+        if (days == 0 || Range(it) is not { } r) return null;
+        (DateOnly? Started, DateOnly? Due) to = edge switch
+        {
+            "start" => (r.Start.AddDays(days) > r.End ? r.End : r.Start.AddDays(days), r.End),
+            "end" => (r.Start, r.End.AddDays(days) < r.Start ? r.Start : r.End.AddDays(days)),
+            _ => (it.Started?.AddDays(days), it.Due?.AddDays(days)),
+        };
+        return to == (it.Started, it.Due) ? null : to;
+    }
+
+    /// <summary>The calendar's order for a Shift+click range (#wi253): the dated items by start day, then end day, then number; undated ones are not on it.</summary>
+    public static IReadOnlyList<int> DateOrder(IEnumerable<WorkItem> items) =>
+        [.. items.DistinctBy(i => i.Id).Select(i => (i.Id, R: Range(i))).Where(x => x.R is not null).OrderBy(x => x.R!.Value.Start).ThenBy(x => x.R!.Value.End).ThenBy(x => x.Id).Select(x => x.Id)];
 
     private static (DateOnly Start, DateOnly End)? Range(WorkItem it)
     {
@@ -72,8 +140,8 @@ public static class RoadmapModel
     public static RoadmapBar? Clip(DateOnly s, DateOnly e, RoadmapWindow w)
     {
         if (e < w.Start || s > w.End) return null;
-        int col = w.ColumnOf(s > w.Start ? s : w.Start), end = w.ColumnOf(e < w.End ? e : w.End);
-        return new(col, end - col + 1, s < w.Start, e > w.End);
+        DateOnly from = s > w.Start ? s : w.Start, to = e < w.End ? e : w.End;
+        return new(w.DayOf(from), to.DayNumber - from.DayNumber + 1, s < w.Start, e > w.End);
     }
 
     /// <summary>The earliest start and latest due date of the dated items, or null when none has a date.</summary>

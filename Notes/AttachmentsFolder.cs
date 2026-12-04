@@ -55,7 +55,7 @@ internal static partial class AttachmentsFolder
         (Directory.Exists(path) ? new DirectoryInfo(path) : (FileSystemInfo)new FileInfo(path)) is { Exists: true } info && info.Attributes.HasFlag(FileAttributes.ReparsePoint);
 
     /// <summary>The first folder on the way from the repository root to <paramref name="dir"/> (itself included) that is a link, or null.</summary>
-    private static string? LinkOnTheWay(string root, string dir)
+    internal static string? LinkOnTheWay(string root, string dir)
     {
         string current = root, rel = "";
         foreach (string part in dir.Split('/'))

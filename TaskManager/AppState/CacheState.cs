@@ -40,6 +40,8 @@ internal sealed class CacheState
     public TimeSpan IndexIdleAfter = TimeSpan.FromSeconds(10);
     /// <summary>A test seam: called inside an index commit's transaction before it commits (a test throws, as a kill mid-transaction would leave it). Null in the app.</summary>
     public Action? IndexBeforeCommit;
+    /// <summary>A test seam: called by a start's paint from the index database right before it reads the database (a test holds it, as a slow first launch would). Null in the app.</summary>
+    public Action? IndexBeforePaint;
     /// <summary>A test seam: called by a reader of the index database before it takes a read-only connection (a test holds it, as a busy disk would). Null in the app.</summary>
     public Action? IndexBeforeRead;
     /// <summary>
@@ -139,27 +141,31 @@ public static class Caches
         catch (Exception e) { Microsoft.Extensions.Logging.LoggerExtensions.LogWarning(TaskManager.Helpers.AppLog.Logger(nameof(Caches)), e, "Asking for {Command} in {Root} failed", command, root); }
     }
 
-    private static long trimmedAt, heldAfterTrim;
+    private static long trimmedAt, heldAfterTrim, landedAt;
 
     /// <summary>
     /// Gives the memory a load or a burst of work left behind back to Windows (#wi254 2.18). At 50 times the owner's board the start left 317 MB committed for 112 MB live (its large listings fragment
     /// the heap: 42% of gen 2 and 75% of the large-object heap free), and the snapshots each write publishes die in gen 2 and the large-object heap, which are collected seldom. When the heap holds
     /// more than 32 MB beyond what the last trim kept, one blocking, compacting collection that decommits what it frees. At most every 10 s; called off the window's thread and off the writers (the
-    /// start's end, a reconcile, the writer's idle maintenance): about 100 ms at 50x, nothing when there is nothing to gain.
+    /// start's end and the writer's idle maintenance): about 100 ms at 50x, nothing when there is nothing to gain. #wi254 2.19: only when the board is idle (no writer has commands queued, nothing
+    /// landed for 2 s), so the pause never falls in an agent's burst or while the pages draw; no longer after every reconcile. Says what it did.
     /// </summary>
-    internal static void TrimMemory(string after)
+    internal static string TrimMemory(string after)
     {
+        if (S.Writers.Values.Any(w => w.IsValueCreated && w.Value.Waiting > 0)) return "busy";
+        if (Environment.TickCount64 - Interlocked.Read(ref landedAt) < 2000) return "landed";
         long heap = GC.GetTotalMemory(forceFullCollection: false);
-        if (heap - Interlocked.Read(ref heldAfterTrim) < 32L << 20) return;
+        if (heap - Interlocked.Read(ref heldAfterTrim) < 32L << 20) return "small";
         long now = Environment.TickCount64, last = Interlocked.Read(ref trimmedAt);
-        if (last != 0 && now - last < 10_000) return;
-        if (Interlocked.CompareExchange(ref trimmedAt, now, last) != last) return;   // another caller is trimming
+        if (last != 0 && now - last < 10_000) return "soon";
+        if (Interlocked.CompareExchange(ref trimmedAt, now, last) != last) return "soon";   // another caller is trimming
         long before = GC.GetGCMemoryInfo().TotalCommittedBytes;
         System.Diagnostics.Stopwatch watch = System.Diagnostics.Stopwatch.StartNew();
         GC.Collect(2, GCCollectionMode.Aggressive, blocking: true, compacting: true);
         Interlocked.Exchange(ref heldAfterTrim, GC.GetTotalMemory(forceFullCollection: false));
         Microsoft.Extensions.Logging.LoggerExtensions.LogInformation(TaskManager.Helpers.AppLog.Logger(nameof(Caches)), "memory trimmed after {After}: the heap committed {Before} MB, now {Now} MB, in {Ms} ms",
             after, before >> 20, GC.GetGCMemoryInfo().TotalCommittedBytes >> 20, (int)watch.ElapsedMilliseconds);
+        return "trimmed";
     }
 
     /// <summary>How many background updates brought something new so far (<see cref="Landed"/>).</summary>
@@ -168,6 +174,7 @@ public static class Caches
     internal static void RaiseLanded()
     {
         Interlocked.Increment(ref S.Landings);
+        Interlocked.Exchange(ref landedAt, Environment.TickCount64);
         try { S.Landed?.Invoke(); S.LandedIn?.Invoke(OpenSpecStore.OpenSpecStoreApi.RepoRoot ?? ""); }
         catch (Exception e) { Microsoft.Extensions.Logging.LoggerExtensions.LogWarning(TaskManager.Helpers.AppLog.Logger(nameof(Caches)), e, "Telling the pages a cache update landed failed"); }
     }

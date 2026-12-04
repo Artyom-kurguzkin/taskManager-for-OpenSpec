@@ -16,7 +16,7 @@ public static class AgentGuide
 {
     public const string FileName = "REPO-TASKS.md";
     private const string Marker = "<!-- repo-tasks-guide v";
-    private const int Version = 22;   // 22: #wi254, an event goes to board_log, not board_note; 21: #wi254 C7, a worktree's path reaches the base checkout's board; 20: #wi248, the owner creates and moves items; agents work inside them
+    private const int Version = 24;   // 24: #wi260, board_attachment reads an attachment and board_attach stores one; 23: #wi217, `agent` is required on every write and a person's name is refused (no RTM_AGENT default); 22: #wi254, an event goes to board_log, not board_note; 21: #wi254 C7, a worktree's path reaches the base checkout's board; 20: #wi248, the owner creates and moves items; agents work inside them
 
     /// <summary>
     /// The .mcp.json entry for the stdio shim (<c>TaskManager.exe --mcp</c>) with the path of the running app, in forward slashes
@@ -28,8 +28,7 @@ public static class AgentGuide
             "repo-tasks": {
               "type": "stdio",
               "command": "{{ExePath(appPath)}}",
-              "args": ["--mcp"],
-              "env": { "RTM_AGENT": "Claude" }
+              "args": ["--mcp"]
             }
           }
         }
@@ -84,18 +83,20 @@ public static class AgentGuide
         ```
 
         - That path is the Repo Tasks exe **on the machine that wrote this file**; it is not the same on another machine. A `.mcp.json` that is committed can name an override: `"command": "${RTM_APP:-{{ExePath(appPath)}}}"` runs the exe that the `RTM_APP` environment variable names, and this one otherwise.
-        - The same in one command: `{{McpAddCommand(appPath)}}` (add `--scope project` to write `.mcp.json`, and `--env RTM_AGENT=<your name>` before the name to sign as yourself).
-        - `RTM_AGENT` is the name the tools sign with (section 1); a tool's `agent` argument overrides it.
+        - The same in one command: `{{McpAddCommand(appPath)}}` (add `--scope project` to write `.mcp.json`).
+        - Every write (`board_update`, `board_note`, `board_log`, `board_attach`) requires `agent`: your own name as the agent (e.g. `Claude wi12`). There is no default. A missing name is refused, and so is a person's: the repository's git user.name, a commit author or anyone saved as a contributor on an item. The tools are used by agents only.
         - The app's server runs while the app is open; the stdio entry only connects to it, so the user has to open the app first (a tool call made while it is closed returns an error saying so). The app serves agents itself, in its own process (there is no separate server to start). A client that only speaks HTTP: point it at `http://127.0.0.1:7431/mcp` while the app is open, with the header `Authorization: Bearer <token>`, where the token is the content of the file `%LOCALAPPDATA%/RepoTaskManager/token` (created on first use, yours alone: never commit or paste it).
 
         **Use them.** Every tool takes an optional `repo` (any path inside the repository; the default is the directory you work in).
 
         - `board_list`: the work items, filtered by status, feature, label, contributor, text, or `ready` (not blocked, not started); concise rows with id, title, status and `revision`.
-        - `board_get`: one item in full: description, subtasks with their numbers, notes, delta specs, linked tests (passing or failing in the latest results) and commits, what it depends on and blocks, and its `revision`.
+        - `board_get`: one item in full: description, subtasks with their numbers, notes (detailed: with each note's and the description's attachments), delta specs, linked tests (passing or failing in the latest results) and commits, what it depends on and blocks, and its `revision`.
         - `board_features`: the features (capabilities under `openspec/specs/` plus the ones named in `config.yaml`) with their open items; read it before you pick the feature of a new item.
         - `board_update`: change the priority, label, feature, dates, plan, dependencies, contributors, description, tests, commits, subtasks (tick, add) and specs of the item you work in. Not its status: the owner moves items.
         - `board_note`: add a change-log note to an item (title, body, links, commits, attachments); it takes the next note id and signs it.
         - `board_log`: one short progress event on an item's worklog (see "Log as you go").
+        - `board_attachment`: one attachment of an item, by the path `board_get` (detailed) lists for a note's or the description's attachments (or its file name when only one has it): an image comes back as image content you can see, a text file as text, anything else as an embedded file. Only the files the item attaches are served.
+        - `board_attach`: store a file on a note of the item (`note`) or, without one, on its description, which gets a link to it; the bytes as `content` (base64), or `path` when you run on this computer. It lands where the app's paste puts it and answers the stored path; up to 10 MB.
         - `board_validate`: the OpenSpec validator (`--strict`) plus the app's own warnings (duplicate ids, wrong statuses, test names not in the results), for one item or every open one.
 
         The order is `board_get` the item you were given → `board_update` while you work → `board_log` as each step lands (`board_note` for a hand-off worth a note file) → `board_validate` before you stop. Rules for the calls:
@@ -147,7 +148,7 @@ public static class AgentGuide
           Never write `reviewedAt`: only the user does, by clicking the chip in the app.
         - **Note** (`notes/n<N>.md`): `by: <your name>` plus the same two keys in its frontmatter.
         - **Subtask** (a `tasks.md` checkbox): end the line with `<!-- agent: <your name> -->`.
-        - `contributors` are who did the work, people and agents, e.g. `contributors: [artyom, Claude]`. Add yourself when you did a real part of an item's work; not for a small edit.
+        - `contributors` are the people who bear responsibility for the item, e.g. `contributors: [artyom]`. Never add yourself or another agent: it is not shown and the next owner edit drops it.
 
         ```yaml
         x-rtm:
@@ -250,7 +251,7 @@ public static class AgentGuide
           id: 98
           title: Rate-limit the API
           status: Planned
-          contributors: [Claude]
+          contributors: [artyom]
           features: [api-limits]
           label: feature
           plan: {{plansDir}}/rate-limit-the-api-2026-11-06.md

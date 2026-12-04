@@ -1,0 +1,95 @@
+@using TaskManager.Agents
+@using OpenSpecStore
+@implements IDisposable
+@inject ChatSession WindowChat
+@inject ChatStore Store
+@inject Workspace Workspace
+@inject UiService Popups
+@* #wi255 n1001: the body of the side menu's "Chats" section for the tracked chat pane: New chat, and the chat's project's stored chats, newest first; a click loads one into the
+   pane's column (the live chat goes back to it). Read again when the chat, its project or its prompts change. *@
+<div class="ov-chats-sec" role="group" aria-label="Chats">
+    <button type="button" class="chat-back ov-new" data-hint="Ends this chat (kept in its project's list) and starts a new one" @onclick="NewChat">New chat</button>
+    @if (chats.Count == 0) { <p class="ov-empty">No stored chats in this project yet.</p> }
+    <ul class="ov-chats">
+        @foreach (ChatSummary c in chats)
+        {
+            bool live = c.Id == Chat.Id, shown = Finder.Stored?.Summary.Id == c.Id || (live && Finder.Stored is null);
+            <li>
+                <button type="button" class="ov-chat @(shown ? "on" : null)" aria-current="@(shown ? "true" : null)" @onclick="() => Pick(c)">
+                    <span class="ov-text">@PromptFinder.Head(c.FirstPrompt ?? "(no prompt)")</span>
+                    <span class="ov-when">@PromptFinder.When(c.Created)</span>
+                    @if (live) { <span class="ov-tag">this chat</span> }
+                    @if (c.ReadOnly) { <span class="ov-tag">read only</span> }
+                    @if (c.Items.Count > 0) { <span class="ov-chips">@foreach (int item in c.Items) { <span class="chip">#wi@(item)</span> }</span> }
+                </button>
+            </li>
+        }
+    </ul>
+</div>
+
+@code {
+    /// <summary>The tracked chat pane's chat (the side menu cascades it); without one, the window's chat.</summary>
+    [CascadingParameter] public ChatSession? PaneChat { get; set; }
+    private ChatSession Chat => PaneChat ?? WindowChat;
+    private PromptFinder Finder => Chat.Finder;
+    private ChatSession? watched;
+    private IReadOnlyList<ChatSummary> chats = [];
+    private string? listedFor, drawnKey;
+
+    /// <summary>Which chat, its project and how many prompts: the list is read again when this changed (a new chat, its first prompt written, another project).</summary>
+    private string ChatShown => Chat.Id + "|" + ChatPanel.RootOf(Chat, Workspace) + "|" + Chat.Turns.Count;
+
+    protected override void OnParametersSet()
+    {
+        if (!ReferenceEquals(watched, Chat))
+        {
+            if (watched is not null) { watched.Changed -= OnChange; watched.Finder.Changed -= OnChange; }
+            (watched = Chat).Changed += OnChange;
+            Chat.Finder.Changed += OnChange;
+        }
+        List();
+    }
+
+    private void List()
+    {
+        if (listedFor == ChatShown) return;
+        listedFor = ChatShown;
+        chats = ChatPanel.RootOf(Chat, Workspace) is { } root ? Store.List(root) : [];
+    }
+
+    /// <summary>The chat raises Changed for every chunk and status line: nothing is read or drawn unless what the list shows changed (#wi255 1.19).</summary>
+    private void OnChange() => _ = InvokeAsync(() => { List(); StateHasChanged(); });
+
+    protected override bool ShouldRender()
+    {
+        string key = string.Join("|", listedFor, Finder.Stored?.Summary.Id, string.Join(",", chats.Select(c => c.Id)));
+        if (key == drawnKey) return false;
+        drawnKey = key;
+        return true;
+    }
+
+    private void Pick(ChatSummary c)
+    {
+        if (c.Id == Chat.Id) Finder.Live();
+        else if (ChatPanel.RootOf(Chat, Workspace) is { } root && Store.Load(root, c.Id) is { } chat)
+        {
+            IReadOnlyList<ChatSession.Turn> Read() { using (OpenSpecStoreApi.InRepo(root)) return StoredTurns.From(chat, n => TaskManager.AppState.NotesCache.Snapshot().Notes.FirstOrDefault(x => x.Id == n)?.IsDecision == true); }   // the notes index's snapshot: no notes folder read on the window's thread (#wi254 C3)
+            Finder.Load(chat, Read(), Read);   // read again when the index lands (a note written just before may not be in the snapshot yet)
+            PromptFinder finder = Finder;
+            _ = Task.Run(() => { using (OpenSpecStoreApi.InRepo(root)) TaskManager.AppState.NotesCache.Get(); })   // the index brought up to date off the window's thread (the folders the app wrote are read there)
+                .ContinueWith(_ => InvokeAsync(() => { if (finder.Stored == chat) { finder.Reread(); finder.Raise(); } }), TaskScheduler.Default);   // and the chat read again: a decision written just before shows as one
+        }
+        Finder.Open = false;
+        Finder.Raise();
+    }
+
+    /// <summary>The owner's New chat: the only way a chat ends. The old one stays in its project's list (a running turn is cancelled and kept); the new one starts on the project chosen now.</summary>
+    private Task NewChat() => ChatOverlay.StartNewChat(Chat, Popups);
+
+    public void Dispose()
+    {
+        if (watched is null) return;
+        watched.Changed -= OnChange;
+        watched.Finder.Changed -= OnChange;
+    }
+}
