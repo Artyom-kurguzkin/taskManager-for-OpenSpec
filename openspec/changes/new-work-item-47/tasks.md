@@ -25,8 +25,14 @@
 - [x] 1.21 also the filter indicators should be colored consistently with how corresponding types are colred within the feed #n1004
 - [x] 1.22 A note promoted to a subtask (Add entry > Subtask, or Make it a subtask) shows in the feed green, with the Subtask tag, like any subtask entry #n1003 <!-- agent: Claude wi215e -->
 - [x] 1.23 Flake: "Ctrl+Tab's tab groups" (EditingTheFeedByDoubleClickTests) failed under load with UnknownEventHandlerIdException: read the page's DOM on the renderer's thread only <!-- agent: Claude flake2 -->
-- [ ] 1.24 the Worklog styling does not match the rest of the app. Solid coloring only! some of the pills have borders that are of different colors - like on the second piucture the border of the pill is grey fo #n1011
-- [ ] 1.25 make the tickboxes bigger - it is hard to mark them as complete #n1012
-- [ ] 1.26 distinguish btween completed and still pending bugs and subtasks within the feed. for example, use empty square for pending ones and ticked ones for ones that are makred as completed #n1013
-- [ ] 1.27 if i dont write title when creating subtask - it fills it as a note - this is not correct #n1014
-- [ ] 1.28 when an item is marked as completed, update its due date to mark when it was completed on the calendar #n1015
+- [x] 1.24 the Worklog styling does not match the rest of the app. Solid coloring only! some of the pills have borders that are of different colors - like on the second piucture the border of the pill is grey fo #n1011
+- [x] 1.25 make the tickboxes bigger - it is hard to mark them as complete #n1012
+- [x] 1.26 distinguish btween completed and still pending bugs and subtasks within the feed. for example, use empty square for pending ones and ticked ones for ones that are makred as completed #n1013
+- [x] 1.27 if i dont write title when creating subtask - it fills it as a note - this is not correct #n1014
+- [x] 1.28 when an item is marked as completed, update its due date to mark when it was completed on the calendar #n1015
+- [ ] 1.29 looks like feed post author has a whole separate collumn wasting a lot of real estate space on the screen. it should share space with note header, but that's it. this empty space i highlighted is a bu #n1020
+- [x] 1.30 when editing a work item feed post, description, i should be able to remove attached pictures - can't do it in feed posts currently #n1023
+- [x] 1.31 its ok to replicate content and header if they are the same, but in UI i dont need double infomration -> only show the content #n1024
+- [x] 1.32 I should be able to promote bugs and subtasks into separate work items from within the feed view (add the option to the double-click menu. #n1032
+- [x] 1.33 Feed filter with only Bugs/Subtasks chosen must not show their related events; events show only when Events is also chosen #n1025 <!-- agent: Claude dec5 -->
+- [x] 1.34 Subtasks panel (Linked tasks) shows bugs resolved in the feed as unticked; the box must follow the bug's resolved state #n1026 <!-- agent: Claude dec5 -->

@@ -1,0 +1,19 @@
+schema: spec-driven
+created: 2026-12-05
+x-rtm:
+  id: 263
+  title: chat storage
+  status: In Review
+  priority: high
+  contributors: [Artyom-kurguzkin]
+  features: [integration-with-agents]
+  label: enhancement
+  started: 2026-12-05
+  due: 2026-12-05
+  moved: 2026-12-05
+  plan: DevResources/plans/chat-storage-2026-12-05.md
+  commits: [b8ae1bb, eab18fe, a1bff51]
+  tests: [{suite: NumberingWithoutReadingEveryWorktreeTests, test: "A chat file written here lands in the index: its prompts, replies, tool calls and events are rows a search finds, a tool's output kept to its first 512 characters with a hash of the whole"}, {suite: NumberingWithoutReadingEveryWorktreeTests, test: A turn appended to a chat file is indexed from where the last read stopped; a half-written last line waits for the next read}, {suite: NumberingWithoutReadingEveryWorktreeTests, test: "A chat file the sync brings in, replaces or removes is indexed, read again whole or dropped by the board writer, never on the window's thread"}, {suite: NumberingWithoutReadingEveryWorktreeTests, test: 'An index database of version 4 gets the chat tables in place: its items and notes are kept and the chats are read from the files'}, {suite: FindingPromptsTests, test: The chats list comes from the index and opens no chat file}, {suite: FindingPromptsTests, test: "Words in the chat filters find a stored chat's turns by a word of a reply, a tool call or an event, stemmed"}, {suite: FindingPromptsTests, test: "An adopted chat's replies can be turned into notes; a read-only chat's cannot, and its Try again does nothing"}, {suite: FindingPromptsTests, test: Picking a chat from the list loads it}, {suite: AgentsWorkInsideItemsTests, test: "board_chats finds past chats' turns by words, best first, with no agent name"}, {suite: AgentsWorkInsideItemsTests, test: 'board_chats with a chat returns its turns as text, capped, and says where to read on'}, {suite: AgentsWorkInsideItemsTests, test: board_chats with an item lists the chats that touched it}, {suite: AgentsWorkInsideItemsTests, test: What the model is told names board_chats}, {suite: TalkingToAnAgentTests, test: "A stored chat's first message resumes its session with session/resume when the agent offers it, and nothing is replayed"}, {suite: TalkingToAnAgentTests, test: 'Without resume, session/load is used and the replayed updates add no turn and no line to the chat file'}, {suite: TalkingToAnAgentTests, test: A session the agent no longer knows (-32002) starts a new session whose first prompt carries the chat's turns as context within the budget}, {suite: TalkingToAnAgentTests, test: An agent without loadSession starts a new session with the chat as context}, {suite: ShowingWhatTheAgentDidTests, test: 'Picking a stored chat makes it the chat: no stored-chat banner, its turns stay, and the next message is appended to its file'}, {suite: ShowingWhatTheAgentDidTests, test: The line under the chat says whether the next message continues the session or starts a new one with the chat as context}, {suite: ShowingWhatTheAgentDidTests, test: 'A chat from another computer is read only, and Continue here starts a new chat on this computer that names it'}, {suite: ShowingWhatTheAgentDidTests, test: 'Picking a stored chat while a turn runs asks first, as New chat does'}, {suite: ShowingWhatTheAgentDidTests, test: New chat closes an adopted chat shown in the panel; a project switch leaves it shown}, {suite: ShowingWhatTheAgentDidTests, test: An adopted chat shown in the panel is still shown when the panel is closed and opened again}]
+  agentBy: Claude wi263a
+  agentAt: 2026-12-05T09:01:46
+  reviewedAt: 2026-12-05T09:12:05

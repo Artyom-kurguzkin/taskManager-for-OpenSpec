@@ -371,13 +371,14 @@ else
 
     /// <summary>Theme comes from Settings (System or one of <see cref="Themes"/>); the script resolves it to a concrete
     /// html[data-theme] id and the CSS tokens switch on it. The window frame takes the same resolved theme, again when the OS
-    /// flips while the setting is System. The keyboard hints switch goes to the script the same way.</summary>
+    /// flips while the setting is System. The keyboard hints switch and the shortcuts map go to the script the same way.</summary>
     private async Task ApplyTheme()
     {
         string setting = Themes.Normalize(Settings.Current.Theme);   // an unknown saved value applies as light
         Theme theme = Themes.Resolve(setting, systemDark);
         await Js.InvokeVoidAsync("rtm.setTheme", setting);
         await Js.InvokeVoidAsync("rtm.setHints", Settings.Current.Hints);
+        await Js.InvokeVoidAsync("rtm.setShortcuts", Shortcuts.Map(Settings.Current));   // #wi257 1.3: the keys the script matches
         (Services.GetService(typeof(WindowFrame)) as WindowFrame)?.Apply(theme);   // desktop host only
         StateHasChanged();   // the title bar takes the theme's caption colours
     }

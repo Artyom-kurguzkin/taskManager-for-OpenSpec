@@ -81,6 +81,28 @@ public partial class BoardPage
         Toggle(selectedColumns, key);
     }
 
+    private readonly Dictionary<string, Menu?> columnMenus = [];   // the board's column header menus by MenuKey, opened from the keyboard
+
+    private static string MenuKey(Project? p, BoardColumn col) => $"{p?.Root}|{col.Key}";
+
+    /// <summary>#wi261: a plain click on a board column header selects that header alone (so it can be dragged or moved with the arrow keys); a modifier click toggles it (ColumnClick). The menu takes a double-click.</summary>
+    private void HeaderClick(string key, MouseEventArgs e)
+    {
+        if (e.ShiftKey || e.CtrlKey || e.MetaKey) { ColumnClick(key, e); return; }
+        if (key == BoardModel.Unassigned) return;
+        selected.Clear();
+        selectedProjects.Clear();
+        selectedRows.Clear();
+        selectedColumns.Clear();   // one header; the second click of a double-click selects the same one again, it does not toggle it off
+        selectedColumns.Add(key);
+    }
+
+    /// <summary>Enter or Space on a focused column header opens its menu, as the double-click does (its first entry focused: MenuList).</summary>
+    private void HeaderKey(string menuKey, KeyboardEventArgs e)
+    {
+        if ((e.Key == "Enter" || e.Key == " ") && columnMenus.GetValueOrDefault(menuKey) is Menu m) m.Open();   // ponytail: Space is not prevented from scrolling the board (preventDefault would also eat the arrows)
+    }
+
     /// <summary>The columns of the shared header row, in the order shown.</summary>
     private List<string> HeadColumns => projects.Count == 0 ? [] : [.. projects[0].Sections[0].Columns.Select(c => c.Key)];
 
@@ -556,13 +578,13 @@ public partial class BoardPage
     private Action CalendarBackgroundHandler => calendarBackground ??= EventUtil.AsNonRenderingEventHandler(CalendarBackground);
 
     /// <summary>The calendar's resolution, first day in view and items fold (#wi259): kept with the view options, which draws nothing (the calendar keeps its own while open).</summary>
-    private void CalendarView((string Scale, DateOnly At, bool ItemsShut) v)
+    private void CalendarView((string Scale, DateOnly At, bool? ItemsOpen) v)
     {
-        BoardOptions o = O with { CalendarScale = v.Scale, CalendarAt = v.At, CalendarItemsShut = v.ItemsShut };
+        BoardOptions o = O with { CalendarScale = v.Scale, CalendarAt = v.At, CalendarItemsOpen = v.ItemsOpen };
         if (o != O) Remember(o);
     }
-    private Action<(string, DateOnly, bool)>? calendarView;
-    private Action<(string, DateOnly, bool)> CalendarViewHandler => calendarView ??= EventUtil.AsNonRenderingEventHandler<(string, DateOnly, bool)>(CalendarView);
+    private Action<(string, DateOnly, bool?)>? calendarView;
+    private Action<(string, DateOnly, bool?)> CalendarViewHandler => calendarView ??= EventUtil.AsNonRenderingEventHandler<(string, DateOnly, bool?)>(CalendarView);
 
     /// <summary>A calendar bar dragged (#wi259): its new dates are shown at once and written as the Details' date editor writes them (WorkItemsApi.SetDates, one write).</summary>
     private Task CalendarDates((string Root, int Id, DateOnly? Started, DateOnly? Due) at)

@@ -207,6 +207,260 @@ public sealed class EditingTheFeedByDoubleClickTests : IDisposable
         Assert.All(feed.FindAll("article.wk-e:not(.wk-desc)"), e => Assert.Contains(e.ClassList, c => c.StartsWith("kind-")));
     }
 
+    // #wi215 1.25-1.26 (n1012, n1013, owner 4 Dec): a subtask's or a bug's mark in the feed is its tick box: big enough to hit, empty while pending, ticked once done.
+
+    /// <summary>The item with a pending subtask note, a done one, an open bug and a resolved one, all the app user's; their ids and the done subtask's number.</summary>
+    private (int Item, int Pending, int Done, int Bug, int Fixed) ItemWithStates()
+    {
+        (int item, _, _) = Item();
+        using IDisposable inRepo = OpenSpecStoreApi.InRepo(repo.Path);
+        int Note(string body)
+        {
+            (bool ok, string why, int id) = NotesApi.Create(item, Me);
+            Assert.True(ok, why);
+            Assert.True(NotesApi.SaveBody(id, body).Success);
+            return id;
+        }
+        int pending = Note("still to do"), done = Note("done already"), bug = Note("it breaks"), fixedBug = Note("it broke");
+        Assert.True(NotesApi.ConvertToSubtask(pending).Success);
+        (bool made, string message, string number) = NotesApi.ConvertToSubtask(done);
+        Assert.True(made, message);
+        Assert.True(WorkItemsApi.SetSubtaskDone(item, number, true).Success);
+        Assert.True(NotesApi.ConvertKind(bug, NoteKinds.Bug).Success);
+        Assert.True(NotesApi.ConvertKind(fixedBug, NoteKinds.Bug).Success);
+        Assert.True(NotesApi.SetResolved(fixedBug, true).Success);
+        return (item, pending, done, bug, fixedBug);
+    }
+
+    [Fact(DisplayName = "A subtask or bug in the feed shows an empty square while pending and a ticked square once done, on its mark and on its tag")]
+    public async Task PendingAndDoneMarksDiffer()
+    {
+        (int item, int pending, int done, int bug, int fixedBug) = ItemWithStates();
+        await using BunitContext ctx = NewContext();
+        IRenderedComponent<Worklog> feed = Feed(ctx, item);
+        feed.WaitForElement($".wk-e[data-note='{fixedBug}']", Wait);
+
+        void Is(int note, string state)
+        {
+            IElement row = feed.Find($"article.wk-e[data-note='{note}']");
+            IElement tick = row.QuerySelector(".wk-mark.wk-tick") ?? throw new Xunit.Sdk.XunitException($"#n{note} has no tick box");
+            Assert.Equal("checkbox", tick.GetAttribute("role"));
+            Assert.Equal(state == "done" ? "true" : "false", tick.GetAttribute("aria-checked"));
+            Assert.Equal(state, row.QuerySelector(".wk-tag")?.GetAttribute("data-state"));
+        }
+        Is(pending, "pending");
+        Is(done, "done");
+        Is(bug, "pending");
+        Is(fixedBug, "done");
+
+        string css = AppCss();
+        Assert.Matches(@"\.wk-tick::before\s*\{[^}]*border:\s*2px solid var\(--kind\)", css);                     // pending: an empty square in the kind's colour
+        Assert.Matches(@"\.wk-tick\[aria-checked=""true""\]::before\s*\{[^}]*content:\s*""✓""[^}]*background:\s*var\(--kind\)", css);   // done: the square filled and ticked
+        Assert.Matches(@"\.wk-tag\[data-state\]::before\s*\{[^}]*border:\s*[^;]*currentColor", css);                // the tag carries the same square
+        Assert.Matches(@"\.wk-tag\[data-state=""done""\]::before\s*\{[^}]*content:\s*""✓""", css);
+    }
+
+    [Fact(DisplayName = "A subtask's or bug's tick box in the feed is at least 18 px with a 28 px hit area, and a click ticks the subtask or resolves the bug")]
+    public async Task TickBoxesAreBigAndTick()
+    {
+        (int item, int pending, _, int bug, _) = ItemWithStates();
+        await using BunitContext ctx = NewContext();
+        IRenderedComponent<Worklog> feed = Feed(ctx, item);
+        feed.WaitForElement($".wk-e[data-note='{pending}'] .wk-tick", Wait);
+
+        await feed.InvokeAsync(() => feed.Find($".wk-e[data-note='{pending}'] .wk-tick").Click());
+        await feed.InvokeAsync(() => feed.Find($".wk-e[data-note='{bug}'] .wk-tick").Click());
+        Assert.True(SpinWait.SpinUntil(() =>
+        {
+            using IDisposable inRepo = OpenSpecStoreApi.InRepo(repo.Path);
+            bool ticked = WorkItemsApi.Get(item)?.Subtasks.Any(s => NotesApi.SubtaskReference(s.Text).Note == pending && s.Done) == true;
+            return ticked && NotesApi.Get(bug)?.ResolvedAt is not null;
+        }, Wait), "the click did not tick the subtask and resolve the bug");
+        feed.WaitForAssertion(() => Assert.Equal("true", feed.Find($".wk-e[data-note='{pending}'] .wk-tick").GetAttribute("aria-checked")), Wait);
+
+        string css = AppCss();
+        Assert.Matches(@"\.wk-mark\.wk-tick\s*\{[^}]*width:\s*28px;[^}]*height:\s*28px", css);   // the hit area
+        Assert.Matches(@"\.wk-tick::before\s*\{[^}]*width:\s*18px;[^}]*height:\s*18px", css);     // the box
+        Assert.Matches(@"\.sub \.tick-hit\s*\{[^}]*width:\s*28px;[^}]*height:\s*28px", css);        // Linked tasks' boxes: the same hit area...
+        Assert.Matches(@"\.sub \.tick-hit input\s*\{[^}]*width:\s*18px;[^}]*height:\s*18px", css);  // ...and box
+    }
+
+    // #wi215 1.27 (n1014, owner 4 Dec): Add entry > Subtask saved without a title showed as "New note"; the first line of the text is the subtask's title, and nothing written discards it.
+    [Fact(DisplayName = "Add entry's Subtask saved with no title takes the text's first line as its title and keeps the text as its description")]
+    public async Task UntitledSubtaskTakesItsFirstLine()
+    {
+        (int item, _, _) = Item();
+        await using BunitContext ctx = NewContext();
+        UiService ui = ctx.Services.GetRequiredService<UiService>();
+        IRenderedComponent<Worklog> feed = Feed(ctx, item);
+
+        ui.WorklogOpen!.AddSubtask();
+        feed.WaitForElement(".wk-edit.wk-subtask-new", Wait);
+        int draft = int.Parse(feed.Find(".wk-edit").GetAttribute("data-note") ?? "0");
+        await feed.InvokeAsync(() => feed.Find(".wk-edit textarea").Input("Check the export\nfor every format"));
+        await feed.InvokeAsync(() => feed.Find(".wk-edit").FocusOut());
+
+        Assert.True(SpinWait.SpinUntil(() =>
+        {
+            using IDisposable inRepo = OpenSpecStoreApi.InRepo(repo.Path);
+            return WorkItemsApi.Get(item)?.Subtasks.Any(s => s.Text == $"Check the export #n{draft}") == true && NotesApi.Get(draft)?.Title == "Check the export";
+        }, Wait), "the subtask or the note's title is not the first line");
+        using (OpenSpecStoreApi.InRepo(repo.Path)) Assert.Equal("Check the export\nfor every format", NotesApi.Get(draft)!.Body.Trim());
+        feed.WaitForAssertion(() =>
+        {
+            IElement row = feed.Find($"article.wk-e[data-note='{draft}']");
+            Assert.Equal("subtask", row.GetAttribute("data-kind"));
+            Assert.Equal("Check the export", row.QuerySelector(".wk-title")?.TextContent.Trim());
+        }, Wait);
+    }
+
+    [Fact(DisplayName = "Add entry's Subtask saved with nothing written is discarded, never kept as a note")]
+    public async Task EmptySubtaskIsDiscarded()
+    {
+        (int item, _, _) = Item();
+        await using BunitContext ctx = NewContext();
+        UiService ui = ctx.Services.GetRequiredService<UiService>();
+        IRenderedComponent<Worklog> feed = Feed(ctx, item);
+
+        ui.WorklogOpen!.AddSubtask();
+        feed.WaitForElement(".wk-edit.wk-subtask-new", Wait);
+        int draft = int.Parse(feed.Find(".wk-edit").GetAttribute("data-note") ?? "0");
+        await feed.InvokeAsync(() => feed.Find(".wk-edit textarea").Input("  \n "));   // blanks only: nothing written
+        await feed.InvokeAsync(() => feed.Find(".wk-edit").FocusOut());
+
+        Assert.True(SpinWait.SpinUntil(() =>
+        {
+            using IDisposable inRepo = OpenSpecStoreApi.InRepo(repo.Path);
+            return NotesApi.Get(draft) is null;
+        }, Wait), "the empty subtask was kept as a note");
+        using (OpenSpecStoreApi.InRepo(repo.Path)) Assert.Empty(WorkItemsApi.Get(item)!.Subtasks);
+        feed.WaitForAssertion(() => Assert.Empty(feed.FindAll($"article.wk-e[data-note='{draft}']")), Wait);
+    }
+
+    // #wi215 1.32 (n1032, owner 5 Dec): a bug or a subtask entry is promoted to a work item of its own from its menu; any note is moved to another work item through a picker with a search box.
+    private const string PromoteChoice = "Promote to a work item", MoveChoice = "Move to another work item…";
+
+    private async Task<string[]> MenuOf(IRenderedComponent<Worklog> feed, int note)
+    {
+        await feed.InvokeAsync(() => feed.Find($".wk-e[data-note='{note}']").DoubleClick());
+        feed.WaitForElement("[role=menu]", Wait);
+        string[] choices = [.. feed.FindAll("[role=menu] [role=menuitem]").Select(i => i.TextContent.Trim())];
+        await feed.InvokeAsync(() => feed.Find(".menu-backdrop").Click());
+        feed.WaitForAssertion(() => Assert.Empty(feed.FindAll("[role=menu]")), Wait);
+        return choices;
+    }
+
+    [Fact(DisplayName = "A bug's menu offers Promote to a work item and Move to another work item, a subtask's only the promotion, a plain note's only the move")]
+    public async Task MenuOffersPromoteAndMove()
+    {
+        (int item, int pending, _, int bug, _) = ItemWithStates();
+        await using BunitContext ctx = NewContext();
+        IRenderedComponent<Worklog> feed = Feed(ctx, item);
+        feed.WaitForElement($".wk-e[data-note='{bug}']", Wait);
+        int note = int.Parse(feed.Find(".wk-e[data-kind='note']").GetAttribute("data-note")!);
+
+        string[] subtask = await MenuOf(feed, pending), bugs = await MenuOf(feed, bug), notes = await MenuOf(feed, note);
+        Assert.Contains(PromoteChoice, subtask);
+        Assert.DoesNotContain(MoveChoice, subtask);   // the note stays with the subtask line that refers to it
+        Assert.Contains(PromoteChoice, bugs);
+        Assert.Contains(MoveChoice, bugs);
+        Assert.DoesNotContain(PromoteChoice, notes);
+        Assert.Contains(MoveChoice, notes);
+    }
+
+    [Fact(DisplayName = "Promote to a work item makes a Backlog item titled after the entry with its text and a from line as the description, labelled bug for a bug, and ticks the subtask or resolves the bug")]
+    public async Task PromoteMakesAWorkItem()
+    {
+        (int item, int pending, _, int bug, _) = ItemWithStates();
+        await using BunitContext ctx = NewContext();
+        IRenderedComponent<Worklog> feed = Feed(ctx, item);
+        feed.WaitForElement($".wk-e[data-note='{bug}']", Wait);
+
+        async Task<WorkItem> Promote(int note)
+        {
+            await feed.InvokeAsync(() => feed.Find($".wk-e[data-note='{note}']").DoubleClick());
+            feed.WaitForElement("[role=menu]", Wait);
+            await feed.InvokeAsync(() => feed.FindAll("[role=menu] [role=menuitem]").First(i => i.TextContent.Trim() == PromoteChoice).Click());
+            WorkItem? made = null;
+            Assert.True(SpinWait.SpinUntil(() =>
+            {
+                using IDisposable inRepo = OpenSpecStoreApi.InRepo(repo.Path);
+                made = WorkItemsApi.GetAll().FirstOrDefault(w => w.Id != item && WorkItemsApi.GetDescription(w.Id).Contains($"#n{note}"));
+                return made is not null;
+            }, Wait), "no work item was made from the entry");
+            feed.WaitForAssertion(() => Assert.Equal("true", feed.Find($".wk-e[data-note='{note}'] .wk-tick").GetAttribute("aria-checked")), Wait);
+            Assert.True(SpinWait.SpinUntil(() => repo.Events(made!.Id).Any(e => e.Kind == "made-from-note"), Wait), "the new item's feed does not say where it came from");
+            using IDisposable read = OpenSpecStoreApi.InRepo(repo.Path);
+            return WorkItemsApi.Get(made!.Id)!;   // as it is once every write landed
+        }
+
+        WorkItem fromSubtask = await Promote(pending), fromBug = await Promote(bug);
+        using IDisposable inRepo = OpenSpecStoreApi.InRepo(repo.Path);
+        Assert.Equal("still to do", fromSubtask.Title);
+        Assert.Equal("Backlog", fromSubtask.Status);
+        Assert.Null(fromSubtask.Label);
+        string description = WorkItemsApi.GetDescription(fromSubtask.Id);
+        Assert.Contains("still to do", description);
+        Assert.Contains($"from #wi{item} #n{pending}", description);
+        Assert.True(WorkItemsApi.Get(item)!.Subtasks.Single(s => NotesApi.SubtaskReference(s.Text).Note == pending).Done);
+        Assert.Contains(repo.Events(item), e => e.Kind == "note-promoted" && e.Text.Contains($"#n{pending}") && e.Text.Contains($"#wi{fromSubtask.Id}"));
+        Assert.Contains(repo.Events(fromSubtask.Id), e => e.Kind == "made-from-note" && e.Text.Contains($"#wi{item}"));
+
+        Assert.Equal("it breaks", fromBug.Title);
+        Assert.Equal("bug", fromBug.Label);
+        Assert.Equal("Backlog", fromBug.Status);
+        Assert.Contains($"from #wi{item} #n{bug}", WorkItemsApi.GetDescription(fromBug.Id));
+        Assert.NotNull(NotesApi.Get(bug)!.ResolvedAt);
+        Assert.Equal(fromBug.Features.Select(f => f.Path), WorkItemsApi.Get(item)!.Features.Select(f => f.Path));
+    }
+
+    [Fact(DisplayName = "Move to another work item opens a picker that filters by number and title; picking moves the note with its attachments to that item and logs the move in both feeds")]
+    public async Task MoveNoteToAnotherItem()
+    {
+        (int item, int mine, _) = Item();
+        int other = repo.CreateItem("Other home"), third = repo.CreateItem("Elsewhere");
+        using (OpenSpecStoreApi.InRepo(repo.Path)) Assert.True(NotesApi.AttachBytes(mine, "shot.png", [0x89, 0x50, 0x4E, 0x47, 1, 2, 3]).Success);
+        await using BunitContext ctx = NewContext();
+        IRenderedComponent<Worklog> feed = Feed(ctx, item);
+        feed.WaitForElement($".wk-e[data-note='{mine}']", Wait);
+
+        await feed.InvokeAsync(() => feed.Find($".wk-e[data-note='{mine}']").DoubleClick());
+        feed.WaitForElement("[role=menu]", Wait);
+        await feed.InvokeAsync(() => feed.FindAll("[role=menu] [role=menuitem]").First(i => i.TextContent.Trim() == MoveChoice).Click());
+        feed.WaitForElement(".menu-filter", Wait);
+        string[] offered = [.. feed.FindAll("[role=menu] [role=menuitem]").Select(i => i.TextContent.Trim())];
+        Assert.Contains(offered, o => o.Contains($"#wi{other}") && o.Contains("Other home"));
+        Assert.Contains(offered, o => o.Contains($"#wi{third}"));
+        Assert.DoesNotContain(offered, o => o.Contains($"#wi{item}"));   // not the item the note is in
+
+        await feed.InvokeAsync(() => feed.Find(".menu-filter").Input("other"));
+        feed.WaitForAssertion(() => Assert.Single(feed.FindAll("[role=menu] [role=menuitem]")), Wait);   // the search narrows the list as you type
+        await feed.InvokeAsync(() => feed.Find(".menu-filter").Input($"wi{third}"));
+        feed.WaitForAssertion(() => Assert.Contains($"#wi{third}", Assert.Single(feed.FindAll("[role=menu] [role=menuitem]")).TextContent), Wait);   // by number too
+        await feed.InvokeAsync(() => feed.Find(".menu-filter").Input("Other"));
+        await feed.InvokeAsync(() => feed.Find("[role=menu] [role=menuitem]").Click());
+
+        Note? moved = null;
+        Assert.True(SpinWait.SpinUntil(() =>
+        {
+            using IDisposable inRepo = OpenSpecStoreApi.InRepo(repo.Path);
+            moved = NotesApi.Get(mine);
+            return moved?.WorkItemId == other && repo.Events(other).Any(e => e.Kind == "note-moved-in");   // the events are the move's last writes
+        }, Wait), "the note did not move");
+        using (OpenSpecStoreApi.InRepo(repo.Path))
+        {
+            Assert.StartsWith(WorkItemsApi.Get(other)!.Path, moved!.Path);   // the file lives in the other item's folder, under its own number still
+            Assert.Equal("my note", moved.Body.Trim());
+            string attachment = Assert.Single(moved.Attachments);
+            Assert.Contains($"/wi{other}/n{mine}/", attachment);
+            Assert.True(File.Exists(Path.Combine(repo.Path, attachment)), attachment);
+            Assert.False(Directory.Exists(Path.Combine(repo.Path, "local", "task-tracking", $"wi{item}", $"n{mine}")));
+        }
+        Assert.Contains(repo.Events(item), e => e.Kind == "note-moved" && e.Text.Contains($"#n{mine}") && e.Text.Contains($"#wi{other}"));
+        Assert.Contains(repo.Events(other), e => e.Kind == "note-moved-in" && e.Text.Contains($"#n{mine}") && e.Text.Contains($"#wi{item}"));
+        feed.WaitForAssertion(() => Assert.Empty(feed.FindAll($".wk-e[data-note='{mine}']")), Wait);
+    }
+
     private static string AppCss()
     {
         string? dir = AppContext.BaseDirectory;
@@ -341,5 +595,131 @@ public sealed class EditingTheFeedByDoubleClickTests : IDisposable
         feed.WaitForAssertion(() => Assert.StartsWith("data:image/png;base64,", feed.Find(".wk-first .wk-edit .wk-atts img").GetAttribute("src")), Wait);
         List<string> order = [.. feed.Find(".wk-first .wk-edit .wk-main").Children.Select(c => c.ClassList.Contains("wk-atts") ? "preview" : c.LocalName)];
         Assert.True(order.IndexOf("preview") < order.IndexOf("textarea"), string.Join(", ", order));
+    }
+
+    // #wi215 1.29 (n1020, owner 5 Dec): the author and time took a column of their own beside every entry, an empty strip below them; they share the header line only, the text spans the width.
+    [Fact(DisplayName = "A feed entry's author and time sit on its header line only: the entry's text and pictures span the whole width below")]
+    public void AuthorAndTimeShareTheHeaderLine()
+    {
+        string css = AppCss();
+        Assert.Matches(@"\.wk-e:not\(\.wk-edit\) > \.wk-main\s*\{[^}]*display:\s*contents", css);           // the header line, the text and the pictures are the entry's own grid items
+        Assert.Matches(@"\.wk-meta\s*\{[^}]*grid-row:\s*1;[^}]*grid-column:\s*2", css);                       // the author and time: the header line's row, its right end
+        Assert.Matches(@"\.wk-e > \.wk-body,\s*\.wk-e > \.wk-atts\s*\{[^}]*grid-column:\s*1 / -1", css);     // the text and the pictures: both columns
+    }
+
+    // #wi215 1.30 (n1023, owner 5 Dec): a picture attached to a note, or embedded in the description, can be taken off again while editing.
+    [Fact(DisplayName = "While a note or the description is edited, each attached picture has a Remove button: the note's attachment goes, the description's image link goes from the text")]
+    public async Task EditorsRemoveAttachedPictures()
+    {
+        (int item, int mine, _) = Item();
+        string path;
+        using (OpenSpecStoreApi.InRepo(repo.Path))
+        {
+            Assert.True(NotesApi.AttachBytes(mine, "shot.png", [0x89, 0x50, 0x4E, 0x47, 1, 2, 3]).Success);
+            (bool ok, path) = NotesApi.AttachItemImage(repo.Path, item, "pasted-1.png", [0x89, 0x50, 0x4E, 0x47, 1, 2, 3]);
+            Assert.True(ok, path);
+            Assert.True(WorkItemsApi.SetDescription(item, "The words" + Environment.NewLine + Environment.NewLine + $"![]({path})").Success);
+        }
+        await using BunitContext ctx = NewContext();
+        IRenderedComponent<Worklog> feed = Feed(ctx, item);
+        feed.WaitForElement($".wk-e[data-note='{mine}'] .wk-atts img", Wait);
+        Assert.Empty(feed.FindAll($".wk-e[data-note='{mine}'] .wk-atts .att-x"));   // read-only: no Remove
+
+        await feed.InvokeAsync(() => feed.Find($".wk-e[data-note='{mine}']").DoubleClick());
+        feed.WaitForElement("[role=menu]", Wait);
+        await feed.InvokeAsync(() => feed.FindAll("[role=menu] [role=menuitem]").First(i => i.TextContent.Trim() == "Edit").Click());
+        feed.WaitForElement(".wk-edit .wk-atts .att-x", Wait);
+        await feed.InvokeAsync(() => feed.Find(".wk-edit .wk-atts .att-x").Click());
+        Assert.True(SpinWait.SpinUntil(() => { using IDisposable inRepo = OpenSpecStoreApi.InRepo(repo.Path); return NotesApi.Get(mine)?.Attachments.Count == 0; }, Wait), "the attachment stayed on the note");
+        feed.WaitForAssertion(() => Assert.Empty(feed.FindAll(".wk-edit .wk-atts img")), Wait);
+
+        await feed.InvokeAsync(() => feed.Find(".wk-edit").FocusOut());
+        await feed.InvokeAsync(() => feed.Find(".wk-desc").DoubleClick());
+        feed.WaitForElement(".wk-first .wk-edit .wk-atts .att-x", Wait);
+        await feed.InvokeAsync(() => feed.Find(".wk-first .wk-edit .wk-atts .att-x").Click());
+        feed.WaitForAssertion(() => Assert.DoesNotContain("![](", feed.Find(".wk-first .wk-edit textarea").GetAttribute("value")), Wait);
+        await feed.InvokeAsync(() => feed.Find(".wk-first .wk-edit").FocusOut());
+        Assert.True(SpinWait.SpinUntil(() => { using IDisposable inRepo = OpenSpecStoreApi.InRepo(repo.Path); return WorkItemsApi.GetDescription(item).Trim() == "The words"; }, Wait), "the description kept the picture's link");
+    }
+
+    // #wi215 1.31 (n1024, owner 5 Dec): a note whose text only repeats its title said it twice.
+    [Fact(DisplayName = "A note whose text is its title again shows the title line only; one whose text differs shows both")]
+    public async Task TextThatRepeatsTheTitleShowsOnce()
+    {
+        (int item, int mine, _) = Item();
+        int twice;
+        using (OpenSpecStoreApi.InRepo(repo.Path))
+        {
+            (bool ok, string why, int id) = NotesApi.Create(item, Me);
+            Assert.True(ok, why);
+            twice = id;
+            Assert.True(NotesApi.SetTitle(twice, "Fix the lamp").Success);
+            Assert.True(NotesApi.SaveBody(twice, "  fix the LAMP \n").Success);
+            Assert.True(NotesApi.SetTitle(mine, "A title of its own").Success);
+        }
+        await using BunitContext ctx = NewContext();
+        IRenderedComponent<Worklog> feed = Feed(ctx, item);
+        feed.WaitForElement($".wk-e[data-note='{twice}']", Wait);
+
+        Assert.Equal("Fix the lamp", feed.Find($".wk-e[data-note='{twice}'] .wk-title").TextContent);
+        Assert.Empty(feed.FindAll($".wk-e[data-note='{twice}'] .wk-body"));
+        Assert.Equal("A title of its own", feed.Find($".wk-e[data-note='{mine}'] .wk-title").TextContent);
+        Assert.Contains("my note", feed.Find($".wk-e[data-note='{mine}'] .wk-body").TextContent);
+    }
+
+    // #wi215 1.33 (n1025, owner 5 Dec): with Bugs and Subtasks chosen alone, the subtask events (added, ticked...) still showed; they are events, shown with Events.
+    [Fact(DisplayName = "With only Bugs and Subtasks chosen the feed shows the bug and subtask notes but not their events; the events come back once Events is chosen too")]
+    public async Task SubtaskEventsNeedTheEventsChip()
+    {
+        (int item, int pending, _, int bug, _) = ItemWithStates();
+        await using BunitContext ctx = NewContext();
+        UiService ui = ctx.Services.GetRequiredService<UiService>();
+        IRenderedComponent<Worklog> feed = Feed(ctx, item);
+        feed.WaitForElement($".wk-e[data-note='{bug}']", Wait);
+        await feed.InvokeAsync(() => ui.FilterWorklog(ui.WorklogFilter with { Who = "all" }));   // the events are the app's, not the user's
+        feed.WaitForElement(".wk-e[data-kind='subtask-added']", Wait);   // every chip on: the events show
+
+        await feed.InvokeAsync(() => ui.FilterWorklog(new WorklogFilters(Notes: false, Decisions: false, Events: false, Links: false, Subtasks: true, Edits: false, Who: "all", Bugs: true)));
+        feed.WaitForAssertion(() => Assert.Empty(feed.FindAll(".wk-e[data-kind='subtask-added']")), Wait);
+        Assert.Empty(feed.FindAll(".wk-e[data-kind='subtask-done']"));
+        Assert.NotEmpty(feed.FindAll($".wk-e[data-note='{pending}']"));
+        Assert.NotEmpty(feed.FindAll($".wk-e[data-note='{bug}']"));
+
+        await feed.InvokeAsync(() => ui.FilterWorklog(ui.WorklogFilter with { Events = true }));
+        feed.WaitForElement(".wk-e[data-kind='subtask-added']", Wait);
+    }
+
+    // #wi215 1.34 (n1026, owner 5 Dec): a bug note promoted to a subtask was ticked in the feed (its subtask's box) yet Linked tasks listed it again as an open bug with an empty box.
+    [Fact(DisplayName = "Linked tasks lists a bug promoted to a subtask once, as its subtask with the subtask's box; a bug that is no subtask keeps its own row")]
+    public async Task PromotedBugIsItsSubtaskInLinkedTasks()
+    {
+        (int item, _, _) = Item();
+        int promotedBug, plainBug;
+        string number;
+        using (OpenSpecStoreApi.InRepo(repo.Path))
+        {
+            int Note(string body)
+            {
+                (bool ok, string why, int id) = NotesApi.Create(item, Me);
+                Assert.True(ok, why);
+                Assert.True(NotesApi.SaveBody(id, body).Success);
+                Assert.True(NotesApi.ConvertKind(id, NoteKinds.Bug).Success);
+                return id;
+            }
+            promotedBug = Note("it is yellow");
+            plainBug = Note("it is late");
+            (bool made, string message, number) = NotesApi.ConvertToSubtask(promotedBug);
+            Assert.True(made, message);
+            Assert.True(WorkItemsApi.SetSubtaskDone(item, number, true).Success);
+        }
+        await using BunitContext ctx = NewContext();
+        IRenderedComponent<WorkItemPage> page = ctx.Render<WorkItemPage>(p => p.Add(c => c.Id, item));
+        page.WaitForElement("[data-ctrl-tab]", Wait);
+        await page.InvokeAsync(() => page.Find("[data-ctrl-tab] input[value=linked]").Change(true));
+        page.WaitForElement($".sub.bug[data-bug='{plainBug}']", Wait);
+
+        Assert.Empty(page.FindAll($".sub.bug[data-bug='{promotedBug}']"));   // not an open bug: it is its subtask, done
+        await page.InvokeAsync(() => page.Find(".sub-fold").Click());
+        page.WaitForAssertion(() => Assert.NotNull(page.Find($".sub.done[data-sub='{number}'] input[type=checkbox][checked]")), Wait);
     }
 }

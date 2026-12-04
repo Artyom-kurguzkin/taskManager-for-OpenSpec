@@ -70,4 +70,6 @@ public sealed class AgentErrorException(int code, string message) : Exception(me
 
     /// <summary>ACP's authRequired code: the agent is not signed in (the SDK's <c>RequestError.authRequired</c>; the adapter answers session/prompt, or session/new, with it).</summary>
     public const int AuthRequired = -32000;
+    /// <summary>ACP's resource not found: a session the agent no longer has (session/load, session/resume; #wi263).</summary>
+    public const int NotFound = -32002;
 }

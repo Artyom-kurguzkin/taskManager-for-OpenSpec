@@ -9,24 +9,22 @@
    have no bar. Both panes scroll together; the date header and the item list stay in view.
    #wi259: the timeline scrolls sideways without end (app.js rtm.rmWatch asks for more columns near an edge and says which days are in view), one
    column per day, week, fortnight, month or year; everything on it is placed by its day (--x days from the start, --d days long, --pd pixels a day).
-   A bar's grips (its edges) and its middle drag its dates (app.js); the items column folds to a narrow rail. *@
+   A bar's grips (its edges) and its middle drag its dates (app.js); the items column folds to a narrow rail (folded until its control is clicked, #n1021).
+   #n1022: Ctrl+wheel over the timeline changes the resolution (app.js, WheelScale) in place of resolution buttons; the header only names it. *@
 <div class="rm" data-sk @onclick="() => OnBackground.InvokeAsync()">
     <header class="rm-h">
-        <button type="button" class="ic rm-fold" aria-label="Items" aria-expanded="@(itemsShut ? "false" : "true")" data-hint="@(itemsShut ? "Show the items column" : "Fold the items column")" @onclick="Fold" @onclick:stopPropagation="true">@Ui.Icon("menu")</button>
         <h2 class="rm-range">@RangeLabel</h2>
         <span class="rm-spacer"></span>
-        <div class="rm-zoom" role="group" aria-label="Resolution">
-            @foreach ((string key, string label) in RoadmapModel.Scales)
-            {
-                <button type="button" class="@(scale == key ? "on" : "")" data-zoom="@key" aria-pressed="@(scale == key ? "true" : "false")" @onclick="() => Zoom(key)" @onclick:stopPropagation="true">@label</button>
-            }
-        </div>
+        <span class="rm-scale" data-hint="The resolution · Ctrl+wheel over the calendar changes it">@RoadmapModel.Scales.First(s => s.Key == scale).Label</span>
         <button type="button" class="rm-today-btn" @onclick="GoToday" @onclick:stopPropagation="true">Today</button>
     </header>
     <div class="rm-scroll" @ref="scroller">
         <div class="rm-grid @(itemsShut ? "items-shut" : "")" style="--days:@Window.Days; --pd:@(Num(Window.Pd))px" data-start="@Window.Start.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)" data-days="@Window.Days" data-pd="@Num(Window.Pd)">
             <div class="rm-left">
-                <div class="rm-corner">Items</div>
+                <div class="rm-corner">
+                    <span class="rm-label">Items</span>
+                    <button type="button" class="ic rm-fold" aria-label="Items" aria-expanded="@(itemsShut ? "false" : "true")" data-hint="@(itemsShut ? "Show the items column" : "Fold the items column")" @onclick="Fold" @onclick:stopPropagation="true">@Ui.Icon("menu")</button>
+                </div>
                 @{ rowNo = 0; }
                 @foreach (RoadmapGroup g in Groups)
                 {

@@ -15,6 +15,13 @@ window.rtm = {
     if (!_hints.enabled && _hints.active) _hints.hide();
   },
 
+  // #wi257 1.3: the shortcuts as set (action id -> chord, every action; MainLayout sends the map on start and on every change). The keydown handlers below match against it.
+  setShortcuts(map) {
+    _shortcuts = { ...map };
+    _actions = {};
+    for (const [action, chord] of Object.entries(_shortcuts)) _actions[chord] ??= action;   // two actions on one chord: the first (Settings' order) wins
+  },
+
   // Scroll memory (#wi202): the page's own ScrollMemory asks where the view is scrolled to when the user leaves it, and puts it back there on return.
   scrollSpot() { const s = _scroller(); return s ? [s.scrollTop, s.scrollLeft] : [0, 0]; },
   restoreScroll(top, left) {
@@ -146,42 +153,60 @@ window.rtm = {
 //    Alt+Win+\ opens a full window; Ctrl+Alt+Left / Right swaps the tracked pane with its neighbour, Ctrl+Shift+Left / Right tracks the neighbour (not in a text field, where it
 //    selects words); Ctrl+Shift+< folds / opens the side menu, Ctrl+Shift+> shows / hides the right menu (#wi255 1.16);
 //    Ctrl+N presses Add entry or New work item, Ctrl+(Shift+)Tab cycles the page's tabs (#wi215). They work in text fields too, so they are taken before anything else sees the key. ──
+//    #wi257 1.3: the chords are a setting. Each action's default is below (kept in step with AppState/Shortcuts.cs; a test checks), rtm.setShortcuts replaces them with the
+//    user's, and a keydown is turned into the same string (_chord: Ctrl, Alt, Shift, Win, then the physical key's name, so other layouts work) and looked up. ──
 let _panes = null;
+let _shortcuts = {
+  "open-palette": "Alt+\\", "open-window": "Alt+Win+\\", "close-pane": "Ctrl+W",
+  "swap-pane-left": "Ctrl+Alt+Left", "swap-pane-right": "Ctrl+Alt+Right", "track-pane-left": "Ctrl+Shift+Left", "track-pane-right": "Ctrl+Shift+Right",
+  "toggle-menu": "Ctrl+Shift+,", "toggle-right-menu": "Ctrl+Shift+.", "new-entry": "Ctrl+N", "next-tab": "Ctrl+Tab", "previous-tab": "Ctrl+Shift+Tab",
+  "grow-panel": "Alt+]", "shrink-panel": "Alt+[", "hints": "F",
+};
+let _actions = {};   // chord -> action id
+rtm.setShortcuts(_shortcuts);
+const _keyNames = { Comma: ",", Period: ".", Slash: "/", Backslash: "\\", BracketLeft: "[", BracketRight: "]", Semicolon: ";", Quote: "'", Backquote: "`", Minus: "-", Equal: "=" };
+/** The chord a keydown makes (as AppState/Shortcuts.Chord), or null for a modifier alone. */
+function _chord(e) {
+  let k = e.code || "";
+  if (!k || /^(Control|Shift|Alt|Meta)/.test(k)) return null;
+  k = k.startsWith("Key") ? k.slice(3) : k.startsWith("Digit") ? k.slice(5) : k.startsWith("Arrow") ? k.slice(5) : (_keyNames[k] ?? k);
+  return (e.ctrlKey ? "Ctrl+" : "") + (e.altKey ? "Alt+" : "") + (e.shiftKey ? "Shift+" : "") + (e.metaKey ? "Win+" : "") + k;
+}
+/** The action the key is bound to, or undefined; none while the Settings page's shortcut button takes the key as a new chord (data-capture-key). */
+function _action(e) { return e.target?.closest?.("[data-capture-key]") ? undefined : _actions[_chord(e)]; }
 addEventListener("keydown", (e) => {
   if (!_panes) return;
-  const backslash = e.key === "\\" || e.code === "Backslash";
-  if (backslash && e.altKey && !e.ctrlKey && !e.shiftKey) {
-    e.preventDefault();
-    _panes.invokeMethodAsync(e.metaKey ? "OpenWindow" : "OpenPalette");
-  } else if ((e.key === "ArrowLeft" || e.key === "ArrowRight") && e.ctrlKey && !e.metaKey && (e.altKey !== e.shiftKey)
-             && (e.altKey || !e.target?.closest?.("input, textarea, select, [contenteditable=''], [contenteditable='true']"))) {
-    e.preventDefault();
-    _panes.invokeMethodAsync(e.altKey ? "SwapPane" : "TrackPane", e.key === "ArrowLeft" ? -1 : 1);
-  } else if ((e.key === "w" || e.key === "W" || e.code === "KeyW") && e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey) {
-    e.preventDefault();   // the web view would close the window
-    _panes.invokeMethodAsync("ClosePane");
-  } else if (e.ctrlKey && e.shiftKey && !e.altKey && !e.metaKey && (e.code === "Comma" || e.code === "Period")) {
-    e.preventDefault();   // Ctrl+Shift+< folds / opens the side menu, Ctrl+Shift+> shows / hides the right menu; matched on the physical key so other layouts work
-    if (e.code === "Period") { _panes.invokeMethodAsync("ToggleRightMenu"); return; }   // #wi255 1.16: the right menu, not a chat pane (those come from Alt+\)
-    _panes.invokeMethodAsync("ToggleMenu");
-  } else if (e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey && e.code === "KeyN") {
-    e.preventDefault();   // #wi215: Ctrl+N presses the side menu's Add entry on a work item (its list opens focused, so the arrows pick), else New work item
-    (document.querySelector("nav.side [data-ctrl-n=entry]") ?? document.querySelector("nav.side [data-ctrl-n=item]"))?.click();
-  } else if (e.key === "Tab" && e.ctrlKey && !e.altKey && !e.metaKey) {
-    // #wi215: Ctrl+Tab / Ctrl+Shift+Tab pick the next / previous tab of the page in the focused pane (else the active one): its Seg marked data-ctrl-tab
-    const pane = e.target?.closest?.("section.pane") ?? document.querySelector("main.panes > section.pane.active") ?? document;
-    const radios = [...(pane.querySelector("[data-ctrl-tab]")?.querySelectorAll("input[type=radio]") ?? [])];
-    if (!radios.length) return;
-    e.preventDefault();
-    const at = radios.findIndex(r => r.checked);
-    radios[(at + (e.shiftKey ? -1 : 1) + radios.length) % radios.length].click();
-  } else if (e.key === "Enter" && !e.shiftKey && e.target?.matches?.("textarea.chat-input")) {
+  const action = _action(e);
+  switch (action) {
+    case "open-palette": e.preventDefault(); _panes.invokeMethodAsync("OpenPalette"); return;
+    case "open-window": e.preventDefault(); _panes.invokeMethodAsync("OpenWindow"); return;
+    case "close-pane": e.preventDefault(); _panes.invokeMethodAsync("ClosePane"); return;   // the web view would close the window
+    case "swap-pane-left": case "swap-pane-right": e.preventDefault(); _panes.invokeMethodAsync("SwapPane", action.endsWith("left") ? -1 : 1); return;
+    case "track-pane-left": case "track-pane-right":
+      if (e.target?.closest?.("input, textarea, select, [contenteditable=''], [contenteditable='true']")) break;   // in a text field the (default) Ctrl+Shift+arrows select words
+      e.preventDefault(); _panes.invokeMethodAsync("TrackPane", action.endsWith("left") ? -1 : 1); return;
+    case "toggle-menu": e.preventDefault(); _panes.invokeMethodAsync("ToggleMenu"); return;
+    case "toggle-right-menu": e.preventDefault(); _panes.invokeMethodAsync("ToggleRightMenu"); return;   // #wi255 1.16: the right menu, not a chat pane (those come from the palette)
+    case "new-entry":
+      e.preventDefault();   // #wi215: Ctrl+N presses the side menu's Add entry on a work item (its list opens focused, so the arrows pick), else New work item
+      (document.querySelector("nav.side [data-ctrl-n=entry]") ?? document.querySelector("nav.side [data-ctrl-n=item]"))?.click();
+      return;
+    case "next-tab": case "previous-tab": {
+      // #wi215: Ctrl+Tab / Ctrl+Shift+Tab pick the next / previous tab of the page in the focused pane (else the active one): its Seg marked data-ctrl-tab
+      const pane = e.target?.closest?.("section.pane") ?? document.querySelector("main.panes > section.pane.active") ?? document;
+      const radios = [...(pane.querySelector("[data-ctrl-tab]")?.querySelectorAll("input[type=radio]") ?? [])];
+      if (!radios.length) return;
+      e.preventDefault();
+      const at = radios.findIndex(r => r.checked);
+      radios[(at + (action === "previous-tab" ? -1 : 1) + radios.length) % radios.length].click();
+      return;
+    }
+    case "grow-panel": case "shrink-panel": e.preventDefault(); _resizeFocused(action === "grow-panel" ? 1 : -1); return;   // 32px on the panel holding the focus (see Splitters below)
+  }
+  if (e.key === "Enter" && !e.shiftKey && e.target?.matches?.("textarea.chat-input")) {
     e.preventDefault();   // Enter sends (ChatInput's handler still sees the key); Shift+Enter makes a newline
   } else if ((e.key === "Tab" || e.key === "ArrowUp" || e.key === "ArrowDown") && !e.shiftKey && e.target?.matches?.("textarea.chat-input[data-completing]")) {
     e.preventDefault();   // while the slash list is open these move in it and Tab completes (ChatInput)
-  } else if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && (e.code === "BracketRight" || e.code === "BracketLeft")) {
-    e.preventDefault();   // Alt+] grows the panel holding the focus by 32px, Alt+[ shrinks it (see Splitters below); matched on the physical key
-    _resizeFocused(e.code === "BracketRight" ? 1 : -1);
   }
 }, true);
 
@@ -455,8 +480,8 @@ function _typing(el) {
 }
 
 document.addEventListener("keydown", (e) => {
-  // F toggles the hints (never a badge letter, see _labels); in a text field it types as usual.
-  if (_hints.enabled && e.key.toLowerCase() === "f" && !e.ctrlKey && !e.altKey && !e.metaKey && (_hints.active || !_typing(e.target))) {
+  // F (the "hints" shortcut) toggles the hints (never a badge letter, see _labels); in a text field it types as usual.
+  if (_hints.enabled && _action(e) === "hints" && (_hints.active || !_typing(e.target))) {
     e.preventDefault();
     if (e.repeat) return;   // ignore OS auto-repeat while F is held down
     if (_hints.active) _hints.hide(); else _hints.show();
@@ -1203,7 +1228,22 @@ rtm.rmWatch = function (el, dotnet, px) {
       el._rm.invokeMethodAsync("Seen", Math.floor(el.scrollLeft / pd), Math.floor((el.scrollLeft + el.clientWidth - lw - 1) / pd))?.catch?.(() => { });
     }, 150);
   }, { passive: true });
+  // #n1022: Ctrl+wheel is the calendar's resolution, not the browser's zoom (only Ctrl +/- zooms): up is finer, down coarser; the day under the pointer and its offset into the timeline keep it in place
+  let acc = 0;
+  el.addEventListener("wheel", (e) => {
+    if (!e.ctrlKey) return;
+    e.preventDefault();
+    acc += e.deltaY;
+    if (Math.abs(acc) < 50) return;
+    const dir = acc < 0 ? 1 : -1;
+    acc = 0;
+    const pd = parseFloat(el.querySelector(".rm-grid")?.dataset.pd) || 1, lw = el.querySelector(".rm-left")?.offsetWidth ?? 0;
+    const offset = Math.max(0, el.scrollLeft + e.clientX - el.getBoundingClientRect().left - lw);
+    el._rm.invokeMethodAsync("WheelScale", dir, Math.floor(offset / pd), offset)?.catch?.(() => { });
+  }, { passive: false });
 };
+// #n1022: the owner zooms the UI with Ctrl +/- (and Ctrl+0) only; Ctrl+wheel anywhere is not the browser's zoom
+addEventListener("wheel", (e) => { if (e.ctrlKey) e.preventDefault(); }, { passive: false });
 rtm.rmScrollTo = function (el, px) { if (el) el.scrollLeft = px; };
 rtm.rmShift = function (el, px) { if (el) el.scrollLeft += px; };
 

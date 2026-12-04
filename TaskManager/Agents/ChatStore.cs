@@ -22,7 +22,7 @@ public sealed record ChatUsage(long? Used, long? Size, decimal? Cost, string? Cu
 public sealed record StoredLine(string Kind, int N, JsonObject Json, string? Say = null, bool NotSynced = false);
 
 /// <summary>One line of the chats list. <paramref name="ReadOnly"/>: another computer ran it. <paramref name="Items"/>: the work items its events and notes touch (the list's chips).</summary>
-public sealed record ChatSummary(string Id, DateTime Created, string Computer, bool ReadOnly, string? Agent, string? FirstPrompt, int Prompts, IReadOnlyList<int> Items);
+public sealed record ChatSummary(string Id, DateTime Created, string Computer, bool ReadOnly, string? Agent, string? FirstPrompt, int Prompts, IReadOnlyList<int> Items, string? SessionId = null);
 
 public sealed record StoredChat(ChatSummary Summary, IReadOnlyList<StoredLine> Lines);
 
@@ -31,8 +31,17 @@ public sealed record StoredChat(ChatSummary Summary, IReadOnlyList<StoredLine> L
 /// <c>chat prompt reply tool event perm note end</c>. Every value is redacted (<see cref="ChatRedactor"/>) before it is written. A chat is written only by the computer that ran it; the sync
 /// (<see cref="BackgroundJobs.BoardSyncService"/>) carries the files whole and another computer lists and loads them read-only. A store call never throws: a file that cannot be written is logged.
 /// </summary>
-public sealed class ChatStore(BoardStorageSettings settings)
+public sealed class ChatStore
 {
+    private readonly BoardStorageSettings settings;
+
+    public ChatStore(BoardStorageSettings settings)
+    {
+        this.settings = settings;
+        StorageSecrets = root => new[] { "accessKey", "secretKey" }.Select(key => settings.ComputerValue(root, key)).OfType<string>();
+        Caches.S.Chats = this;   // #wi263: the board writer's IndexChats finds the chats folder through it
+    }
+
     /// <summary>A tool's output is kept up to this many characters per line.</summary>
     public const int ToolOutputLimit = 2048;
     /// <summary>A chat file that has reached this size stops recording tool output (one line says so).</summary>
@@ -57,7 +66,7 @@ public sealed class ChatStore(BoardStorageSettings settings)
     /// <summary>Literal values never to be kept: the board token. Read at every write, so a token created later is covered.</summary>
     public Func<IEnumerable<string>> Secrets { get; init; } = () => [Paths.Token()];
     /// <summary>The connected storage's own secrets for the project (access key id and secret key, as this computer keeps them for it): never to be kept either. Read at every write, the way the sync reads them to open the storage.</summary>
-    public Func<string, IEnumerable<string>> StorageSecrets { get; init; } = root => new[] { "accessKey", "secretKey" }.Select(key => settings.ComputerValue(root, key)).OfType<string>();
+    public Func<string, IEnumerable<string>> StorageSecrets { get; init; }
     /// <summary>Whether the item (its number) exists in the project and is not archived. Default: the project's board.</summary>
     public Func<string, int, bool> ItemIsOpen { get; set; } = (root, item) => { using (OpenSpecStoreApi.InRepo(root)) return WorkItemsApi.Get(item) is { Archived: false }; };
     /// <summary>An event's current <c>say</c> in the item's log on this computer, or null when the log does not have it. Default: the project's logs.</summary>
@@ -69,7 +78,8 @@ public sealed class ChatStore(BoardStorageSettings settings)
     internal string Computer => settings.DeviceId();
 
     /// <summary>Begins a chat for the project at <paramref name="root"/>: makes its file and writes the <c>chat</c> line. Also the moment old chats are pruned.</summary>
-    public ChatLog Start(string root, string agent, string? agentVersion, string? sessionId)
+    /// <param name="from">#wi263: the chat (its id) this one continues on this computer, when it was another computer's (Continue here).</param>
+    public ChatLog Start(string root, string agent, string? agentVersion, string? sessionId, string? from = null)
     {
         Prune(root);
         string folder = Folder(root), computer = Computer;
@@ -93,8 +103,21 @@ public sealed class ChatStore(BoardStorageSettings settings)
             ["agent"] = agentVersion is null ? agent : agent + " " + agentVersion, ["created"] = at.ToString("o", CultureInfo.InvariantCulture),
             ["computer"] = computer, ["sessionId"] = sessionId,
         };
+        if (from is not null) head["from"] = from;
         ChatLog log = new(this, root, id, path, head);
         log.Write(head.DeepClone().AsObject());
+        return log;
+    }
+
+    /// <summary>#wi263: the writer of a stored chat this computer ran, to go on with it (its next prompt's <c>n</c> follows the last); null when the file cannot be read.</summary>
+    public ChatLog? Open(string root, string id)
+    {
+        string file = Path.Combine(Folder(root), Path.GetFileName(id) + ".jsonl");
+        if (Read(file) is not { } lines) return null;
+        JsonObject head = lines.LastOrDefault(l => (string?)l["k"] == "chat")?.DeepClone().AsObject() ?? new JsonObject { ["k"] = "chat", ["id"] = id, ["computer"] = Computer };
+        ChatLog log = new(this, root, id, file, head);
+        log.Resume(lines.Where(l => (string?)l["k"] == "prompt").Select(l => l["n"] is JsonValue v && v.TryGetValue(out int n) ? n : 0).DefaultIfEmpty(0).Max(),
+            lines.Count(l => (string?)l["k"] == "reply"), new System.IO.FileInfo(file).Length);
         return log;
     }
 
@@ -139,7 +162,7 @@ public sealed class ChatStore(BoardStorageSettings settings)
         DateTime created = DateTime.TryParse((string?)head["created"], CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out DateTime c) ? c : IdTime(id) ?? DateTime.MinValue;
         int[] items = [.. lines.Where(l => (string?)l["k"] is "event" or "note" && l["item"] is JsonValue).Select(l => (int)l["item"]!).Distinct().Order()];
         JsonObject? first = lines.FirstOrDefault(l => (string?)l["k"] == "prompt");
-        return new ChatSummary(id, created, computer, computer != Computer, (string?)head["agent"], (string?)first?["text"], lines.Count(l => (string?)l["k"] == "prompt"), items);
+        return new ChatSummary(id, created, computer, computer != Computer, (string?)head["agent"], (string?)first?["text"], lines.Count(l => (string?)l["k"] == "prompt"), items, (string?)head["sessionId"]);
     }
 
     /// <summary>The lines of a chat file; a line that does not read (the last one, cut off) is skipped. Null when the file cannot be read.</summary>
@@ -173,6 +196,7 @@ public sealed class ChatStore(BoardStorageSettings settings)
         DateTime now = Now();
         string trash = Path.Combine(settings.ChatsStateFolder(root), "trash", now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture));
         int moved = 0;
+        List<string> ids = [];
         foreach (string file in Directory.EnumerateFiles(folder, "*.jsonl").ToList())
         {
             if (IdTime(Path.GetFileNameWithoutExtension(file)) is not { } made || now - made <= Retention) continue;
@@ -182,10 +206,19 @@ public sealed class ChatStore(BoardStorageSettings settings)
                 Directory.CreateDirectory(trash);
                 File.Move(file, Path.Combine(trash, Path.GetFileName(file)), overwrite: true);
                 moved++;
+                ids.Add(Path.GetFileNameWithoutExtension(file));
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Log.LogWarning(e, "Chat {File} could not be pruned", file); }
         }
+        if (ids.Count > 0) Index(root, removed: ids);
         return moved;
+    }
+
+    /// <summary>#wi263: the chat index follows the files: a chat written here or moved to the trash is handed to the project's board writer (<see cref="BoardWriter.IndexChats"/>). Never throws.</summary>
+    internal static void Index(string root, IReadOnlyCollection<string>? changed = null, IReadOnlyCollection<string>? removed = null)
+    {
+        try { _ = BoardWriter.For(root).IndexChats(changed, removed); }
+        catch (Exception e) { Log.LogWarning(e, "The chats of {Root} could not be queued for indexing", root); }
     }
 }
 
@@ -206,18 +239,22 @@ public sealed class ChatLog
 
     public string Id { get; }
 
+    internal void Resume(int prompts, int replies, long size) { lock (gate) { n = prompts; this.replies = replies; this.size = size; } }
+
     /// <summary>
     /// The agent's session the chat's prompts go to. A chat is begun when its first prompt is sent, before the agent is reached, so its <c>chat</c> line may not know the session
     /// or the agent's name yet: when they differ from it, the <c>chat</c> line is written again, whole, with them (the file stays append-only; a reader takes the last).
     /// </summary>
-    public void Session(string agent, string? agentVersion, string sessionId)
+    /// <param name="seeded">#wi263: the session is a new one that got <c>Turns</c> of the chat's <c>Of</c> turns as context (the agent no longer had the old session).</param>
+    public void Session(string agent, string? agentVersion, string sessionId, (int Turns, int Of)? seeded = null)
     {
         string name = agentVersion is null ? agent : agent + " " + agentVersion;
         JsonObject again;
         lock (gate)
         {
-            if ((string?)head["sessionId"] == sessionId && (string?)head["agent"] == name) return;
+            if (seeded is null && (string?)head["sessionId"] == sessionId && (string?)head["agent"] == name) return;
             (head["agent"], head["sessionId"]) = (name, sessionId);
+            if (seeded is { } s) head["seeded"] = new JsonObject { ["turns"] = s.Turns, ["of"] = s.Of };
             again = head.DeepClone().AsObject();
         }
         Write(again);
@@ -280,6 +317,7 @@ public sealed class ChatLog
         if (usage is not null) line["usage"] = new JsonObject { ["used"] = usage.Used, ["size"] = usage.Size, ["cost"] = usage.Cost };
         if (error is not null) line["error"] = error;
         Write(line);
+        if (path.Length > 0) ChatStore.Index(root, changed: [Id]);   // the turn ended: its lines go into the chat index
     }
 
     internal void Write(JsonObject line) { lock (gate) WriteLocked(line); }

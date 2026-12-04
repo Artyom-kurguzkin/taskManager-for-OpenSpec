@@ -29,4 +29,8 @@
 - [x] 1.25 Prompts section gone from the side menu; a double-click on the chat's prompt strip opens the prompts filter over the chat pane (not redrawn by chat news) #n992 <!-- agent: Claude wi255f -->
 - [x] 1.26 Delta spec integration-with-agents: the three requirements of n988-n992 ADDED (MODIFIED of #wi247's would not archive), the side-menu prompts requirement removed <!-- agent: Claude wi255f -->
 - [x] 1.27 No ⋮ button; a click on the prompt strip opens the overlay with only the prompts list; filters, search and chats back to the side menu as their own sections #n1001 <!-- agent: Claude wi255g -->
-- [ ] 1.28 this looks clunky. here i see the same output being shown twice. Also dont do scrollable elements. instead have long elements be collapsible #n1008
+- [x] 1.28 this looks clunky. here i see the same output being shown twice. Also dont do scrollable elements. instead have long elements be collapsible #n1008
+- [x] 1.29 Bug n1009: the prompts browser lists the current chat's prompts as plain lines, a click jumps the chat there and closes it (Shift+click selects for the filter); the prompt strip sits at the pane's right edge #n1009 <!-- agent: Claude wi255h -->
+- [x] 1.30 No bubbles #n1010: chat entries plain on the pane, straight dividers as the feed, kind by a solid coloured tag and left mark (prompt, reply, event, tool, plan, permission) <!-- agent: Claude wi255h -->
+- [x] 1.31 Flake (4 Dec): SendingAndKeepingAnswersTests TrayByKeyboard, one ArrowRight landed on mode. The tray's keyboard order followed when each MenuItem was made; it is now the drawn order (MenuItem.Order), and the bar reads ConfigOptions once per render <!-- agent: Claude flake3 -->
+- [x] 1.32 make the scroller part of the dot thing navigator. it should not stand out as it is now #n1018

@@ -1,0 +1,15 @@
+schema: spec-driven
+created: 2026-12-03
+x-rtm:
+  id: 252
+  title: work item metadata should be shown in context menu
+  status: In Review
+  contributors: [Artyom-kurguzkin]
+  features: [work-feed]
+  label: enhancement
+  started: 2026-12-04
+  due: 2026-12-05
+  moved: 2026-12-05
+  tests: [{suite: ShowingItemFieldsInTheSideMenuTests, test: "The work item's fields are in the side menu's Details section, not in the page's header"}, {suite: ShowingItemFieldsInTheSideMenuTests, test: The Details section shows on the Linked tasks tab too}, {suite: ShowingItemFieldsInTheSideMenuTests, test: A field edited in the side menu's Details section is written to the work item}, {suite: ShowingItemFieldsInTheSideMenuTests, test: The page watches the top of its feed with one script call}, {suite: ShowingItemFieldsInTheSideMenuTests, test: 'Scrolling the feed away from its top folds the Details section, and back near the top unfolds it'}, {suite: ShowingItemFieldsInTheSideMenuTests, test: A Details section folded by hand stays folded when the feed comes back to its top}, {suite: ShowingItemFieldsInTheSideMenuTests, test: 'A click on the Details header unfolds the section the scroll folded, and keeps it open'}, {suite: NumberingWithoutReadingEveryWorktreeTests, test: Opening the contributor picker does not ask git for every author on the window's thread}, {suite: ShowingItemFieldsInTheSideMenuTests, test: The Details section starts open on a first visit and is the only open section; a fold by hand is saved}, {suite: ShowingItemFieldsInTheSideMenuTests, test: "On the collapsed rail a Details icon opens the item's fields as a popover, with the same editors"}, {suite: ShowingItemFieldsInTheSideMenuTests, test: The rail has no Details icon where no work item page is open}, {suite: NumberingWithoutReadingEveryWorktreeTests, test: "A project configured while another project's plans folder moved does not hide the move from the guides check, which reads config.yaml once"}]
+  agentBy: Claude wi252b
+  agentAt: 2026-12-04T11:23:59

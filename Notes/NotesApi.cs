@@ -114,6 +114,8 @@ public static class NotesApi
     /// What Add entry's Subtask saves (#wi215 n995): the note's text and title as <see cref="SaveEdit"/> writes them, then the note promoted to a subtask from that text, in one command.
     /// </summary>
     public static (bool Success, string Message, string Number) SaveAsSubtask(int id, string? body, string? title) => Conversions.SaveAsSubtask(id, body, title);
+    /// <summary>The subtask line a note makes: its title, or while that is still the default its text's first line without its markdown lead; null when nothing is written.</summary>
+    public static string? SubtaskText(Note note) => Conversions.SubtaskText(note);
     /// <summary>
     /// Makes a note (a decision for <see cref="NoteKinds.Decision"/>) of the work item's subtask: titled with its text, dated now, by <paramref name="by"/>;
     /// the subtask stays, and a <c>converted</c> event is recorded. Id is the new note's.
@@ -123,6 +125,13 @@ public static class NotesApi
     public static (string Text, int? Note) SubtaskReference(string subtaskText) => Conversions.SubtaskReference(subtaskText);
     /// <summary>The notes of the work item that were promoted to a subtask which still exists (a subtask line ending in the note's <c>#nN</c>, or a <c>converted</c> event naming it).</summary>
     public static IReadOnlyList<int> PromotedNotes(int workItemId) => Conversions.PromotedNotes(workItemId);
+    /// <summary>
+    /// #wi215 1.32: a bug or a note made a subtask becomes a work item of its own (Backlog, the entry's line as title, the note's text and "from #wi&lt;old&gt; #n&lt;id&gt;" as description, the item's
+    /// features, label bug for a bug), and is ticked or resolved in the old item; the note stays. Events <c>note-promoted</c> (old item) and <c>made-from-note</c> (new). NewId is the new item's.
+    /// </summary>
+    public static (bool Success, string Message, int NewId) PromoteToWorkItem(int id, string by) => Conversions.PromoteToWorkItem(id, by);
+    /// <summary>#wi215 1.32: moves the note (file and the files copied for it) to another open work item, keeping its number; events <c>note-moved</c> (old item) and <c>note-moved-in</c> (new). A note made a subtask is refused.</summary>
+    public static (bool Success, string Message) MoveToWorkItem(int id, int toWorkItemId) => Conversions.MoveToWorkItem(id, toWorkItemId);
     /// <summary>
     /// Turns the note's unticked checkboxes (<c>- [ ] text</c>, outside code blocks) into subtasks of its work item, each once: the line stays in the
     /// note with " (created subtask)" appended. Created lists the new subtask numbers; nothing is written when nothing qualified.

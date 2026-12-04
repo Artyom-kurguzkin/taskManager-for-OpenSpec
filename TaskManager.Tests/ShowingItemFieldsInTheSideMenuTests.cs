@@ -74,6 +74,19 @@ public sealed class ShowingItemFieldsInTheSideMenuTests : IDisposable
         Assert.Equal($"#wi{item}", page.Find(".head h2.num").TextContent.Trim());   // the number and the title stay in the header
     }
 
+    // #wi265 1.1 (n1035): the Details are one component with the examine panel's, so the item page shows the 14-day activity sparkline too.
+    [Fact(DisplayName = "The Details section shows the item's activity sparkline under a Summary heading")]
+    public async Task DetailsShowTheSparkline()
+    {
+        int item = main.CreateItem("Busy");
+        await using BunitContext ctx = NewContext();
+        (IRenderedComponent<SideNav> nav, _) = Open(ctx, item);
+
+        nav.WaitForAssertion(() => Assert.NotEmpty(nav.FindAll(".nav-item-meta .ex-velocity svg polyline")), Wait);
+        Assert.Equal(14, nav.Find(".nav-item-meta .ex-velocity svg polyline").GetAttribute("points")!.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length);
+        Assert.Contains(nav.FindAll(".nav-item-meta .ex-sec"), h => h.TextContent.Trim() == "Summary");
+    }
+
     [Fact(DisplayName = "The Details section shows on the Linked tasks tab too")]
     public async Task FieldsShowOnTheLinkedTab()
     {
@@ -104,6 +117,27 @@ public sealed class ShowingItemFieldsInTheSideMenuTests : IDisposable
             Assert.Equal(["Ann"], WorkItemsApi.Get(item)!.Contributors);
         }, Wait);
         nav.WaitForAssertion(() => Assert.Single(nav.FindAll(".nav-item-meta .contributors span.chip.x")), Wait);   // the menu shows the change
+    }
+
+    [Fact(DisplayName = "The Details contributors show saved persons only, not the item's agent, and carry no agent review chip")]
+    public async Task TheAgentIsNotAContributorInDetails()
+    {
+        int item = main.CreateItem("Agent worked here");
+        using (OpenSpecStoreApi.InRepo(main.Path))
+        {
+            Assert.True(WorkItemsApi.SetContributors(item, ["Ann"]).Success);
+            Assert.True(WorkItemsApi.StampAgent(item, "Claude wi9g").Success);
+        }
+        await using BunitContext ctx = NewContext();
+        (IRenderedComponent<SideNav> nav, _) = Open(ctx, item);
+        nav.WaitForAssertion(() => Assert.True(Unfolded(nav)), Wait);
+
+        IElement contributors = nav.Find(".nav-item-meta .kv.contributors");
+        Assert.Equal(["Ann"], contributors.QuerySelectorAll(".chip").Select(c => c.TextContent.Trim()));
+        Assert.DoesNotContain("Claude wi9g", contributors.TextContent);
+
+        Assert.Empty(nav.FindAll(".nav-item-meta .agent-chip"));   // no agent row in Details (owner, 5 Dec): the board marks agent work reviewed
+        Assert.DoesNotContain("Claude wi9g", nav.Find(".nav-item-meta .kv.contributors").TextContent);
     }
 
     [Fact(DisplayName = "The page watches the top of its feed with one script call")]

@@ -38,6 +38,9 @@ public sealed class ShowingTheExaminedItemTests : IDisposable
             Assert.True(WorkItemsApi.SetContributors(id, ["alice"]).Success);
             Assert.True(WorkItemsApi.SetLabel(id, "bug").Success);
             Assert.True(WorkItemsApi.SetDates(id, new DateOnly(2026, 12, 1), new DateOnly(2026, 12, 20)).Success);
+            (bool made, string why, Features.PublicDTOs.Feature? exports) = Features.FeaturesApi.CreateFeature(Features.FeaturesApi.Ungrouped, "Exports");
+            Assert.True(made, why);
+            Assert.True(WorkItemsApi.MoveFeature(id, exports!.Path).Success);
         }
         ctx.JSInterop.Mode = JSRuntimeMode.Loose;
         ctx.Services.AddSingleton<UiService>();
@@ -55,9 +58,9 @@ public sealed class ShowingTheExaminedItemTests : IDisposable
         return panel;
     }
 
-    private static List<string?> Lines(IRenderedComponent<ExaminePanel> panel) => [.. panel.FindAll(".ex-line").Select(l => l.GetAttribute("data-line"))];
+    private static List<string?> Lines(IRenderedComponent<ExaminePanel> panel) => [.. panel.FindAll("[data-line]").Select(l => l.GetAttribute("data-line"))];
 
-    [Fact(DisplayName = "With nothing arranged or filtered the examined item shows its id, updated, start, due, contributors, priority, feature, status and label")]
+    [Fact(DisplayName = "With nothing arranged or filtered the examined item shows its id, updated, dates, contributors, priority, feature, status and label")]
     public void EveryFieldWhenNothingArranged()
     {
         using BunitContext ctx = new();
@@ -65,8 +68,39 @@ public sealed class ShowingTheExaminedItemTests : IDisposable
 
         Assert.Contains("#wi", panel.Find(".ex-title").TextContent);
         List<string?> lines = Lines(panel);
-        foreach (string field in new[] { "feature", "status", "priority", "label", "who", "started", "due", "updated" }) Assert.Contains(field, lines);
-        Assert.Contains("alice", panel.Find(".ex-line[data-line=who] b").TextContent);
+        foreach (string field in new[] { "feature", "status", "priority", "label", "who", "dates", "since", "updated" }) Assert.Contains(field, lines);
+        Assert.Contains("alice", panel.Find("[data-line=who]").TextContent);
+    }
+
+    // #wi265 1.1 (n1035): the examined item's details are the item page's Details (one component, ItemDetails), so the fields are edited from the board, and the feature is among them.
+    [Fact(DisplayName = "The examined item's details are the item page's Details editors, with its feature, in Details, Summary and Subtasks sections")]
+    public void TheSameDetailsAsTheItemPage()
+    {
+        using BunitContext ctx = new();
+        IRenderedComponent<ExaminePanel> panel = Examine(ctx, Nothing);
+
+        foreach (string field in new[] { "feature", "contributors", "status", "priority", "label", "dates" })
+            Assert.Contains(panel.FindAll(".examine .item-details .kv > label"), l => l.TextContent.Trim() == field);
+        Assert.Contains("Exports", panel.Find(".examine .item-details .kv[data-line=feature]").TextContent);
+        Assert.Single(panel.FindAll(".examine .item-details .status-field"));
+        Assert.Equal(["Summary", "Subtasks"], panel.FindAll(".examine .ex-sec").Select(h => h.TextContent.Trim()));   // the sections after the fields, each behind a divider
+    }
+
+    [Fact(DisplayName = "A field changed in the examined item's details is written to the work item")]
+    public async Task EditingTheExaminedItemWrites()
+    {
+        using BunitContext ctx = new();
+        IRenderedComponent<ExaminePanel> panel = Examine(ctx, Nothing);
+        int id = int.Parse(panel.Find(".ex-title .muted").TextContent.Trim()[3..]);
+
+        await panel.InvokeAsync(() => panel.Find(".examine .contributors span.chip.x").Click());
+
+        panel.WaitForAssertion(() =>
+        {
+            using IDisposable repo = OpenSpecStoreApi.InRepo(this.repo.Path);
+            Assert.Empty(WorkItemsApi.Get(id)!.Contributors);
+        }, Wait);
+        panel.WaitForAssertion(() => Assert.Empty(panel.FindAll(".examine .contributors span.chip.x")), Wait);
     }
 
     [Fact(DisplayName = "Fields the board's columns, colour and a contributor filter already show are left out of the examined item")]
@@ -79,7 +113,7 @@ public sealed class ShowingTheExaminedItemTests : IDisposable
         Assert.DoesNotContain("status", lines);
         Assert.DoesNotContain("feature", lines);
         Assert.DoesNotContain("who", lines);
-        foreach (string field in new[] { "priority", "label", "started", "due", "updated" }) Assert.Contains(field, lines);
+        foreach (string field in new[] { "priority", "label", "dates", "updated" }) Assert.Contains(field, lines);
     }
 
     [Fact(DisplayName = "A person filter or a one-value category filter identifies its field; a filter of several values does not")]

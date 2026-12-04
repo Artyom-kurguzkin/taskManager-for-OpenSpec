@@ -2,6 +2,7 @@ using System.Text.Json.Nodes;
 using OpenSpecStore;
 using TaskManager.Agents;
 using TaskManager.Agents.Acp;
+using TaskManager.AppState;
 using TaskManager.Helpers;
 using TaskManager.Mcp;
 using TaskManager.Tests.Fakes;
@@ -90,7 +91,7 @@ public class AgentsWorkInsideItemsTests
         JsonArray tools = list.Result!["tools"]!.AsArray();
         Assert.DoesNotContain("board_create", tools.Select(t => (string?)t!["name"]));
         Assert.DoesNotContain("board_create", bridge.ToolNames);   // the chat Settings' list
-        Assert.Equal(["board_attach", "board_attachment", "board_features", "board_get", "board_list", "board_log", "board_note", "board_update", "board_validate"], bridge.ToolNames);
+        Assert.Equal(["board_attach", "board_attachment", "board_chats", "board_features", "board_get", "board_list", "board_log", "board_note", "board_update", "board_validate"], bridge.ToolNames);
         JsonObject update = tools.Single(t => (string?)t!["name"] == "board_update")!["inputSchema"]!["properties"]!.AsObject();
         Assert.False(update.ContainsKey("status"));
         Assert.True(update.ContainsKey("subtasks"));
@@ -110,7 +111,7 @@ public class AgentsWorkInsideItemsTests
                 Assert.False(text.Contains(asks, StringComparison.OrdinalIgnoreCase), $"the {name} still say \"{asks}\"");
         foreach (string text in new[] { BoardMcp.Instructions, guide })
             Assert.Contains("ask the owner", text);
-        Assert.StartsWith("<!-- repo-tasks-guide v24 ", guide);
+        Assert.StartsWith("<!-- repo-tasks-guide v25 ", guide);
         Assert.Contains("one short `board_log` per event", guide);   // an event goes to board_log; board_note is for a hand-off worth a note file
         Assert.DoesNotContain("one short `board_note` per event", guide);
         foreach (string text in new[] { BoardMcp.Instructions, guide })   // #wi254 C7: a worktree's own path reaches the base board; nobody has to name the main repository
@@ -792,5 +793,143 @@ public class AgentsWorkInsideItemsTests
         Assert.Null(r.Error);
         Assert.True((bool?)r.Result!["isError"] != true, r.Result!["content"]?[0]?["text"]?.ToString());
         return r.Result!;
+    }
+
+    // #wi263 2.3: board_chats, a read tool over the chat index (query / chat / item), with no agent name.
+
+    /// <summary>The app's chat index kept under a temp folder, with a chat store whose files land in it; two chats indexed, one touching <paramref name="item"/>.</summary>
+    private static async Task<(ChatStore Store, string First, string Second)> IndexedChats(DemoRepo repo, int item, string data)
+    {
+        ItemsCache.UseIndex(Path.Combine(data, "index"));
+        Caches.Install();
+        ChatStore store = new(new BoardStorageSettings(Path.Combine(data, "data"), StorageProviders.Builtin)) { Secrets = () => [], Now = () => new DateTime(2026, 12, 1, 9, 0, 0) };
+        ChatLog first = store.Start(repo.Path, "Fake", null, "s-first");
+        first.Prompt("why did the sync fail?");
+        first.Reply("The bulkhead held under load; the sync's lock was stale.");
+        first.Tool("t1", "Read BoardSync.cs", "read", "completed", ["C:/x/BoardSync.cs"], "file contents");
+        first.End("end_turn", null);
+        store = new(new BoardStorageSettings(Path.Combine(data, "data"), StorageProviders.Builtin)) { Secrets = () => [], Now = () => new DateTime(2026, 12, 2, 9, 0, 0) };
+        ChatLog second = store.Start(repo.Path, "Fake", null, "s-second");
+        second.Prompt("log a note on the item");
+        second.Event(item, "e1", "note-added", "n7: the bulkhead note");
+        second.Reply("Logged.");
+        second.End("end_turn", null);
+        await BoardWriter.For(repo.Path).IndexChats([first.Id, second.Id]).WaitAsync(Wait);
+        return (store, first.Id, second.Id);
+    }
+
+    [Fact(DisplayName = "board_chats finds past chats' turns by words, best first, with no agent name")]
+    public async Task ChatsFindsTurnsByWords()
+    {
+        using DemoRepo repo = new();
+        int item = repo.CreateItem("Demo item a chat touched");
+        McpResponse none = await CallAsync(repo, "board_chats", new JsonObject { ["query"] = "bulkhead" });   // no index yet (the app never opened this repository)
+        Assert.True((bool?)none.Result!["isError"]);
+        Assert.Contains("No chat index", Text(none));
+        string data = Path.Combine(Path.GetTempPath(), "rtm-chats-" + Guid.NewGuid().ToString("N")[..8]);
+        try
+        {
+            (_, string first, string second) = await IndexedChats(repo, item, data);
+
+            JsonNode got = (await OkAsync(repo, "board_chats", new JsonObject { ["query"] = "bulkheads" }))["structuredContent"]!;   // stemmed
+            JsonArray hits = got["hits"]!.AsArray();
+            Assert.Equal(2, hits.Count);
+            Assert.All(hits, h => Assert.Contains("[bulkhead]", (string?)h!["snippet"]));
+            Assert.Contains(hits, h => (string?)h!["chat"] == first && (int?)h["turn"] == 1 && (string?)h["kind"] == "reply");
+            Assert.Contains(hits, h => (string?)h!["chat"] == second && (string?)h["kind"] == "event");
+            Assert.True((double?)hits[0]!["rank"] <= (double?)hits[1]!["rank"]);   // best first
+            Assert.Null(got["chats"]);
+            Assert.Null(got["turns"]);
+            JsonArray inOne = (await OkAsync(repo, "board_chats", new JsonObject { ["query"] = "bulkhead", ["chat"] = first }))["structuredContent"]!["hits"]!.AsArray();
+            Assert.Equal(first, (string?)Assert.Single(inOne)!["chat"]);
+
+            // with nothing: the chats, newest first, with their first prompt and items
+            JsonArray chats = (await OkAsync(repo, "board_chats", new JsonObject()))["structuredContent"]!["chats"]!.AsArray();
+            Assert.Equal([second, first], chats.Select(c => (string?)c!["id"]));
+            Assert.Equal("log a note on the item", (string?)chats[0]!["firstPrompt"]);
+            Assert.Equal([item], chats[0]!["items"]!.AsArray().Select(i => (int)i!));
+            Assert.Equal(1, (int?)chats[1]!["prompts"]);
+
+            McpResponse list = await new BoardBridge().AnswerAsync(new McpRequest("repo-tasks-test", "r-list", "tools/list", new JsonObject()), new BoardSession(repo.Path, "Claude chat")).WaitAsync(Wait);
+            JsonNode tool = list.Result!["tools"]!.AsArray().Single(t => (string?)t!["name"] == "board_chats")!;
+            Assert.False(tool["inputSchema"]!["properties"]!.AsObject().ContainsKey("agent"));   // a read: no agent
+            Assert.True((bool?)tool["annotations"]?["readOnlyHint"]);
+        }
+        finally { Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools(); try { Directory.Delete(data, true); } catch (IOException) { } }
+    }
+
+    [Fact(DisplayName = "board_chats with a chat returns its turns as text, capped, and says where to read on")]
+    public async Task ChatsReturnsOneChatsTurnsCapped()
+    {
+        using DemoRepo repo = new();
+        int item = repo.CreateItem("Demo item for a long chat");
+        string data = Path.Combine(Path.GetTempPath(), "rtm-chats-" + Guid.NewGuid().ToString("N")[..8]);
+        try
+        {
+            (ChatStore store, string first, _) = await IndexedChats(repo, item, data);
+            ChatLog log = store.Start(repo.Path, "Fake", null, "s-long");
+            for (int i = 1; i <= 12; i++) { log.Prompt($"prompt {i}"); log.Reply($"reply {i}: " + new string((char)('a' + i), 2_500)); }   // ~30,000 characters of text: past the 20,000 cap
+            log.End("end_turn", null);
+            await BoardWriter.For(repo.Path).IndexChats([log.Id]).WaitAsync(Wait);
+
+            JsonNode page = (await OkAsync(repo, "board_chats", new JsonObject { ["chat"] = log.Id }))["structuredContent"]!;
+            JsonArray turns = page["turns"]!.AsArray();
+            Assert.Equal("prompt", (string?)turns[0]!["kind"]);
+            Assert.Equal(1, (int?)turns[0]!["turn"]);
+            Assert.Equal("prompt 1", (string?)turns[0]!["text"]);
+            Assert.Equal("reply", (string?)turns[1]!["kind"]);
+            Assert.StartsWith("reply 1: ", (string?)turns[1]!["text"]);
+            int last = (int)turns[turns.Count - 1]!["turn"]!;
+            Assert.True(last is >= 7 and < 12, last.ToString());   // cut at the cap, whole turns
+            Assert.True(turns.Sum(t => ((string?)t!["text"])?.Length ?? 0) <= 20_000);
+            Assert.Equal(last + 1, (int?)page["next"]);
+            Assert.Null(page["hits"]);
+
+            JsonNode rest = (await OkAsync(repo, "board_chats", new JsonObject { ["chat"] = log.Id, ["from"] = (int)page["next"]! }))["structuredContent"]!;
+            Assert.Equal(last + 1, (int?)rest["turns"]![0]!["turn"]);
+            Assert.Equal(12, (int?)rest["turns"]!.AsArray()[^1]!["turn"]);
+            Assert.Null(rest["next"]);   // the end
+
+            JsonNode whole = (await OkAsync(repo, "board_chats", new JsonObject { ["chat"] = first }))["structuredContent"]!;
+            Assert.Equal(["prompt", "reply", "tool"], whole["turns"]!.AsArray().Select(t => (string?)t!["kind"]));
+            Assert.All(whole["turns"]!.AsArray(), t => Assert.NotNull(t!["at"]));
+            Assert.Null(whole["next"]);
+            McpResponse missing = await CallAsync(repo, "board_chats", new JsonObject { ["chat"] = "20200101-000000-dead" });
+            Assert.True((bool?)missing.Result!["isError"]);
+        }
+        finally { Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools(); try { Directory.Delete(data, true); } catch (IOException) { } }
+    }
+
+    [Fact(DisplayName = "board_chats with an item lists the chats that touched it")]
+    public async Task ChatsListsTheChatsThatTouchedAnItem()
+    {
+        using DemoRepo repo = new();
+        int item = repo.CreateItem("Demo item a chat touched"), other = repo.CreateItem("Demo item no chat touched");
+        string data = Path.Combine(Path.GetTempPath(), "rtm-chats-" + Guid.NewGuid().ToString("N")[..8]);
+        try
+        {
+            (_, _, string second) = await IndexedChats(repo, item, data);
+
+            JsonArray chats = (await OkAsync(repo, "board_chats", new JsonObject { ["item"] = item }))["structuredContent"]!["chats"]!.AsArray();
+            Assert.Equal(second, (string?)Assert.Single(chats)!["id"]);
+            Assert.Equal("Fake", (string?)chats[0]!["agent"]);
+            Assert.Empty((await OkAsync(repo, "board_chats", new JsonObject { ["item"] = other }))["structuredContent"]!["chats"]!.AsArray());
+        }
+        finally { Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools(); try { Directory.Delete(data, true); } catch (IOException) { } }
+    }
+
+    [Fact(DisplayName = "What the model is told names board_chats")]
+    public async Task WhatTheModelReadsNamesChats()
+    {
+        using DemoRepo repo = new();
+        McpResponse list = await new BoardBridge().AnswerAsync(new McpRequest("repo-tasks-test", "r-list", "tools/list", new JsonObject()), new BoardSession(repo.Path, "Claude chat")).WaitAsync(Wait);
+        string description = (string)list.Result!["tools"]!.AsArray().Single(t => (string?)t!["name"] == "board_chats")!["description"]!;
+        string guide = AgentGuide.Text("DevResources/plans");
+
+        Assert.Contains("board_chats: search past chats before asking the owner what was decided in one.", BoardMcp.Instructions);
+        Assert.True(BoardMcp.Instructions.Length <= 4096, BoardMcp.Instructions.Length.ToString());
+        Assert.Contains("Read only", description);
+        Assert.StartsWith("<!-- repo-tasks-guide v25 ", guide);
+        Assert.Contains("`board_chats`", guide);
     }
 }

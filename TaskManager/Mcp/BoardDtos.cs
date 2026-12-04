@@ -92,3 +92,17 @@ public sealed record NoteInput(
     [property: Description("The entry in markdown.")] string Body,
     [property: Description("Short title.")] string? Title = null,
     [property: Description("decision, or null.")] string? Kind = null);
+
+// #wi263: board_chats
+public sealed record ChatListRow(string Id, string Created, string Computer, string? Agent, int Prompts, string? FirstPrompt, IReadOnlyList<int> Items);
+
+public sealed record ChatHitRow(string Chat, int Turn, string Kind, string? At, string Snippet, double Rank);
+
+public sealed record ChatTurnText(int Turn, string Kind, string? At, string Text);
+
+/// <summary>Chats without arguments or with `item`; Hits with `query`; Turns (and Next, the turn to pass as `from` when cut) with `chat`.</summary>
+public sealed record ChatsResult(
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<ChatListRow>? Chats = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<ChatHitRow>? Hits = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<ChatTurnText>? Turns = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? Next = null);

@@ -1,0 +1,15 @@
+schema: spec-driven
+created: 2026-12-05
+x-rtm:
+  id: 265
+  title: work item details patches
+  status: In Progress
+  contributors: [Artyom-kurguzkin]
+  features: [work-item-details]
+  label: enhancement
+  started: 2026-12-05
+  due: 2026-12-05
+  moved: 2026-12-05
+  tests: [{suite: ShowingTheExaminedItemTests, test: "The examined item's details are the item page's Details editors, with its feature, in Details, Summary and Subtasks sections", note: 1035}, {suite: ShowingTheExaminedItemTests, test: A field changed in the examined item's details is written to the work item, note: 1035}, {suite: ShowingItemFieldsInTheSideMenuTests, test: The Details section shows the item's activity sparkline under a Summary heading, note: 1035}]
+  agentBy: Claude wi265a
+  agentAt: 2026-12-05T08:11:30

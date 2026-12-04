@@ -16,6 +16,9 @@ public interface IAgentConnection : IAsyncDisposable
     /// <summary>session/load; null when the agent does not advertise loadSession.</summary>
     Task<SessionInfo?> LoadSessionAsync(string sessionId, string cwd, IReadOnlyList<McpServer> mcp, CancellationToken ct);
 
+    /// <summary>#wi263: session/resume (nothing replayed); null when the agent does not advertise <c>sessionCapabilities.resume</c>.</summary>
+    Task<SessionInfo?> ResumeSessionAsync(string sessionId, string cwd, IReadOnlyList<McpServer> mcp, CancellationToken ct);
+
     /// <summary>session/prompt: completes when the turn ends. Throws <see cref="AgentEndedException"/> when the agent dies first, <see cref="AgentErrorException"/> on a JSON-RPC error.</summary>
     Task<StopReason> PromptAsync(string sessionId, IReadOnlyList<ContentBlock> content, CancellationToken ct);
 

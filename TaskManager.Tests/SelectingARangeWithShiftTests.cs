@@ -123,6 +123,43 @@ public sealed class SelectingARangeWithShiftTests : IDisposable
         Assert.Empty(page.FindAll(".actionbar"));   // back to one: the bar goes
     }
 
+    /// <summary>#wi261 (owner, 5 Dec): one click on a column header selects it (to move it); the menu (+ Add work item here, Select all, Hide) takes a double-click, or Enter on the focused header.</summary>
+    [Fact(DisplayName = "Board: a click on a column header selects it and opens no menu; a double-click or Enter opens its menu")]
+    public async Task ColumnHeaderClickSelectsDoubleClickOpensTheMenu()
+    {
+        int a = repo.CreateItem("First");
+        await using BunitContext ctx = new();
+        ctx.JSInterop.Mode = JSRuntimeMode.Loose;
+        ctx.Services.AddSingleton<UiService>();
+        ctx.Services.AddRadzenComponents();
+        ctx.Services.AddSingleton(new SettingsStore(settingsFile));
+        ctx.Services.AddSingleton<Workspace>();
+        Workspace workspace = ctx.Services.GetRequiredService<Workspace>();
+        Assert.True(workspace.Open(repo.Path).Success);
+        Assert.True(workspace.Opened.Wait(Wait), "opening did not finish on the pool");
+        IRenderedComponent<BoardPage> page = ctx.Render<BoardPage>();
+        page.WaitForElement($".card[data-id='{a}']", Wait);
+        AngleSharp.Dom.IElement Header() => page.FindAll(".col-h").First(h => h.QuerySelector("h3")!.TextContent.Trim() == "Backlog");
+
+        Header().Click();
+        Assert.Contains("selected", Header().ClassList);
+        Assert.Empty(page.FindAll("[role=menu]"));
+        Header().Click();   // the second click of a double-click: still selected, not toggled off
+        Assert.Contains("selected", Header().ClassList);
+
+        Header().DoubleClick();
+        page.WaitForElement("[role=menu]", Wait);
+        string[] choices = [.. page.FindAll("[role=menu] [role=menuitem]").Select(i => i.TextContent.Trim())];
+        Assert.Equal(["+ Add work item here", "Select all in column", "Hide column"], choices);
+        Assert.Contains("selected", Header().ClassList);
+        page.Find(".menu-backdrop").Click();
+        Assert.Empty(page.FindAll("[role=menu]"));
+
+        Header().KeyDown(new KeyboardEventArgs { Key = "Enter" });
+        page.WaitForElement("[role=menu]", Wait);
+        Assert.Equal(3, page.FindAll("[role=menu] [role=menuitem]").Count);
+    }
+
     // ── #wi259 (owner, 4 Dec): the calendar's bars change dates by dragging (n1005); the timeline scrolls without end at a chosen resolution, the items column folds (n1006) ──
 
     private static readonly DateOnly D = new(2026, 12, 3);
@@ -287,29 +324,97 @@ public sealed class SelectingARangeWithShiftTests : IDisposable
     [Fact(DisplayName = "Resolution and fold kept")]
     public async Task ResolutionAndFoldKept()
     {
+        // the script (#n1022): Ctrl+wheel over the timeline is the calendar's, not the browser's zoom: it asks .NET for a coarser (wheel down) or finer (wheel up) resolution with the day under the pointer; a plain wheel scrolls
+        JsonElement js = Harness("rm-wheel");
+        Assert.Equal("""[["WheelScale",-1,7,200],["prevented",true],["WheelScale",1,7,200],["prevented",true],["prevented",false]]""", js.GetProperty("calls").GetRawText());
+
         await using BunitContext ctx = new();
         IRenderedComponent<BoardPage> page = await CalendarPage(ctx, o => o with { CalendarAt = D });
         SettingsStore settings = ctx.Services.GetRequiredService<SettingsStore>();
-        Assert.Equal(["day", "week", "fortnight", "month", "year"], page.FindAll(".rm-zoom button").Select(b => b.GetAttribute("data-zoom")));
-        page.Find(".rm-zoom button[data-zoom='week']").Click();
-        Assert.Equal("true", page.Find(".rm-zoom button[data-zoom='week']").GetAttribute("aria-pressed"));
+        Assert.Empty(page.FindAll(".rm-zoom"));   // no Day | Week | ... buttons: Ctrl+wheel changes the resolution
+        Assert.Equal("Day", page.Find(".rm-scale").TextContent);
+        IRenderedComponent<Roadmap> rm = page.FindComponent<Roadmap>();
+        await rm.InvokeAsync(() => rm.Instance.WheelScale(-1, 0, 0));   // wheel down: coarser
+        Assert.Equal("Week", page.Find(".rm-scale").TextContent);
         Assert.Equal(DayOfWeek.Monday, StartOf(page).DayOfWeek);
         Assert.Equal("week", settings.Board(repo.Path).CalendarScale);
-        page.Find(".rm-fold").Click();
-        Assert.Contains("items-shut", page.Find(".rm-grid").ClassList);
-        Assert.True(settings.Board(repo.Path).CalendarItemsShut);
-        IRenderedComponent<Roadmap> rm = page.FindComponent<Roadmap>();
+        await rm.InvokeAsync(() => rm.Instance.WheelScale(1, 0, 0));    // wheel up: finer
+        Assert.Equal("Day", page.Find(".rm-scale").TextContent);
+        await rm.InvokeAsync(() => rm.Instance.WheelScale(1, 0, 0));    // no finer than a day
+        Assert.Equal("Day", page.Find(".rm-scale").TextContent);
+        await rm.InvokeAsync(() => rm.Instance.WheelScale(-1, 0, 0));
+        Assert.Contains("items-shut", page.Find(".rm-grid").ClassList);   // it starts folded
+        page.Find(".rm-corner .rm-fold").Click();
+        Assert.DoesNotContain("items-shut", page.Find(".rm-grid").ClassList);
+        Assert.True(settings.Board(repo.Path).CalendarItemsOpen);
         DateOnly start = StartOf(page);
         await rm.InvokeAsync(() => rm.Instance.Seen(30, 60));
         Assert.Equal(start.AddDays(30), settings.Board(repo.Path).CalendarAt);   // where the view starts, kept
 
-        // opened again: weeks, folded, scrolled to the same day
+        // opened again: weeks, the items column as left (open), scrolled to the same day
         IRenderedComponent<BoardPage> again = ctx.Render<BoardPage>();
         again.WaitForElement(".rm-grid", Wait);
-        Assert.Equal("true", again.Find(".rm-zoom button[data-zoom='week']").GetAttribute("aria-pressed"));
-        Assert.Contains("items-shut", again.Find(".rm-grid").ClassList);
+        Assert.Equal("Week", again.Find(".rm-scale").TextContent);
+        Assert.DoesNotContain("items-shut", again.Find(".rm-grid").ClassList);
         double px = (start.AddDays(30).DayNumber - StartOf(again).DayNumber) * PdOf(again);
         again.WaitForAssertion(() => Assert.Equal(px, Convert.ToDouble(ctx.JSInterop.Invocations.Last(i => i.Identifier == "rtm.rmWatch").Arguments[2], CultureInfo.InvariantCulture)), Wait);
+    }
+
+    [Fact(DisplayName = "Ctrl+wheel keeps the day under the pointer in place")]
+    public async Task WheelKeepsTheDayUnderThePointer()
+    {
+        await using BunitContext ctx = new();
+        IRenderedComponent<BoardPage> page = await CalendarPage(ctx, o => o with { CalendarAt = D });
+        IRenderedComponent<Roadmap> rm = page.FindComponent<Roadmap>();
+        DateOnly under = StartOf(page).AddDays(40);
+        await rm.InvokeAsync(() => rm.Instance.WheelScale(-1, 40, 400));   // the day 40 columns in sits 400px into the timeline
+        double pd = PdOf(page);
+        DateOnly first = under.AddDays(-(int)(400 / pd));   // so the first day in view is 400px before it at the new resolution ...
+        double px = (first.DayNumber - StartOf(page).DayNumber) * pd;
+        page.WaitForAssertion(() => Assert.Contains(ctx.JSInterop.Invocations, i => i.Identifier == "rtm.rmScrollTo" && Convert.ToDouble(i.Arguments[1], CultureInfo.InvariantCulture) == px), Wait);   // ... and the timeline is scrolled there
+    }
+
+    [Fact(DisplayName = "The items column starts folded and its fold control sits on the ITEMS row")]
+    public async Task ItemsColumnStartsFolded()
+    {
+        int id = DatedItem("Row", D, D.AddDays(2));
+        // #n1021: a build before 5 Dec saved its default, CalendarItemsShut false, on every scroll; that key is no longer read, so such a board starts folded like one never scrolled
+        File.WriteAllText(settingsFile, """{"Boards":{""" + JsonSerializer.Serialize(SettingsStore.Key(repo.Path)) + """:{"View":"calendar","CalendarItemsShut":false}}}""");
+        await using BunitContext ctx = new();
+        IRenderedComponent<BoardPage> page = await CalendarPage(ctx, o => o with { CalendarAt = D }, id);   // a view that never set the fold
+        Assert.Contains("items-shut", page.Find(".rm-grid").ClassList);
+        Assert.Single(page.FindAll(".rm-fold"));
+        Assert.Single(page.FindAll(".rm-corner > .rm-fold"));   // the control is on the ITEMS header row, with its label ...
+        Assert.Equal("Items", page.Find(".rm-corner .rm-label").TextContent);
+        Assert.Empty(page.FindAll(".rm-h .rm-fold"));           // ... and not floating in the bar above
+        Assert.Equal("false", page.Find(".rm-fold").GetAttribute("aria-expanded"));
+
+        // a scroll keeps the spot but makes no fold choice: only a click on the control is remembered
+        SettingsStore settings = ctx.Services.GetRequiredService<SettingsStore>();
+        IRenderedComponent<Roadmap> rm = page.FindComponent<Roadmap>();
+        await rm.InvokeAsync(() => rm.Instance.Seen(30, 60));
+        Assert.Null(settings.Board(repo.Path).CalendarItemsOpen);
+
+        // folded, the rail keeps the group chevrons: a group still folds
+        int rows = page.FindAll(".rm-lrow.rm-row").Count;
+        Assert.True(rows > 0);
+        page.Find(".rm-left .rm-chev").Click();
+        Assert.True(page.FindAll(".rm-lrow.rm-row").Count < rows);
+
+        page.Find(".rm-corner .rm-fold").Click();
+        Assert.DoesNotContain("items-shut", page.Find(".rm-grid").ClassList);
+        Assert.False(page.Find(".rm-corner .rm-fold").GetAttribute("aria-expanded") == "false");
+        Assert.True(settings.Board(repo.Path).CalendarItemsOpen);
+
+        // a saved choice wins over the default
+        settings.SaveBoard(repo.Path, settings.Board(repo.Path) with { CalendarItemsOpen = false });
+        IRenderedComponent<BoardPage> shut = ctx.Render<BoardPage>();
+        shut.WaitForElement(".rm-grid", Wait);
+        Assert.Contains("items-shut", shut.Find(".rm-grid").ClassList);
+        settings.SaveBoard(repo.Path, settings.Board(repo.Path) with { CalendarItemsOpen = true });
+        IRenderedComponent<BoardPage> open = ctx.Render<BoardPage>();
+        open.WaitForElement(".rm-grid", Wait);
+        Assert.DoesNotContain("items-shut", open.Find(".rm-grid").ClassList);
     }
 
     [Fact(DisplayName = "Next month and back")]

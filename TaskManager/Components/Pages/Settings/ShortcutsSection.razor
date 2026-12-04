@@ -1,0 +1,89 @@
+@namespace TaskManager.Components.Pages
+@* Settings: the keyboard shortcuts (#wi257 1.3). Each action's chord is a button: click it and press the keys; Esc keeps the old one, Backspace puts the default back.
+   Saved in the user settings (AppSettings.Shortcuts: only what differs from Shortcuts.Defaults); MainLayout hands the whole map to app.js (rtm.setShortcuts) on every change. *@
+@implements IDisposable
+<tbody data-shortcuts>
+    <tr>
+        <th scope="row">Shortcuts</th>
+        <td>
+            <ol class="sc-list">
+                @foreach ((string id, string label, string fallback) in Shortcuts.Defaults)
+                {
+                    string chord = Shortcuts.Of(Settings.Current, id);
+                    string? clash = Shortcuts.Defaults.FirstOrDefault(d => d.Id != id && Shortcuts.Of(Settings.Current, d.Id) == chord).Label;
+                    <li class="sc-row" data-action="@id">
+                        <span class="sc-name">@label</span>
+                        @if (capturing == id)
+                        {
+                            <button type="button" class="box sc-key capturing" data-capture-key data-own-esc @ref="captureBox"
+                                    data-hint="@($"Press the keys. Esc keeps {Shortcuts.Show(chord)}, Backspace puts {Shortcuts.Show(fallback)} back")"
+                                    @onkeydown="Captured" @onkeydown:preventDefault @onblur="() => capturing = null">Press a key…</button>
+                        }
+                        else
+                        {
+                            <button type="button" class="box sc-key@(chord == fallback ? "" : " changed")" data-sk data-hint="@(chord == fallback ? "Change the shortcut" : $"Change the shortcut (the default is {Shortcuts.Show(fallback)})")"
+                                    @onclick="() => Capture(id)">@Shortcuts.Show(chord)</button>
+                        }
+                        @if (clash is not null) { <span class="warning sc-conflict">also @clash</span> }
+                    </li>
+                }
+            </ol>
+            <div class="att-row att-actions"><button type="button" class="btn sc-reset" data-sk disabled="@(Settings.Current.Shortcuts is not { Count: > 0 })" @onclick="Reset">Reset to defaults</button></div>
+            <p class="muted set-note">Click a shortcut and press the keys you want. Esc keeps it, Backspace puts the default back. Two actions on one shortcut: the first in this list wins.</p>
+        </td>
+    </tr>
+</tbody>
+
+@code {
+    [Inject] private SettingsStore Settings { get; set; } = default!;
+    [Inject] private UiService Popups { get; set; } = default!;
+
+    private string? capturing;   // the action whose chord the next key becomes
+    private ElementReference captureBox;
+    private bool focusCapture;
+
+    protected override void OnInitialized() => Settings.Changed += OnChanged;
+
+    private void OnChanged() => _ = InvokeAsync(() =>
+    {
+        try { StateHasChanged(); } catch (ObjectDisposedException) { }
+    });
+
+    public void Dispose() => Settings.Changed -= OnChanged;
+
+    /// <summary>The capture button is drawn in place of the chord's: the focus goes to it, so the next key lands there.</summary>
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (capturing is null || !focusCapture) return;
+        focusCapture = false;
+        try { await captureBox.FocusAsync(); } catch (Exception e) when (e is JSException or JSDisconnectedException or TaskCanceledException) { }
+    }
+
+    private void Capture(string id) { capturing = id; focusCapture = true; }
+
+    private void Captured(KeyboardEventArgs e)
+    {
+        if (capturing is not string id) return;
+        if (e.Key == "Escape") { capturing = null; return; }
+        if (e.Key == "Backspace") { Set(id, null); return; }
+        if (Shortcuts.Chord(e) is string chord) Set(id, chord);   // a modifier alone: the chord waits for its key
+    }
+
+    private void Set(string id, string? chord)
+    {
+        Settings.Update(s =>
+        {
+            Dictionary<string, string> map = new(s.Shortcuts ?? []);
+            if (chord is null || chord == Shortcuts.Default(id)) map.Remove(id); else map[id] = chord;
+            return s with { Shortcuts = map.Count > 0 ? map : null };
+        });
+        capturing = null;
+        Popups.Saved();
+    }
+
+    private void Reset()
+    {
+        Settings.Update(s => s with { Shortcuts = null });
+        Popups.Saved();
+    }
+}

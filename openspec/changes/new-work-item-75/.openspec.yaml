@@ -1,0 +1,13 @@
+schema: spec-driven
+skip_specs: true
+created: 2026-12-05
+x-rtm:
+  id: 269
+  title: Better Calendar picker
+  status: Backlog
+  contributors: [Artyom-kurguzkin]
+  features: [general-ux]
+  label: enhancement
+  started: 2026-12-05
+  due: 2026-12-05
+  moved: 2026-12-05

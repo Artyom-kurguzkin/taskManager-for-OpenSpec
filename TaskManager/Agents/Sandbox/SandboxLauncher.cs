@@ -414,6 +414,7 @@ public sealed class SandboxLauncher(ISandboxRunner runner, Func<ChatSettings> se
         }
         public Task<SessionInfo> NewSessionAsync(string cwd, IReadOnlyList<McpServer> mcp, CancellationToken ct) => inner.NewSessionAsync(SandboxPaths.Inside(cwd), mcp, ct);
         public Task<SessionInfo?> LoadSessionAsync(string sessionId, string cwd, IReadOnlyList<McpServer> mcp, CancellationToken ct) => inner.LoadSessionAsync(sessionId, SandboxPaths.Inside(cwd), mcp, ct);
+        public Task<SessionInfo?> ResumeSessionAsync(string sessionId, string cwd, IReadOnlyList<McpServer> mcp, CancellationToken ct) => inner.ResumeSessionAsync(sessionId, SandboxPaths.Inside(cwd), mcp, ct);
         /// <summary>A file the prompt links (resource_link) is named by the path the session sees: its inside form (#wi247 C7).</summary>
         public Task<StopReason> PromptAsync(string sessionId, IReadOnlyList<ContentBlock> content, CancellationToken ct) =>
             inner.PromptAsync(sessionId, [.. content.Select(c => c is { Type: "resource_link", Path: { } p } && !p.StartsWith('/') ? c with { Path = SandboxPaths.Inside(p) } : c)], ct);

@@ -51,23 +51,53 @@ A double-click, Enter or Space on a reply, an event or a tool call SHALL open it
 - **WHEN** the owner chooses New chat from this on a reply while no turn runs
 - **THEN** a new, empty chat starts and its message box holds the reply's text, not sent
 
-### Requirement: Tool calls read as code and every entry says its time
-A tool call's bubble SHALL say on its title line which tool it used and its status, and show its command and its output as separate monospace blocks whose long lines wrap. Every prompt and bubble of the chat SHALL show its day and time as the feed says it (Fri 14:58); a stored chat's entries SHALL show their prompt's.
+### Requirement: Tool calls read as code, long blocks fold, and every entry says its time
+A tool call's entry SHALL say on its title line which tool it used and its status, and show its whole command as a monospace block whose long lines wrap. Its output, a diff, or a reply's code block longer than six lines SHALL show its first six lines with Show all, which unfolds it in place, then Collapse; no block in the chat SHALL scroll on its own. Every prompt and entry SHALL show its day and time as the feed says it (Fri 14:58).
 
-#### Scenario: A tool call shows which tool on its title line, its command and its output as code, long lines wrapped
-- **WHEN** the agent runs a tool that answers with output
-- **THEN** its bubble reads tool:, the tool's name and its status, then the command in one code block and the output in another
+#### Scenario: A tool call shows its tool and status, its command wrapped and its long output collapsed to its first lines
+- **WHEN** the agent runs a command whose output has 40 lines
+- **THEN** its entry shows the tool's name and status, the whole command, and the output's first six lines with Show all 40 lines, which shows every line and becomes Collapse
+
+#### Scenario: A long code block in a reply is collapsed to its first lines; a short one shows whole
+- **WHEN** a reply holds a code block of 30 lines and one of a single line
+- **THEN** the long block shows its first six lines with Show all, and the short one shows whole
+
+#### Scenario: No block inside the chat scrolls on its own
+- **WHEN** the chat shows a long tool output, a diff or a long code block
+- **THEN** none of them has a scroll bar of its own; only the chat's column scrolls
 
 #### Scenario: Every chat entry shows its day and time
 - **WHEN** a turn shows replies, a plan, a tool call, a permission and events
-- **THEN** the prompt and each bubble show their day and time, like Fri 14:58
+- **THEN** the prompt and each entry show their day and time, like Fri 14:58
 
 ### Requirement: The prompts browser opens over the chat on a click of the strip
-A click on the chat's prompt strip, not on a dot, SHALL open the prompts browser over the chat's column; a click on a dot SHALL jump to its prompt and open nothing. The browser SHALL hold only the select prompts list; the chat SHALL have no three-dots button. Clicked again the browser SHALL stay open; its close button, Esc or Jump SHALL close it. In a chat pane it SHALL act on that pane's chat.
+A click on the chat's prompt strip, not on a dot, SHALL open the prompts browser over the chat's column; a dot's click SHALL jump to its prompt. The browser SHALL list only the prompts of the chat shown, oldest first, with their day and time, as plain lines; a click on one SHALL scroll the chat to it and close the browser, Shift+click SHALL select it for the filter. Its close button or Esc SHALL close it. The strip SHALL sit at the pane's right edge.
 
 #### Scenario: A click on the bubbles navigation opens the prompts browser over the chat; a click on a dot jumps to its prompt
 - **WHEN** the owner clicks a dot of the strip, then the strip beside the dots
 - **THEN** the dot's click jumps to its prompt and opens nothing, and the other click opens the browser over the column with the prompts list and nothing else
+
+#### Scenario: The prompts browser lists this chat's prompts in order, and a click on one jumps the chat to it and closes the browser
+- **WHEN** the owner opens the prompts browser of a chat with three prompts and clicks the second
+- **THEN** the browser listed the three prompts oldest first with their times, the chat scrolls to the second prompt, the browser closes and nothing is selected
+
+#### Scenario: The prompt strip sits at the very right edge of the chat pane
+- **WHEN** a chat pane is shown
+- **THEN** its prompt strip touches the pane's right edge, with no space to its right
+
+### Requirement: The chat column scrolls by the strip's thumb
+The chat's column SHALL show no scrollbar of its own. The prompt strip SHALL carry a thin muted thumb in the dots' column, behind them, in the strip's colours, that says where the column is scrolled to and how much of it is shown; it SHALL go while the column does not scroll. A click on the thumb SHALL count as a click on the strip.
+
+#### Scenario: The chat column's scrollbar is a thin thumb on the prompt strip, not a bar of its own
+- **WHEN** a chat's column is longer than the pane and the owner scrolls it
+- **THEN** the column shows no scrollbar of its own, and a thin thumb in the strip's colours moves along the dots to where the column is scrolled to
+
+### Requirement: Chat entries are divided by lines, not bubbles
+The chat SHALL draw the prompt and each reply, event, tool call, plan and permission as plain text on the pane, not in rounded boxes, with a straight line between entries as the feed has. Each entry SHALL name its kind with a small tag filled with the kind's theme colour and a solid mark of that colour on its left; no kind SHALL be shown by a coloured outline.
+
+#### Scenario: Chat entries are separated by straight lines, not bubbles, each kind named by a solid coloured tag
+- **WHEN** a turn shows the prompt, replies, events, a tool call and a permission
+- **THEN** each is plain text under a straight line, tagged prompt, reply, event, tool or permission in its kind's solid colour, with no rounded box
 
 ### Requirement: The tracked chat's filters and chats are side-menu sections
 While the side menu tracks a chat pane it SHALL show two sections for that pane's chat, each with its own header that folds and drags to the other menu: Chat filters (the event types and the search box) and Chats (New chat and the project's stored chats, newest first). They SHALL act on that pane's chat, SHALL go when a browser view is tracked, and SHALL NOT be drawn again by chat news that changes nothing they show.

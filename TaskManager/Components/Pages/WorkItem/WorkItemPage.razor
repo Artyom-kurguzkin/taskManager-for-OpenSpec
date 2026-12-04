@@ -198,8 +198,6 @@
     private string? Resolution => TaskManager.Components.Pages.BoardModel.Resolutions(notes).GetValueOrDefault(item?.Id ?? 0);
     /// <summary>The notes' markdown as HTML for the page's life: a tick or any other reload converts only the notes that changed (the worklog, which comes and goes with the view, reads from it).</summary>
     public NoteHtmlCache NoteHtml { get; } = new();
-    private bool dirty;               // the item's files are changed or new in the work tree
-    private CommitInfo? lastCommit;   // the newest commit that touched its folder
     private string description = "";   // read for the Related list (what it names); it is edited in the worklog
     private string newSubtask = "";
     private IReadOnlyList<Note> notes = [];
@@ -239,128 +237,47 @@
         (view, focusNote, flashSub, scrollToSub) = ("linked", null, number, true);
     }
 
-    // What the markup shows that is worked out from the repository is worked out once per Load (null until first asked for), never once per render.
-    private IReadOnlyList<(string, string)>? featureChoices;
-    private IReadOnlyList<(string, string)> FeatureChoices => featureChoices ??= BuildFeatureChoices();
-
-    private static IReadOnlyList<(string, string)> BuildFeatureChoices()
-    {
-        List<Features.PublicDTOs.Feature> all = FeaturesCache.Get().ToList();
-        return [("", "no feature"), .. all.Select(f => (f.Path, all.Count(x => x.Name == f.Name) > 1 ? $"{f.Name} ({f.Group})" : f.Name)), (NewFeature, "+ New feature…")];   // the group only tells two same-named features apart
-    }
-
-    /// <summary>Known people not yet contributors. An iterator over what the page's pool read brought (<see cref="KnownPeople"/>): opening the picker asks git nothing (#wi247 1.41).</summary>
-    private IEnumerable<string> PeopleChoices
-    {
-        get
-        {
-            foreach (string p in people.Names.Except(item!.Contributors.Select(c => people.Canonical.GetValueOrDefault(c, c))).Order(StringComparer.OrdinalIgnoreCase)) yield return p;
-        }
-    }
-
-    private (IReadOnlyList<string> Names, IReadOnlyDictionary<string, string> Canonical) people = ([], new Dictionary<string, string>());
-
-    /// <summary>Every commit author, every contributor of the project and me, each under the name git knows the person by, with that name for every contributor's spelling. Asks git: on the pool.</summary>
-    private static (IReadOnlyList<string> Names, IReadOnlyDictionary<string, string> Canonical) KnownPeople(string me)
-    {
-        List<string> contributors = [.. ItemsCache.All().SelectMany(w => w.Contributors).Distinct(StringComparer.Ordinal)];
-        Dictionary<string, string> canonical = contributors.ToDictionary(c => c, GitHistoryApi.PersonName, StringComparer.Ordinal);
-        return ([.. GitCache.AllAuthors().Concat(contributors).Append(me).Select(GitHistoryApi.PersonName).Distinct()], canonical);
-    }
-
-    private bool IsAgent(string person) => string.Equals(person, item?.AgentBy, StringComparison.OrdinalIgnoreCase);
-    private Task ReviewItem() => RunInBackground(() => WorkItemsApi.MarkReviewed(Id));
-
-    private Task AddContributor(string person) { List<string> now = [.. item!.Contributors.Append(person)]; return RunInBackground(() => WorkItemsApi.SetContributors(Id, now)); }
-
-    private Task RemoveContributor(string person) { List<string> now = [.. item!.Contributors.Where(x => x != person)]; return RunInBackground(() => WorkItemsApi.SetContributors(Id, now)); }
-
     protected override object? LoadKey => Id;
     protected override string? LogTarget => $"#wi{Id}";
 
     protected override void Load()
     {
-        (featureChoices, subGroups, waitingOn, blocking, openBugs) = (null, null, null, null, null);
+        (subGroups, waitingOn, blocking, openBugs) = (null, null, null, null);
         if (Workspace.Root is string active && Workspace.IsLoading(active)) { item = null; return; }   // the pool is reading the headers: the page says Loading… and reads nothing; the load's Changed brings it back here
         bool another = item?.Id != Id;   // the page now shows another item: nothing of the last one stays while this one's files are read
         item = ItemsCache.Get(Id);
         if (item is null) return;
-        if (another) { description = ""; notes = []; related = []; openBugs = null; (dirty, lastCommit) = (false, null); }
+        if (another) { description = ""; notes = []; related = []; openBugs = null; }
         subSel.IntersectWith(item.Subtasks.Select(s => s.Number));
         // The description, the notes and what they name are files: read on the pool (#wi247 1.40), the page shows its header and subtasks meanwhile (the last read stays until the new one is in).
-        // So are the last commit, the uncommitted mark and the people the contributor picker offers: git (#wi247 1.41).
         WorkItem read = item;
         string? root = ItemRoot;
-        string me = Workspace.Me;
         string? openRoot = Workspace.Root;
         SettingsStore settings = Settings;
         ReadOnPool(() =>
         {
             string text = WorkItemsApi.GetDescription(Id);
             List<Note> all = NotesCache.ForWorkItem(Id).OrderByDescending(n => n.Created).ThenByDescending(n => n.Id).ToList();
-            (bool uncommitted, CommitInfo? last) = TaskManager.Components.Pages.BoardModel.LastCommit(read);
-            return (text, all, RelatedTo(read, text, all, root), uncommitted, last, KnownPeople(me), ListPlans(openRoot, openRoot is null ? null : settings.PlansDir(openRoot)));   // the plans folder may come from config.yaml: read here too
-        }, r => { (description, notes, related, dirty, lastCommit, people, plans) = r; openBugs = null; });
-    }
-
-    private async Task SetStatus(string status)
-    {
-        if (status == "Completed" && item is { Archived: false })
-        {
-            if (!await Popups.Confirm("Complete and archive?",
-                $"#wi{item.Id} will be archived with the OpenSpec CLI and its delta specs merged into openspec/specs.", yes: "Archive")) return;
-            await RunBusy($"Archiving #wi{item.Id} with the OpenSpec CLI…", () => WorkItemsApi.SetStatus(Id, status));
-            return;
-        }
-        DateOnly today = Ui.Today(Time);
-        await RunInBackground(() => WorkItemsApi.SetStatus(Id, status), () => Project(i => i with
-        {
-            Status = status, Moved = i.Status == status ? i.Moved : today, Started = status == "In Progress" ? i.Started ?? today : i.Started,
-        }));
+            return (text, all, RelatedTo(read, text, all, root), ListPlans(openRoot, openRoot is null ? null : settings.PlansDir(openRoot)));   // the plans folder may come from config.yaml: read here too
+        }, r => { (description, notes, related, plans) = r; openBugs = null; });
     }
 
     /// <summary>
-    /// Puts a field's expected value into the shown item (and the "uncommitted" mark a write leaves) before the write that makes it so; the write's own echo is not read.
+    /// Puts a field's expected value into the shown item before the write that makes it so; the write's own echo is not read.
     /// A failed write reads the page back, and <see cref="Load"/> shows whatever is on disk.
     /// </summary>
     private void Project(Func<WorkItem, WorkItem> change)
     {
         if (item is null) return;
         item = change(item);
-        (subGroups, dirty) = (null, true);
+        subGroups = null;
     }
 
     private Task SetTitle(string title) =>
         RunInBackground(() => WorkItemsApi.SetTitle(Id, title), title.Trim().Length == 0 ? null : () => Project(i => i with { Title = title.Trim() }));   // a blank one is refused: nothing to show ahead
 
-    private Task SetPriority(string priority) => RunInBackground(() => WorkItemsApi.SetPriority(Id, priority), () => Project(i => i with { Priority = priority }));
-
-    private Task SetLabel(string label) => RunInBackground(() => WorkItemsApi.SetLabel(Id, label), () => Project(i => i with { Label = label.Length == 0 ? null : label }));
-
     private Task Tick(string number, bool done) =>
         RunInBackground(() => WorkItemsApi.SetSubtaskDone(Id, number, done), () => Project(i => i with { Subtasks = [.. i.Subtasks.Select(s => s.Number == number ? s with { Done = done } : s)] }));
-
-    private int featureKey;   // a new key rebuilds the dropdown, so it drops the "New feature" row it kept as its value
-    private const string NewFeature = "\0new-feature";   // the last option of the feature list; never a feature path
-
-    private async Task SetFeature(string path)
-    {
-        if (path != NewFeature)
-        {
-            await RunInBackground(() => WorkItemsApi.MoveFeature(Id, path.Length == 0 ? null : path),
-                () => Project(i => i with { Features = path.Length == 0 ? [] : [new FeatureLink(path, false)] }));
-            return;
-        }
-        // the board's "+ feature" dialog; the new feature then goes on this item
-        if (await Popups.Prompt("New feature", "e.g. Exports", "Create") is not string name) { featureKey++; return; }
-        Features.PublicDTOs.Feature? created = null;
-        (bool ok, string message) = await InWriter("CreateFeature", () => { (bool made, string why, created) = Features.FeaturesApi.CreateFeature(Features.FeaturesApi.Ungrouped, name); return (made, why); });
-        if (ok && created is not null) { string newPath = created.Path; await RunInBackground(() => WorkItemsApi.MoveFeature(Id, newPath)); }
-        else Popups.Toast(message, ToastKind.Warning);
-        featureKey++;
-    }
-
-    private Task SetDates((DateOnly? Start, DateOnly? End) r) => RunInBackground(() => WorkItemsApi.SetDates(Id, r.Start, r.End));
 
     /// <summary>Markdown files in the repository's plans folder (repo-relative, newest first), offered by "+ link plan": listed by the page's pool read (#wi247 1.41: the picker listed the folder on the window's thread).</summary>
     private IReadOnlyList<string> PlanFiles => plans;
@@ -394,8 +311,8 @@
     private static string SubGroupName(string group) => System.Text.RegularExpressions.Regex.Replace(group, @"^\d+\.\s*", "").Trim() is { Length: > 0 } n ? n : "Subtasks";
     private void ToggleFold(string group) { if (!subUnfolded.Remove(group)) subUnfolded.Add(group); }
 
-    /// <summary>The notes that are bugs nobody resolved, oldest first (the order the feed has them in, reversed).</summary>
-    private IReadOnlyList<Note> OpenBugs => openBugs ??= notes.Where(n => n.IsOpenBug).OrderBy(n => n.Created).ThenBy(n => n.Id).ToList();
+    /// <summary>The notes that are bugs nobody resolved, oldest first (the order the feed has them in, reversed). A bug promoted to a subtask is that subtask's row, with the subtask's box, as the feed ticks it (#wi215 1.34).</summary>
+    private IReadOnlyList<Note> OpenBugs => openBugs ??= notes.Where(n => n.IsOpenBug && !item!.Subtasks.Any(s => NoteOf(s) == n.Id)).OrderBy(n => n.Created).ThenBy(n => n.Id).ToList();
     private IReadOnlyList<Note>? openBugs;   // worked out once per Load
 
     /// <summary>The line that says what is wrong: the note's own title, or its text's first line while the title is still the default "Bug".</summary>
@@ -404,7 +321,7 @@
 
     /// <summary>An unresolved bug as a subtask row: marked Bug, its box resolves it, its text and its #nN link open the note in the worklog.</summary>
     private RenderFragment BugRow(Note b) => @<div @key="@("bug" + b.Id)" class="sub bug" data-sk data-bug="@b.Id">
-        <input type="checkbox" checked="@false" @onchange="() => RunInBackground(() => NotesApi.SetResolved(b.Id, true))" aria-label="Resolved" data-hint="Tick when the bug is fixed" />
+        <label class="tick-hit"><input type="checkbox" checked="@false" @onchange="() => RunInBackground(() => NotesApi.SetResolved(b.Id, true))" aria-label="Resolved" data-hint="Tick when the bug is fixed" /></label>
         <span class="bug-mark">Bug</span>
         <span class="s-t" data-hint="Open the note in the worklog" @onclick="() => OpenNote(b.Id)">@BugText(b)</span>
         <button type="button" class="sub-from mono" data-hint="Open the note in the worklog" @onclick="() => OpenNote(b.Id)">#n@(b.Id)</button>
@@ -412,8 +329,8 @@
 
     /// <summary>One subtask row: its box, its text (click edits it, Shift-click selects it) and its number at the end of the line.</summary>
     private RenderFragment SubRow(Subtask s) => @<div @key="s.Number" class="sub @(s.Done ? "done" : "") @(subSel.Contains(s.Number) ? "selected" : "") @(flashSub == s.Number ? "flash" : "")" data-sk data-sub="@s.Number">
-        <input type="checkbox" id="sub-@s.Number.Replace('.', '-')" checked="@s.Done"
-               @onchange="e => Tick(s.Number, (bool)e.Value!)" aria-label="Done" />
+        <label class="tick-hit"><input type="checkbox" id="sub-@s.Number.Replace('.', '-')" checked="@s.Done"
+               @onchange="e => Tick(s.Number, (bool)e.Value!)" aria-label="Done" /></label>
         @if (editingSub == s.Number)
         {
             @* Enter or leaving the box saves, Esc cancels *@
@@ -429,53 +346,9 @@
         <span class="mono">@s.Number</span>
     </div>;
 
-    /// <summary>
-    /// The item's fields, drawn by the side menu's Details section (#wi252), not by the header: the same editors, bound to this page. The one list of the
-    /// fields: a rule about which ones to show belongs here.
-    /// </summary>
-    private RenderFragment MetaFields => b => { if (item is not null) ShownFields(b); };   // drawn by the menu, maybe after the item went: then nothing
-    private RenderFragment ShownFields => @<div class="head kvs">
-        <div class="kv"><label>feature</label>
-            <Dropdown @key="featureKey" Label="feature" Class="mini" Placeholder="no feature" Options="FeatureChoices" Value="@(item.Features.FirstOrDefault()?.Path ?? "")" ValueChanged="SetFeature" />
-        </div>
-        <div class="kv contributors"><label>contributors</label>
-            @* the agent that created or changed the item is a contributor too; while unreviewed its chip is the review control *@
-            @foreach (string p in item.Contributors)
-            {
-                if (IsAgent(p) && item.AgentUnreviewed)
-                {
-                    <button type="button" class="chip agent-contrib unreviewed" data-hint="@AgentChip.TipFor(item.AgentBy, item.AgentAt)" @onclick="ReviewItem">@p</button>
-                }
-                else
-                {
-                    <span class="chip x @(IsAgent(p) ? "agent-contrib" : null)" data-hint="Remove" @onclick="() => RemoveContributor(p)">@p</span>
-                }
-            }
-            @if (!string.IsNullOrWhiteSpace(item.AgentBy) && !item.Contributors.Any(IsAgent))
-            {
-                if (item.AgentUnreviewed)
-                {
-                    <button type="button" class="chip agent-contrib unreviewed" data-hint="@AgentChip.TipFor(item.AgentBy, item.AgentAt)" @onclick="ReviewItem">@item.AgentBy</button>
-                }
-                else
-                {
-                    <span class="chip agent-contrib" data-hint="Agent">@item.AgentBy</span>
-                }
-            }
-            @* known people, or any name typed in the filter *@
-            <PickerMenu TItem="string" Label="Add a contributor" ButtonClass="box dd mini" Boxed Placeholder="Type a name…" Items="PeopleChoices" Text="p => [p]"
-                        OnPick="AddContributor" OnTyped="AddContributor"><ItemTemplate Context="p">@p</ItemTemplate></PickerMenu>
-        </div>
-        <div class="kv status-field"><label>status</label><Pill Kind="status" Value="@item.Status" ReadOnly="item.Archived" ValueChanged="SetStatus" /></div>
-        <div class="kv"><label>priority</label><Pill Kind="priority" Value="@item.Priority" ValueChanged="SetPriority" /></div>
-        <div class="kv"><label>label</label><Pill Kind="label" Value="@(item.Label ?? "")" ValueChanged="SetLabel" /></div>
-        @* start and due as one range *@
-        <div class="kv"><label>dates</label><DateRange Start="item.Started" End="item.Due" Changed="SetDates" /></div>
-        <div class="kv moved-field"><label>in @item.Status since</label><span class="chip">@Ui.Day(item.Moved ?? DateOnly.FromDateTime(item.Created))</span></div>
-        @* the newest commit that touched the item's folder, or "uncommitted" while its files are changed or new *@
-        @if (dirty) { <div class="kv last-commit"><label>last commit</label><span class="chip" data-hint="Its files have changes that are not committed yet">uncommitted</span></div> }
-        else if (lastCommit is not null) { <div class="kv last-commit"><label>last commit</label><span class="chip" data-hint="@lastCommit.Subject">@lastCommit.Hash</span></div> }
-    </div>;
+    /// <summary>The item's fields, drawn by the side menu's Details section (#wi252), not by the header: ItemDetails, the editors the examine panel shows too (#wi265 1.1).</summary>
+    private RenderFragment MetaFields => b => { if (item is not null && ItemRoot is not null) ShownFields(b); };   // drawn by the menu, maybe after the item went: then nothing
+    private RenderFragment ShownFields => @<ItemDetails Item="item" Root="@(ItemRoot ?? "")" />;
 
     [CascadingParameter] public Pane? Pane { get; set; }
 

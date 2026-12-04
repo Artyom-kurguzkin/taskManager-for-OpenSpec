@@ -2,6 +2,7 @@
 @implements IDisposable
 @inject ChatSession WindowChat
 @inject SettingsStore Settings
+@inject Workspace Workspace
 @* #wi255 n1001: the body of the side menu's "Chat filters" section for the tracked chat pane: the event types (the column shows only bubbles of the types on) and the search box
    (prompts and replies with the words; nothing selected in the prompts browser searches every prompt). Kept out of the prompts browser over the chat, which lists the prompts only. *@
 <div class="ov-filters" role="group" aria-label="Chat filters">
@@ -50,10 +51,20 @@
         Finder.Raise();
     }
 
+    /// <summary>The words typed: the in-memory test at once, and (#wi263) the chat index asked for the turns that hold them stemmed, in tool and event text too, after its quiet time.</summary>
     private void Search(ChangeEventArgs e)
     {
-        Finder.Words = e.Value?.ToString() ?? "";
-        Finder.Raise();
+        PromptFinder finder = Finder;
+        string words = finder.Words = e.Value?.ToString() ?? "";
+        finder.Hits = null;
+        finder.Raise();
+        if (words.Trim().Length == 0 || ChatPanel.RootOf(Chat, Workspace) is not { } root) return;
+        _ = TaskManager.AppState.ChatIndex.SearchChatsAsync(root, words, Chat.Id).ContinueWith(t =>
+        {
+            if (t.Result is not { } hits || finder.Words != words) return;   // superseded, or the words moved on
+            finder.Hits = hits.Select(h => h.Turn).ToHashSet();
+            finder.Raise();
+        }, TaskScheduler.Default);
     }
 
     public void Dispose() { if (watched is not null) watched.Changed -= OnFinder; }

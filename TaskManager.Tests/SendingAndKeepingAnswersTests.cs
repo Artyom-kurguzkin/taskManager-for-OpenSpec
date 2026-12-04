@@ -397,6 +397,33 @@ public sealed class SendingAndKeepingAnswersTests : IDisposable
         Assert.Matches(@"\.chat-bar-dock\.open::before\s*\{[^}]*inset:", ChatCss());   // the generous pointer area
     }
 
+    [Fact(DisplayName = "The Settings tray keeps the drawn order attachments, model, mode for Left/Right when the model option goes and comes back after the mode")]
+    public async Task TrayOrderAfterTheModelCameBack()
+    {
+        await using FakeAcpAgent agent = new("reply");
+        await using ChatSession chat = new(agent) { SettingsPath = ChatSettingsFile };
+        await using BunitContext ctx = NewContext(chat);
+        IRenderedComponent<ChatBottomBar> bar = ctx.Render<ChatBottomBar>(p => p.Add(c => c.Root, repo.Path));
+        await chat.SendAsync("hello", repo.Path).WaitAsync(Wait);
+        bar.WaitForAssertion(() => Assert.False(bar.Find("button.chat-model").HasAttribute("disabled")), Wait);
+
+        // the agent drops the model option and sends it again: the model button is a new one, made after the mode's
+        JsonArray all = FakeAcpAgent.Options();
+        await agent.SendUpdateAsync(new JsonObject { ["sessionUpdate"] = "config_option_update", ["configOptions"] = new JsonArray(all[1]!.DeepClone()) });
+        bar.WaitForAssertion(() => Assert.True(bar.Find("button.chat-model").HasAttribute("disabled")), Wait);
+        await agent.SendUpdateAsync(new JsonObject { ["sessionUpdate"] = "config_option_update", ["configOptions"] = all });
+        bar.WaitForAssertion(() => Assert.False(bar.Find("button.chat-model").HasAttribute("disabled")), Wait);
+
+        string Focused() => bar.FindAll(".chat-bar [tabindex='0']").Single().ClassList.First(c => c is "chat-attach" or "chat-model" or "chat-mode");
+        await bar.InvokeAsync(() => bar.Find(".chat-bar-dock").TriggerEventAsync("onmouseenter", new Microsoft.AspNetCore.Components.Web.MouseEventArgs()));
+        Assert.Equal("chat-attach", Focused());
+        foreach (string next in new[] { "chat-model", "chat-mode", "chat-attach" })
+        {
+            await bar.InvokeAsync(() => bar.Find(".chat-bar [tabindex='0']").KeyDown(new Microsoft.AspNetCore.Components.Web.KeyboardEventArgs { Key = "ArrowRight" }));
+            Assert.Equal(next, Focused());
+        }
+    }
+
     private static string ChatCss()
     {
         string? dir = AppContext.BaseDirectory;

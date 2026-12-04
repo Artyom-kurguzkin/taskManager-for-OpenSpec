@@ -23,7 +23,7 @@ using TaskManager.AppState;
 namespace TaskManager.Mcp;
 
 /// <summary>
-/// The board as nine tools over the module facades, split by what they do: <c>BoardTools.Read.cs</c> (list, get, features), <c>BoardTools.Write.cs</c> (update, note, log), <c>BoardTools.Attachments.cs</c> (attachment, attach) and here validate with the plumbing.
+/// The board as ten tools over the module facades, split by what they do: <c>BoardTools.Read.cs</c> (list, get, features), <c>BoardTools.Write.cs</c> (update, note, log), <c>BoardTools.Attachments.cs</c> (attachment, attach), <c>BoardTools.Chats.cs</c> (chats, #wi263) and here validate with the plumbing.
 /// Every call resolves its repository and runs as one command of that repository's board writer (#wi254 C3: one queue per repository, shared with the pages, so a call never interleaves with
 /// a page's write or another call; a call never sees a half-applied command), in that repository (a scope of this call, nothing process-wide changes) and, when it wrote, tells the host.
 /// </summary>
@@ -70,7 +70,7 @@ public sealed partial class BoardTools(BoardHost? host = null)
         ILogger log = AppLog.For<BoardTools>();
         string root = ResolveRoot(repo, host.DefaultToWorkingDirectory);
         // Decision 3 (#wi254): a board another app instance owns is read-only here: a write tool is refused naming the holder, before anything is queued; the reads go on.
-        if (tool is not (nameof(BoardGet) or nameof(BoardList) or nameof(BoardFeatures) or nameof(BoardValidate) or nameof(BoardAttachment)) && WriterLock.Refusal(root) is string refused)
+        if (tool is not (nameof(BoardGet) or nameof(BoardList) or nameof(BoardFeatures) or nameof(BoardValidate) or nameof(BoardAttachment) or nameof(BoardChats)) && WriterLock.Refusal(root) is string refused)
         {
             log.LogWarning("Tool {Tool} refused: {Message}", tool, refused);
             throw new McpException(refused);

@@ -25,6 +25,7 @@ public sealed class AcpClient : IAgentConnection
     private long nextId;
     private bool canLoad;   // initialize's agentCapabilities.loadSession
     private bool takesSystemPrompt;   // initialize's agentCapabilities.sessionCapabilities.systemPrompt
+    private bool canResume;   // initialize's agentCapabilities.sessionCapabilities.resume (#wi263)
     private string? lastError;
     private string? endedWith;   // set once: the reason the connection ended
     private Func<PermissionRequest, Task<PermissionOutcome>>? askPermission;
@@ -64,6 +65,7 @@ public sealed class AcpClient : IAgentConnection
         JsonObject o = r as JsonObject ?? [];
         canLoad = o["agentCapabilities"]?["loadSession"]?.GetValue<bool>() ?? false;
         takesSystemPrompt = o["agentCapabilities"]?["sessionCapabilities"]?["systemPrompt"] is JsonObject;
+        canResume = o["agentCapabilities"]?["sessionCapabilities"]?["resume"] is JsonObject;
         return new AgentInfo(o["protocolVersion"]?.GetValue<int>() ?? 0, canLoad, o);
     }
 
@@ -76,8 +78,15 @@ public sealed class AcpClient : IAgentConnection
     public async Task<SessionInfo?> LoadSessionAsync(string sessionId, string cwd, IReadOnlyList<McpServer> mcp, CancellationToken ct)
     {
         if (!canLoad) return null;
-        await RequestAsync("session/load", WithInstructions(new JsonObject { ["sessionId"] = sessionId, ["cwd"] = cwd, ["mcpServers"] = Servers(mcp) }), ct);
-        return new SessionInfo(sessionId);
+        JsonNode? r = await RequestAsync("session/load", WithInstructions(new JsonObject { ["sessionId"] = sessionId, ["cwd"] = cwd, ["mcpServers"] = Servers(mcp) }), ct);
+        return new SessionInfo(sessionId, r as JsonObject);
+    }
+
+    public async Task<SessionInfo?> ResumeSessionAsync(string sessionId, string cwd, IReadOnlyList<McpServer> mcp, CancellationToken ct)
+    {
+        if (!canResume) return null;
+        JsonNode? r = await RequestAsync("session/resume", WithInstructions(new JsonObject { ["sessionId"] = sessionId, ["cwd"] = cwd, ["mcpServers"] = Servers(mcp) }), ct);
+        return new SessionInfo(sessionId, r as JsonObject);
     }
 
     /// <summary>ACP's systemPrompt in append mode (claude-agent-acp appends it to the Claude Code preset), only to an agent that advertises it.</summary>

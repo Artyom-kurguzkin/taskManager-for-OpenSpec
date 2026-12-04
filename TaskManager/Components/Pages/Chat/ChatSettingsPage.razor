@@ -1,12 +1,22 @@
 @namespace TaskManager.Components.Pages
 @page "/chat-settings"
+@implements IDisposable
 @* #wi255 1.16: the chat's Settings as a page in a pane (a pane is a page): a chat's Settings label opens it beside the tracked pane, or goes to it when it is open (Panes.OpenOrGo).
    It holds what the Settings popover held (connection and sandbox, board tools, auto-answer, retention) for the open project; the bars read a save at once (ChatSettings.Saved). *@
-<div class="sheet chat-settings-page">
+<div class="sheet chat-settings-page" data-outline>
     <h2>Chat settings</h2>
     <TaskManager.Components.Chat.ChatSettingsForm Root="@Workspace.Root" />
 </div>
 
 @code {
     [Inject] private Workspace Workspace { get; set; } = default!;
+    [Inject] private UiService Popups { get; set; } = default!;
+    [CascadingParameter] public Pane? Pane { get; set; }
+
+    /// <summary>#wi257 1.2: the form's sections go to the side menu as the page's outline (ChatSettingsForm gives their headings the ids).</summary>
+    protected override void OnAfterRender(bool firstRender) => Popups.SetOutline(this, Pane, Workspace.Root is null
+        ? [new(3, "Connection", "chat-set-conn"), new(3, "Chats", "chat-set-keep")]
+        : [new(3, "Connection", "chat-set-conn"), new(3, "Board tools", "chat-set-tools"), new(3, "Auto-answer", "chat-set-auto"), new(3, "Chats", "chat-set-keep")]);
+
+    public void Dispose() => Popups.ClearOutline(this);
 }

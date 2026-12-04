@@ -40,7 +40,7 @@ public sealed record BoardOptions(
     bool MergesInLogs = false,   // the merges are events in the projects' logs (#wi244), and Merges is what replaying them left: false = Merges is still what an older version saved here, and is written to the logs once
     string CalendarScale = "day",           // the calendar's column (#wi259): day | week | fortnight | month | year
     DateOnly? CalendarAt = null,            // the first day the calendar showed (its scroll spot); null = just before today
-    bool CalendarItemsShut = false)         // the calendar's items column folded to a narrow rail
+    bool? CalendarItemsOpen = null)         // the calendar's items column: null = never chosen, folded to a narrow rail (#wi259 n1021); only a click on its fold control sets it (the old CalendarItemsShut key, saved on every scroll, is no longer read)
 {
     /// <summary>The options as the list view reads them: its groups and subgroups in place of the board's columns and rows (none until chosen).</summary>
     public BoardOptions ForList() => this with { GroupBy = ListGroupBy ?? BoardModel.NoSwimlane, Swimlane = ListSwimlane ?? BoardModel.NoSwimlane };

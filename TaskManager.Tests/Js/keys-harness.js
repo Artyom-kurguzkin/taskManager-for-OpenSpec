@@ -149,6 +149,7 @@ if (scenario.startsWith("rm-")) {
     const steps = [() => run(winListeners, true), () => run(docListeners, true), ...path.map(e => () => run(e.listeners, true)),
       ...path.slice().reverse().map(e => () => run(e.listeners, false)), () => run(docListeners, false), () => run(winListeners, false)];
     for (const s of steps) { if (stopped) break; s(); }
+    return ev;
   };
   const at = () => ({ x: bar.style.props["--x"], d: bar.style.props["--d"] });
   let during = null;
@@ -167,8 +168,25 @@ if (scenario.startsWith("rm-")) {
     fire("pointerdown", title, { clientX: 100, ...m }); fire("pointermove", title, { clientX: 101, ...m }); fire("pointerup", title, { clientX: 101, ...m }); fire("click", title, { clientX: 101, ...m });
   }
   if (scenario === "rm-scroll") { scroller.scrollLeft = 4300; fire("scroll", scroller); }
+  if (scenario === "rm-wheel") {   // #n1022: Ctrl+wheel 500px in (the items column is 300 wide: 200px into the timeline, day 7 at 26px a day); then a plain wheel, the browser's
+    for (const init of [{ ctrlKey: true, deltaY: 100 }, { ctrlKey: true, deltaY: -100 }, { deltaY: 100 }]) calls.push(["prevented", fire("wheel", title, { clientX: 500, ...init }).defaultPrevented]);
+  }
   setTimeout(() => { process.stdout.write(JSON.stringify({ calls, clicks, during, after: at() })); process.exit(0); }, 400);
   return;
+}
+
+// #wi257 1.3: the shortcuts map. rtm.setShortcuts rebinds Close pane to Ctrl+Shift+Q: that chord calls ClosePane, Ctrl+W (the default, now unbound) calls nothing, and Ctrl+N
+// (unchanged) still presses the side menu's New work item button. Prints { calls: [the calls to .NET], clicks: [the clicks the button got] }.
+if (scenario === "shortcut-rebound") {
+  const calls = [];
+  rtm.watchPanes({ invokeMethodAsync: (m, ...a) => { calls.push([m, ...a]); return Promise.resolve(); } });
+  const add = h("button", { type: "button", "data-ctrl-n": "item" }); add.click = () => add.got.push("click");
+  body.append(h("nav", { class: "side" }, add));
+  rtm.setShortcuts({ "close-pane": "Ctrl+Shift+Q", "new-entry": "Ctrl+N" });
+  const press = (code, mods) => { const e = { type: "keydown", key: code.replace(/^Key/, ""), code, target: body, isTrusted: true, ctrlKey: false, altKey: false, shiftKey: false, metaKey: false, ...mods, preventDefault() { }, stopPropagation() { }, stopImmediatePropagation() { } }; for (const l of [...winListeners, ...docListeners]) if (l.type === "keydown" && l.capture) l.f(e); };
+  press("KeyQ", { ctrlKey: true, shiftKey: true }); press("KeyW", { ctrlKey: true }); press("KeyN", { ctrlKey: true });
+  process.stdout.write(JSON.stringify({ calls, clicks: add.got }));
+  process.exit(0);
 }
 
 // The page. data-own markers only name the elements for the scenarios below.

@@ -17,11 +17,12 @@
 <div class="chat-bar-dock @(trayOpen ? "open" : null)" @onmouseenter="OpenTray" @onmouseleave="LeaveTray">
     <div class="chat-bar-tray">
         <MenuList @ref="tray" Class="chat-bar" Role="toolbar" Label="Chat options" Horizontal="true" FocusOnOpen="false" OnEscape="CloseTray">
-            <MenuItem Role="" Look="chat-bar-btn" Class="chat-attach" Disabled="@(Root is null)" data-hint="Attach a file (or paste an image into the message box)" OnClick="() => OnAttach.InvokeAsync()">
+            @{ IReadOnlyList<ConfigOption> options = Chat.ConfigOptions; }   @* read once: the agent's reader thread may set them mid-render, and model and mode must change in the same render *@
+            <MenuItem Role="" Look="chat-bar-btn" Class="chat-attach" Order="0" Disabled="@(Root is null)" data-hint="Attach a file (or paste an image into the message box)" OnClick="() => OnAttach.InvokeAsync()">
                 attachments@(Attachments > 0 ? $" ({Attachments})" : "")
             </MenuItem>
-            @Choice(Model, "Model", "chat-model", UsageText)
-            @Choice(Mode, "Mode", "chat-mode", null)
+            @Choice(Option(options, "model"), "Model", "chat-model", UsageText, 1)
+            @Choice(Option(options, "mode"), "Mode", "chat-mode", null, 2)
         </MenuList>
     </div>
     <div class="chat-bar-foot">
@@ -81,8 +82,8 @@
 
     private void ReadSettings() => unsandboxed = Chat.Settings().Unsandboxed;
 
-    private ConfigOption? Model => Chat.ConfigOptions.FirstOrDefault(o => o.Category == "model") ?? Chat.ConfigOptions.FirstOrDefault(o => o.Id == "model");
-    private ConfigOption? Mode => Chat.ConfigOptions.FirstOrDefault(o => o.Category == "mode") ?? Chat.ConfigOptions.FirstOrDefault(o => o.Id == "mode");
+    /// <summary>The option of that category (or id) among <paramref name="options"/>, one snapshot of the chat's.</summary>
+    private static ConfigOption? Option(IReadOnlyList<ConfigOption> options, string kind) => options.FirstOrDefault(o => o.Category == kind) ?? options.FirstOrDefault(o => o.Id == kind);
 
     /// <summary>"Context: 5,000 of 200,000 tokens used · cost 0.25 USD" from the last usage_update, or null.</summary>
     private string? UsageText => Chat.Usage is { } u
@@ -96,20 +97,21 @@
     /// <summary>
     /// One option's button: its current value, and a menu of the agent's values. Disabled while the agent has not said them, and named so: "model…" while it connects, its title why.
     /// The disabled button sits in a wrapper like the menu's, so the bar drawn on its left is not clipped by the button's own overflow (it ellipsizes).
+    /// The button is a new MenuItem when it turns enabled or disabled, so its place in the tray's Left/Right order is <paramref name="order"/>, not when it was made.
     /// </summary>
-    private RenderFragment Choice(ConfigOption? option, string label, string css, string? tip) => __builder =>
+    private RenderFragment Choice(ConfigOption? option, string label, string css, string? tip, int order) => __builder =>
     {
         if (option is null || option.Choices.Count == 0)
         {
             bool connecting = Chat.AgentLine is not null && !Chat.AgentFailed;
             string why = connecting ? "not available yet: connecting to the agent" : Chat.AgentFailed ? "not available: the agent did not start (see the line below)" : "the agent lists them once it has started";
-            <span class="chat-bar-item"><MenuItem Role="" Look="chat-bar-btn" Class="@css" Disabled="true" data-hint="@($"{label}: {why}")" aria-label="@($"{label}: {why}")">@(label.ToLowerInvariant() + (connecting ? "…" : ""))</MenuItem></span>
+            <span class="chat-bar-item"><MenuItem Role="" Look="chat-bar-btn" Class="@css" Order="order" Disabled="true" data-hint="@($"{label}: {why}")" aria-label="@($"{label}: {why}")">@(label.ToLowerInvariant() + (connecting ? "…" : ""))</MenuItem></span>
             return;
         }
         string current = option.Choices.FirstOrDefault(c => c.Value == option.Current)?.Name ?? option.Current ?? label;
         <Menu Label="@label" Class="chat-choice">
             <Activator>
-                <MenuItem Role="" Look="chat-bar-btn" Class="@css" aria-haspopup="menu" aria-label="@($"{label}: {current}")" data-hint="@(tip is null ? $"{label}: {current}" : $"{label}: {current}. {tip}")">@current</MenuItem>
+                <MenuItem Role="" Look="chat-bar-btn" Class="@css" Order="order" aria-haspopup="menu" aria-label="@($"{label}: {current}")" data-hint="@(tip is null ? $"{label}: {current}" : $"{label}: {current}. {tip}")">@current</MenuItem>
             </Activator>
             <Items>
                 @foreach (ConfigChoice c in option.Choices)

@@ -3951,4 +3951,196 @@ public sealed class NumberingWithoutReadingEveryWorktreeTests : IDisposable
         using (OpenSpecStoreApi.InRepo(main.Path)) Caches.RaiseLanded();
         Assert.Equal("landed", Caches.TrimMemory("a test"));   // the pages are drawing what just landed
     }
+
+    // ── #wi263: the chat index (schema v5): the chat files indexed in the same database, filled by the board writer's IndexChats, read by the chats list, the prompt search, the resume fallback and board_chats ──
+
+    private TaskManager.Agents.ChatStore ChatStoreIn(string data) => new(new BoardStorageSettings(Path.Combine(data, "data"), StorageProviders.Builtin)) { Secrets = () => [] };
+
+    [Fact(DisplayName = "A chat file written here lands in the index: its prompts, replies, tool calls and events are rows a search finds, a tool's output kept to its first 512 characters with a hash of the whole")]
+    public async Task AChatWrittenHereLandsInTheIndex()
+    {
+        int item = main.CreateItem("The item the chat touched");
+        string data = TempData("db-chat");
+        try
+        {
+            using Workspace workspace = await StartedWithIndex(data);
+            TaskManager.Agents.ChatStore store = ChatStoreIn(data);
+            string db = IndexFileOf(data, main.Path);
+            string output = string.Concat(Enumerable.Range(0, 300).Select(i => $"line {i} of the output\n"));   // well past 512 characters
+
+            TaskManager.Agents.ChatLog log = store.Start(main.Path, "Fake", "1.0", null);
+            log.Prompt("fix the sync bug");
+            log.Session("Fake", "1.0", "session-abc");
+            log.Reply("The bulkhead held under load.");
+            log.Tool("t1", "Run the tests", "execute", "completed", ["C:/x/tests"], output);
+            log.Event(item, "e1", "subtask-added", "1.1 Check the readme");
+            log.Perm("Edit README.md", ["Allow once"], "Allow once");
+            log.End("end_turn", null);   // the turn ended here: the file is indexed by the board writer
+            await BoardWriter.Idle().WaitAsync(Wait);
+            await workspace.Writer(main.Path).IndexChats([log.Id]).WaitAsync(Wait);
+
+            Assert.Equal(1L, Scalar(db, "SELECT count(*) FROM chats"));
+            Assert.Equal("session-abc", Scalar(db, "SELECT session_id FROM chats"));
+            Assert.Equal($",{item},", Scalar(db, "SELECT items FROM chats"));
+            Assert.Equal(["event", "prompt", "reply", "tool"], Rows(db, "SELECT kind FROM chat_turns ORDER BY kind"));   // perm and end lines are not indexed; the chat line is the stamp
+            Assert.Equal(1L, Scalar(db, "SELECT count(DISTINCT turn) FROM chat_turns"));
+            string tool = (string)Scalar(db, "SELECT text FROM chat_turns WHERE kind = 'tool'")!;
+            Assert.StartsWith("Run the tests · execute · C:/x/tests", tool);
+            Assert.Contains("line 0 of the output", tool);
+            Assert.DoesNotContain("line 299 of the output", tool);
+            Assert.True(tool.Length <= 512 + "Run the tests · execute · C:/x/tests\n".Length, tool.Length.ToString());
+            Assert.Equal(IndexDb.Hash(output[..TaskManager.Agents.ChatStore.ToolOutputLimit] + "…"), Scalar(db, "SELECT out_hash FROM chat_turns WHERE kind = 'tool'"));   // the hash is of the whole out as the file holds it (cut at 2,048 by the store)
+            Assert.Equal($"#wi{item} subtask-added: 1.1 Check the readme", Scalar(db, "SELECT text FROM chat_turns WHERE kind = 'event'"));
+            Assert.Equal((long)item, Scalar(db, "SELECT item FROM chat_turns WHERE kind = 'event'"));
+
+            // the read API: the list and the search, stemmed
+            TaskManager.Agents.ChatSummary listed = Assert.Single(ChatIndex.Chats(main.Path, store));
+            Assert.Equal((log.Id, "fix the sync bug", 1, false), (listed.Id, listed.FirstPrompt, listed.Prompts, listed.ReadOnly));
+            Assert.Equal([item], listed.Items);
+            Assert.Equal(["reply"], ChatIndex.SearchChats(main.Path, "bulkheads").Select(h => h.Kind));
+            Assert.Equal(["tool"], ChatIndex.SearchChats(main.Path, "testing", chat: log.Id).Select(h => h.Kind));
+            Assert.Equal(["event"], ChatIndex.SearchChats(main.Path, "subtasks").Select(h => h.Kind));
+            Assert.Equal(["prompt", "reply", "tool", "event"], ChatIndex.ChatTurns(main.Path, log.Id).Select(t => t.Kind));   // in the file's order
+            Assert.Equal(log.Id, Assert.Single(ChatIndex.Chats(main.Path, store, item: item)).Id);
+            Assert.Empty(ChatIndex.Chats(main.Path, store, item: item + 1));
+            Closed(workspace);
+        }
+        finally { DeleteData(data); }
+    }
+
+    private static List<string> Rows(string db, string sql)
+    {
+        using Microsoft.Data.Sqlite.SqliteConnection c = IndexDb.OpenReadOnly(db);
+        using Microsoft.Data.Sqlite.SqliteCommand cmd = c.CreateCommand();
+        cmd.CommandText = sql;
+        using Microsoft.Data.Sqlite.SqliteDataReader r = cmd.ExecuteReader();
+        List<string> rows = [];
+        while (r.Read()) rows.Add(r.GetString(0));
+        return rows;
+    }
+
+    [Fact(DisplayName = "A turn appended to a chat file is indexed from where the last read stopped; a half-written last line waits for the next read")]
+    public async Task AnAppendedTurnIsIndexedFromWhereTheLastReadStopped()
+    {
+        string data = TempData("db-chat-append");
+        try
+        {
+            using Workspace workspace = await StartedWithIndex(data);
+            TaskManager.Agents.ChatStore store = ChatStoreIn(data);
+            BoardWriter writer = workspace.Writer(main.Path);
+            string db = IndexFileOf(data, main.Path);
+            TaskManager.Agents.ChatLog log = store.Start(main.Path, "Fake", null, "s1");
+            log.Prompt("first");
+            log.Reply("one");
+            log.End("end_turn", null);
+            await writer.IndexChats([log.Id]).WaitAsync(Wait);
+            string file = Path.Combine(store.Folder(main.Path), log.Id + ".jsonl");
+            long offset = (long)Scalar(db, "SELECT offset FROM chats")!;
+            Assert.Equal(new System.IO.FileInfo(file).Length, offset);   // read to the end
+
+            log.Prompt("second");
+            log.Reply("two");
+            File.AppendAllText(file, "{\"k\":\"reply\",\"n\":2,\"text\":\"half writ");   // the agent's next line, still being written: no newline yet
+            await writer.IndexChats([log.Id]).WaitAsync(Wait);
+
+            Assert.Equal(["first", "one", "second", "two"], Rows(db, "SELECT text FROM chat_turns ORDER BY seq"));   // the first turn's rows once, the half line not yet
+            Assert.Equal(2L, Scalar(db, "SELECT prompts FROM chats"));
+            long after = (long)Scalar(db, "SELECT offset FROM chats")!;
+            Assert.True(after > offset && after < new System.IO.FileInfo(file).Length, $"{offset} < {after} < {new System.IO.FileInfo(file).Length}");
+
+            File.AppendAllText(file, "ten\"}\n");
+            log.End("end_turn", null);
+            await writer.IndexChats([log.Id]).WaitAsync(Wait);
+            Assert.Equal(["first", "one", "second", "two", "half written"], Rows(db, "SELECT text FROM chat_turns ORDER BY seq"));
+            Assert.Equal(new System.IO.FileInfo(file).Length, Scalar(db, "SELECT offset FROM chats"));
+            Assert.Equal(["half written"], ChatIndex.SearchChats(main.Path, "written").Select(h => h.Snippet.Replace("[", "").Replace("]", "")));
+            Closed(workspace);
+        }
+        finally { DeleteData(data); }
+    }
+
+    [Fact(DisplayName = "A chat file the sync brings in, replaces or removes is indexed, read again whole or dropped by the board writer, never on the window's thread")]
+    public async Task ASyncedChatIsIndexedReadAgainOrDropped()
+    {
+        string data = TempData("db-chat-sync");
+        try
+        {
+            using Workspace workspace = await StartedWithIndex(data);
+            TaskManager.Agents.ChatStore store = ChatStoreIn(data);
+            BoardWriter writer = workspace.Writer(main.Path);
+            string db = IndexFileOf(data, main.Path);
+            string folder = store.Folder(main.Path), id = "20261130-091000-beef", file = Path.Combine(folder, id + ".jsonl");
+            Directory.CreateDirectory(folder);
+            string Line(string k, int n, string text) => $"{{\"k\":\"{k}\",\"n\":{n},\"at\":\"2026-11-30T09:10:01\",\"text\":\"{text}\"}}";
+            string head = "{\"k\":\"chat\",\"id\":\"" + id + "\",\"agent\":\"Other\",\"created\":\"2026-11-30T09:10:00\",\"computer\":\"beef0000\",\"sessionId\":\"s-other\"}";
+            File.WriteAllLines(file, [head, Line("prompt", 1, "from the other computer"), Line("reply", 1, "answered over there"), Line("prompt", 2, "and more"), Line("reply", 2, "more answered")]);
+
+            await writer.IndexChats(changed: [id]).WaitAsync(Wait);   // the sync's Downloaded
+            Assert.Equal(4L, Scalar(db, $"SELECT count(*) FROM chat_turns WHERE chat = '{id}'"));
+            TaskManager.Agents.ChatSummary listed = Assert.Single(ChatIndex.Chats(main.Path, store));
+            Assert.True(listed.ReadOnly);   // another computer ran it
+            Assert.Equal(("beef0000", "Other", 2), (listed.Computer, listed.Agent, listed.Prompts));
+
+            // the storage's newer copy replaced the file whole (its first lines differ: a repair or a rewrite there): read again from the start, not from the old offset
+            File.WriteAllLines(file, [head, Line("prompt", 1, "rewritten over there"), Line("reply", 1, "a shorter answer")]);
+            await writer.IndexChats(replaced: [id]).WaitAsync(Wait);
+            Assert.Equal(["rewritten over there", "a shorter answer"], Rows(db, $"SELECT text FROM chat_turns WHERE chat = '{id}' ORDER BY seq"));
+            Assert.Equal(1, Assert.Single(ChatIndex.Chats(main.Path, store)).Prompts);
+
+            // deleted here by the sync (removed in the storage): its rows go
+            File.Delete(file);
+            await writer.IndexChats(removed: [id]).WaitAsync(Wait);
+            Assert.Equal(0L, Scalar(db, "SELECT count(*) FROM chat_turns"));
+            Assert.Equal(0L, Scalar(db, "SELECT count(*) FROM chats"));
+            Assert.Empty(ChatIndex.SearchChats(main.Path, "answered"));
+            Assert.Contains(writer.History, h => h.Name == BoardWriter.IndexChatsCommand);   // a command of the writer: on its thread, never the window's
+            Closed(workspace);
+        }
+        finally { DeleteData(data); }
+    }
+
+    [Fact(DisplayName = "An index database of version 4 gets the chat tables in place: its items and notes are kept and the chats are read from the files")]
+    public async Task AVersion4DatabaseGetsTheChatTablesInPlace()
+    {
+        int a = main.CreateItem("First");
+        main.CreateItem("Second");
+        using (OpenSpecStoreApi.InRepo(main.Path)) Assert.True(NotesApi.Create(a, "me", new DateTime(2026, 12, 3, 9, 0, 0)).Success);
+        foreach (string file in Directory.GetFiles(Changes, "*", SearchOption.AllDirectories)) File.SetLastWriteTimeUtc(file, DateTime.UtcNow.AddMinutes(-5));
+        string data = TempData("db-chat-v4");
+        try
+        {
+            Closed(await StartedWithIndex(data));
+            TaskManager.Agents.ChatStore store = ChatStoreIn(data);
+            TaskManager.Agents.ChatLog log = store.Start(main.Path, "Fake", null, "s1");   // a chat file written while the index did not hold chats (the app before this version)
+            log.Prompt("an old chat");
+            log.Reply("kept in its file only");
+            log.End("end_turn", null);
+            string db = IndexFileOf(data, main.Path);
+            using (Microsoft.Data.Sqlite.SqliteConnection c = new($"Data Source={db};Pooling=False"))
+            {   // as version 4 left it: no chat tables
+                c.Open();
+                using Microsoft.Data.Sqlite.SqliteCommand cmd = c.CreateCommand();
+                cmd.CommandText = "DROP TRIGGER chat_turns_ai; DROP TRIGGER chat_turns_ad; DROP TABLE chat_fts; DROP TABLE chat_turns; DROP TABLE chats; PRAGMA user_version = 4;";
+                cmd.ExecuteNonQuery();
+            }
+
+            IsolatedModuleState.Begin();
+            store = ChatStoreIn(data);   // the app's chat store of this start
+            using Workspace again = await StartedWithIndex(data, register: false);
+            Assert.Equal(["First", "Second"], ItemsCache.LastSeen()!.Items.Select(i => i.Title).Order());   // painted from the database: it was kept, not built again
+            Assert.Equal(0, ItemsCache.FolderReads);
+            await StartLoad(again);
+
+            Assert.Equal((long)IndexDb.SchemaVersion, Scalar(db, "PRAGMA user_version"));
+            Assert.Equal(2L, Scalar(db, "SELECT count(*) FROM items"));
+            Assert.Equal(1L, Scalar(db, "SELECT count(*) FROM notes"));
+            Assert.Equal(0, ItemsCache.FolderReads);
+            await BoardWriter.Idle().WaitAsync(Wait);   // the reconcile's IndexChats, queued behind it
+            Assert.Equal(["an old chat", "kept in its file only"], Rows(db, "SELECT text FROM chat_turns ORDER BY seq"));   // the start's reconcile read the chats folder
+            Assert.Equal(log.Id, Assert.Single(ChatIndex.Chats(main.Path, store)).Id);
+            Assert.Equal("ok", Scalar(db, "PRAGMA integrity_check"));
+            Closed(again);
+        }
+        finally { DeleteData(data); }
+    }
 }

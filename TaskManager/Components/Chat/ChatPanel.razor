@@ -1,9 +1,10 @@
 @implements IDisposable
 @using TaskManager.Agents
 @* The agent chat (#wi247 C1): the turns, replies as markdown, and the input. The chat itself is the window's ChatSession, so closing the panel keeps it. The column is ChatStream
-   (C4: bubbles by kind, permissions answered there), with the prompt strip and its overlay beside and over it (C6: PromptFinder says what the column shows, the live chat or a stored
-   one). The input pane under its drag line and the bottom bar are ChatInput and ChatBottomBar (C7: Enter sends, Shift+Enter is a newline, Esc cancels a running turn; a permission
-   waiting keeps the input taking text, and Enter does not send while the turn runs). *@
+   (C4: bubbles by kind, permissions answered there), with the prompt strip and its overlay beside and over it (C6: PromptFinder says what the column shows of it). A stored chat picked
+   in the side menu is the chat (#wi263 2.2): the line under the column says what the next message does with it, or that it is read only, with Continue here. The input pane under
+   its drag line and the bottom bar are ChatInput and ChatBottomBar (C7: Enter sends, Shift+Enter is a newline, Esc cancels a running turn; a permission waiting keeps the input taking
+   text, and Enter does not send while the turn runs). *@
 <CascadingValue Value="Chat" IsFixed="true">
 <div class="chat">
     @if (ChatRoot is { } project)
@@ -12,11 +13,18 @@
         <div class="chat-project muted" data-hint="@project">@System.IO.Path.GetFileName(System.IO.Path.TrimEndingDirectorySeparator(project))</div>
     }
     <div class="chat-main">
-        @{ IReadOnlyList<ChatSession.Turn> shown = finder.Filter(finder.Source(Chat.Turns)); }
-        <ChatStream Turns="shown" Running="Chat.Running" Live="finder.Stored is null" Root="@ChatRoot" EmptyText="@(ChatRoot is not null && finder.Stored is null && Chat.Turns.Count == 0 ? "Type a message and press Enter." : null)" OnAnswer="Answer" OnRetry="Retry" OnLogIn="LogIn" />
+        @{ IReadOnlyList<ChatSession.Turn> shown = finder.Filter(Chat.Turns); }
+        <ChatStream Turns="shown" Running="Chat.Running" Live="Chat.Kind != ChatKind.ReadOnly" Root="@ChatRoot" EmptyText="@(ChatRoot is not null && Chat.Turns.Count == 0 ? "Type a message and press Enter." : null)" OnAnswer="Answer" OnRetry="Retry" OnLogIn="LogIn" />
         <PromptStrip Turns="shown" Finder="finder" />
         <ChatOverlay Finder="finder" />
     </div>
+    @if (Chat.ContinueLine is { } line)
+    {
+        <div class="chat-banner chat-continue" role="status">
+            <span>@line</span>
+            @if (Chat.Kind == ChatKind.ReadOnly) { <button type="button" class="chat-back" @onclick="Chat.ContinueHere">Continue here</button> }
+        </div>
+    }
     <ChatInput Root="@ChatRoot" />
 </div>
 </CascadingValue>
@@ -49,7 +57,7 @@
     }
 
     private void OnChanged() => InvokeAsync(() => { OpenAhead(); StateHasChanged(); });
-    private void OnBoardChanged() => InvokeAsync(() => { finder.Reread(); OpenAhead(); StateHasChanged(); });
+    private void OnBoardChanged() => InvokeAsync(() => { Chat.RereadAdopted(); OpenAhead(); StateHasChanged(); });
     private void OnReady() => InvokeAsync(OpenAhead);
 
     /// <summary>
@@ -64,14 +72,13 @@
 
     /// <summary>
     /// The agent's session is opened ahead of the first prompt, as soon as an empty chat's project has its launcher ready (its sandbox ready, or unsandboxed), so model and mode can
-    /// be picked before anything is sent. Only for an empty chat (a chat with turns keeps its own session; after its agent died the next prompt starts one), not while a stored chat
-    /// is shown; ChatSession.CanOpen keeps it to one session. An empty chat whose session was opened for another project gives that session up and opens the chosen project's.
+    /// be picked before anything is sent. Only for an empty chat (a chat with turns keeps its own session; after its agent died the next prompt starts one); ChatSession.CanOpen keeps it to one session. An empty chat whose session was opened for another project gives that session up and opens the chosen project's.
     /// </summary>
     private void OpenAhead()
     {
         if (Chat.Turns.Count > 0 || Workspace.ViewRoot is not { } root) return;
         if (!Chat.BelongsTo(root)) { _ = Chat.NewChatAsync(); return; }   // nothing was sent: the unused session goes, and its Changed brings us back here for the chosen project
-        if (finder.Stored is not null || !Chat.CanOpen(root)) return;
+        if (!Chat.CanOpen(root)) return;
         if (Launcher is { } launcher && !Chat.Settings().Unsandboxed && launcher.StatusOf(root)?.Phase != TaskManager.Agents.Sandbox.SandboxPhase.Ready) return;
         _ = Chat.OpenAsync(root);
     }

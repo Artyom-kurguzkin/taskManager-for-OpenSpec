@@ -24,10 +24,10 @@ public sealed record SearchHit(string Kind, int Id, int ItemId, string Title, st
 /// its notes), stamps, items (the item as JSON plus the columns the board paints by and its description), notes (with bodies), events, and the FTS5 tables items_fts / notes_fts (porter), kept in step
 /// by triggers. The <c>writer.lock</c> of decision 3 is not this class's: SQLite serializes transactions, not the ownership of the board files.
 /// </summary>
-internal sealed class IndexDb : IDisposable
+internal sealed partial class IndexDb : IDisposable
 {
     /// <summary>Goes up when the schema or what is kept changes; a database of another version is deleted and built again from the files.</summary>
-    internal const int SchemaVersion = 4;   // 3 (#wi254 C8b): a note's title column is its own title (no frontmatter problem), and a notes folder's look is the one both sides make (NotesLook); 4 (2.19): a note's content hash (added to a 3 in place: its rows' hashes unknown until written again)
+    internal const int SchemaVersion = 5;   // 3 (#wi254 C8b): a note's title column is its own title (no frontmatter problem), and a notes folder's look is the one both sides make (NotesLook); 4 (2.19): a note's content hash (added to a 3 in place: its rows' hashes unknown until written again); 5 (#wi263): the chat index (chats, chat_turns, chat_fts), added to a 4 in place and filled from the chat files
 
     private const int PoolSize = 4;
 
@@ -66,7 +66,7 @@ internal sealed class IndexDb : IDisposable
         CREATE TRIGGER notes_au AFTER UPDATE OF title, body ON notes BEGIN
             INSERT INTO notes_fts(notes_fts, rowid, title, body) VALUES ('delete', old.n, old.title, old.body);
             INSERT INTO notes_fts(rowid, title, body) VALUES (new.n, new.title, new.body); END;
-        """;
+        """ + ChatSchema;
 
     /// <summary>The repository's root (full path, no trailing separator).</summary>
     internal string Root { get; }
@@ -246,7 +246,12 @@ internal sealed class IndexDb : IDisposable
             if (version == 0 && (long)(Scalar(rw, "SELECT count(*) FROM sqlite_master") ?? 0L) == 0) { CreateSchema(rw); return rw; }
             if (version == 3)   // #wi254 2.19: the content hash column is added in place (a rebuild of a large board takes minutes); the rows' hashes are unknown until a note is written again
             {
-                Exec(rw, $"ALTER TABLE notes ADD COLUMN hash INT; PRAGMA user_version={SchemaVersion};");
+                Exec(rw, "ALTER TABLE notes ADD COLUMN hash INT; PRAGMA user_version=4;");
+                version = 4;
+            }
+            if (version == 4)   // #wi263: the chat tables are added in place (the items and notes are kept); the chats are read from the files by the first IndexChats
+            {
+                Exec(rw, ChatSchema + $"PRAGMA user_version={SchemaVersion};");
                 version = SchemaVersion;
             }
             if (version != SchemaVersion) { Log().LogInformation("The index of {Root} is of version {Version}, not {Schema}: it is built again from the files", Name, version, SchemaVersion); return Recreate(); }
@@ -349,7 +354,7 @@ internal sealed class IndexDb : IDisposable
     }
 
     /// <summary>FNV-1a, 64 bits: the look of a folder held as a number (a different look that hashes the same is read from the files at its next change; it is a cache).</summary>
-    private static long Hash(string text)
+    internal static long Hash(string text)
     {
         ulong h = 14695981039346656037UL;
         foreach (char ch in text) { h ^= ch; h *= 1099511628211UL; }
@@ -1150,7 +1155,7 @@ internal sealed class IndexDb : IDisposable
                 Exec(rw, $"PRAGMA busy_timeout={timeout};");
                 if (optimizeFts || searches >= 20 || ftsChanges >= 500)
                 {
-                    Exec(rw, "INSERT INTO items_fts(items_fts) VALUES('optimize'); INSERT INTO notes_fts(notes_fts) VALUES('optimize');");
+                    Exec(rw, "INSERT INTO items_fts(items_fts) VALUES('optimize'); INSERT INTO notes_fts(notes_fts) VALUES('optimize'); INSERT INTO chat_fts(chat_fts) VALUES('optimize');");
                     searches = ftsChanges = 0;
                 }
                 Exec(rw, "PRAGMA optimize;");   // may write statistics: before the checkpoint, so the WAL ends empty

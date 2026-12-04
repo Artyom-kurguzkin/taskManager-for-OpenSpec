@@ -1,0 +1,16 @@
+schema: spec-driven
+created: 2026-12-04
+x-rtm:
+  id: 257
+  title: Settings UI fixes
+  status: In Progress
+  contributors: [Artyom-kurguzkin]
+  features: [general-ux]
+  label: bug
+  started: 2026-12-04
+  due: 2026-12-05
+  moved: 2026-12-05
+  commits: [3ddc068, c689e3c]
+  tests: [{suite: FoldingMenuSectionsTests, test: On the settings pages the side menu has no New work item button}, {suite: FoldingMenuSectionsTests, test: On the settings pages the side menu shows the page's sections instead of the Settings button, note: 1027}, {suite: FoldingMenuSectionsTests, test: A click on a section of the settings outline asks the page script to scroll to that section, note: 1027}, {suite: ChangingShortcutsTests, test: "The Settings page's Shortcuts section lists every action with its default chord, written as the app writes it (Ctrl+Shift+<, Alt+\\)"}, {suite: ChangingShortcutsTests, test: Clicking a chord and pressing keys rebinds the action and saves it; a modifier alone waits; Esc keeps the old chord; Backspace puts the default back}, {suite: ChangingShortcutsTests, test: Two actions on one chord are flagged on both; Reset to defaults clears every change}, {suite: ChangingShortcutsTests, test: "A rebound chord is what the script's map gets (rtm.setShortcuts, on start and on change) and what the side menu's hint shows"}, {suite: ChangingShortcutsTests, test: 'app.js matches the keys against the map: the rebound chord runs the action, the old one does nothing, and its own defaults are Shortcuts.Defaults'}]
+  agentBy: Claude wi257c
+  agentAt: 2026-12-05T08:19:00

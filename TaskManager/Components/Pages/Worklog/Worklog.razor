@@ -57,7 +57,15 @@
                     {
                         @* the list of commits or tests, open at once next to its button; picking or clicking away takes it down *@
                         <div class="wk-pick">
-                            @if (pick.Kind == CommitPicker)
+                            @if (pick.Kind == MovePicker)
+                            {
+                                @* #wi215 1.32: the open work items a note moves into; the box at the top searches by number and title as you type, Down goes into the list *@
+                                <PickerMenu TItem="WorkItem" Label="Move to another work item" ButtonText="Move to another work item…" ButtonClass="add" OpenAtOnce OnClosed="ClosePicker" Placeholder="Search work items…"
+                                            Items="MoveChoices" Text="@(w => [$"#wi{w.Id}", w.Title, w.Status])" OnPick="MoveNote">
+                                    <ItemTemplate Context="w"><span class="mono">#wi@(w.Id)</span> @w.Title <span class="muted">· @w.Status</span></ItemTemplate>
+                                </PickerMenu>
+                            }
+                            else if (pick.Kind == CommitPicker)
                             {
                                 <PickerMenu TItem="CommitInfo" Label="Link a commit" ButtonText="Link a commit…" ButtonClass="add" OpenAtOnce OnClosed="ClosePicker" Placeholder="Filter commits…"
                                             Items="CommitChoices" Text="c => [c.Hash, c.Subject, c.Author]" OnPick="LinkCommit">
@@ -357,7 +365,8 @@
         if (r.Note is not null && (r.Note.Id == editId || r.Note.Id == flashNote)) return true;   // a note being written, or one asked for (a link, the chat), stays whatever the filters say
         if (r.Note is null && r.EventId is not null && r.EventId == flashEvent) return true;
         WorklogFilters f = Popups.WorklogFilterOf(actions);
-        bool kind = FilterOf(r) switch { "notes" => f.Notes, "decisions" => f.Decisions, "bugs" => f.Bugs, "events" => f.Events, "links" => f.Links, "subtasks" => f.Subtasks, _ => f.Edits };
+        // a subtask event (added, ticked, moved...) is an event too: it needs Events as well as Subtasks (#wi215 1.33: Bugs and Subtasks alone showed the events between the notes)
+        bool kind = FilterOf(r) switch { "notes" => f.Notes, "decisions" => f.Decisions, "bugs" => f.Bugs, "events" => f.Events, "links" => f.Links, "subtasks" => f.Subtasks && (r.Note is not null || f.Events), _ => f.Edits };
         return kind && (f.Who == "all" || r.By == f.Who);
     }
 
@@ -474,7 +483,7 @@
                         @if (editing.Id == subtaskDraft) { <span class="wk-tag">Subtask</span> }
                         <input @ref="titleBox" class="wk-title-in" value="@editTitle" @oninput="TitleTyped" aria-label="@(editing.Id == subtaskDraft ? "Subtask" : "Note title")" placeholder="@(editing.Id == subtaskDraft ? "The subtask, one line" : null)" />
                         <textarea @ref="editorBox" class="desc-in grow" value="@editBody" @oninput="BodyTyped" aria-label="Note text" placeholder="@(editing.Id == subtaskDraft ? "Its description, in markdown. Saved, the line above becomes a subtask." : editing.IsDecision ? "What was decided, and why. Two lines." : editing.IsBug ? "What is wrong, and how to see it." : "Write in markdown. Paste an image to attach it.")"></textarea>
-                        @if (editing.Attachments.Count > 0) { <div class="wk-atts">@Attachments(editing)</div> }
+                        @if (editing.Attachments.Count > 0) { <div class="wk-atts">@Attachments(editing.Attachments, a => _ = RemoveAttachment(editing.Id, a))</div> }
                     </div>
                 </div>
             }
@@ -499,19 +508,27 @@
 
     private RenderFragment Line(Row r) => @<article class="wk-e kind-@FilterOf(r) @(r.Note is not null ? "wk-note " + NoteClass(r.Note) : Choices(r).Count > 0 ? "wk-ev hov" : "wk-ev") @(r.Note is null && r.Kind == "decision" ? "wk-decision" : null) @((r.Note is not null && r.Note.Id == flashNote) || (r.Note is null && r.EventId is not null && r.EventId == flashEvent) ? "flash" : null)" data-note="@r.Note?.Id" data-event="@(r.Note is null ? r.EventId : null)" data-kind="@(r.Note is not null ? NoteName(r.Note) : r.Kind)" tabindex="0" data-sk="@(Choices(r).Count == 0 ? null : "")"
                  data-hint="@(r.Note is not null ? "Double-click to edit or convert" : r.Unlink is not null ? "Double-click to unlink" : Choices(r).Count > 0 ? "Double-click to convert" : null)" @onkeydown="e => EntryKey(e, r)">
-        <span class="wk-mark" aria-hidden="true"></span>
+        @if (r.Note is Note t && StateOf(t) is bool done)
+        {
+            @* a subtask's or a bug's mark is its tick box (#wi215 1.25-1.26): an empty square while pending, ticked once done; a click ticks the subtask or resolves the bug *@
+            <button type="button" class="wk-mark wk-tick" role="checkbox" aria-checked="@(done ? "true" : "false")" aria-label="@(promoted.Contains(t.Id) ? "Done" : "Resolved")"
+                    data-hint="@(done ? "Click to reopen" : promoted.Contains(t.Id) ? "Click to tick the subtask" : "Click when the bug is fixed")"
+                    @onclick="() => Tick(t, !done)" @onclick:stopPropagation="true" @ondblclick:stopPropagation="true"></button>
+        }
+        else { <span class="wk-mark" aria-hidden="true"></span> }
         <div class="wk-main">
             @if (r.Note is Note n)
             {
+                string? state = StateOf(n) is bool isDone ? (isDone ? "done" : "pending") : null;
                 <div class="wk-line">
-                    @if (promoted.Contains(n.Id)) { <span class="wk-tag">Subtask</span> }
+                    @if (promoted.Contains(n.Id)) { <span class="wk-tag" data-state="@state">Subtask</span> }
                     else if (n.IsDecision) { <span class="wk-tag">Decision</span> }
-                    else if (n.IsBug) { <span class="wk-tag">Bug</span>@if (n.ResolvedAt is not null) { <span class="muted wk-from">resolved</span> } }
+                    else if (n.IsBug) { <span class="wk-tag" data-state="@state">Bug</span>@if (n.ResolvedAt is not null) { <span class="muted wk-from">resolved</span> } }
                     @if (!(n.IsDecision && n.Title == "Decision" && !promoted.Contains(n.Id)) && !(n.IsBug && n.Title == "Bug" && !promoted.Contains(n.Id))) { <b class="wk-title">@n.Title</b> }   @* the tag already says it: a decision or a bug keeps its default title unseen *@
                     @if (n.AgentUnreviewed) { <AgentChip By="@n.AgentBy" At="n.AgentAt" OnReview="() => Review(n)" /> }
                     @if (n.MergedFrom is int from) { <span class="muted wk-from">from #wi@(from)</span> }
                 </div>
-                @if (r.Html is MarkupString body) { <div class="desc wk-body">@body</div> }
+                @if (r.Html is MarkupString body && !RepeatsTitle(n)) { <div class="desc wk-body">@body</div> }   @* #wi215 1.31: a text that only says the title again is not shown twice *@
                 @if (n.Attachments.Count > 0) { <div class="wk-atts">@Attachments(n)</div> }
             }
             else
@@ -544,6 +561,10 @@
             case "converted": <span>@Converted(r.Text)</span> break;
             case "subtask-moved": <span>@MovedLine(r.Text)</span> break;
             case "made-from-subtask": <span>@MadeFromLine(r.Text)</span> break;
+            case "note-promoted": <span>promoted @Arrow(r.Text, "to")</span> break;
+            case "made-from-note": <span>made from @Arrow(r.Text, "of")</span> break;
+            case "note-moved": <span>moved @Arrow(r.Text, "to")</span> break;
+            case "note-moved-in": <span>moved here @Arrow(r.Text, "from")</span> break;
             case "dependency-added": <span>waits on @Dependency(r.Text)</span> break;
             case "dependency-removed": <span>no longer waits on @Dependency(r.Text)</span> break;
             case "title" or "priority" or "label" or "dates" or "feature": <span>@r.Kind: @r.Text.Replace(" -> ", " → ")</span> break;
@@ -619,21 +640,35 @@
         return heading == n.Title ? (eol < 0 ? "" : body[eol..].Trim()) : body;
     }
 
+    /// <summary>The note's text, trimmed, is its title again (case aside): the title line says it all.</summary>
+    private static bool RepeatsTitle(Note n) => BodyOf(n).Equals(n.Title.Trim(), StringComparison.OrdinalIgnoreCase);
+
     private RenderFragment Attachments(Note n) => Attachments(n.Attachments);
 
     /// <summary>The pictures of the repository a markdown text embeds (a web address is left out): what the description editor previews, as the note editor previews its attachments.</summary>
     private static IReadOnlyList<string> ImagesIn(string markdown) =>
         [.. RenderedCache.Links(markdown).Where(l => l.IsImage && l.Url.Length > 0 && !IsUrl(l.Url)).Select(l => Uri.UnescapeDataString(l.Url)).Distinct()];
 
-    private RenderFragment Attachments(IEnumerable<string> entries) => @<text>
+    /// <summary>The entries as shown; with <paramref name="remove"/> (an editor, #wi215 1.30) each has a Remove button that calls it.</summary>
+    private RenderFragment Attachments(IEnumerable<string> entries, Action<string>? remove = null) => @<text>
         @foreach (string a in entries)
         {
-            if (IsUrl(a)) { <a class="att-link" href="@a" target="_blank" rel="noopener">@a</a> }
-            else if (IsImage(a) && ImageSrc(a) is string src) { <img class="att-img" src="@src" alt="@System.IO.Path.GetFileName(a)" /> }
-            else if (IsImage(a)) { <span class="muted">@System.IO.Path.GetFileName(a)</span> }
-            else { <button type="button" class="att-file" @onclick="() => OpenFile(a)">@System.IO.Path.GetFileName(a)</button> }
+            <span class="att">
+                @if (IsUrl(a)) { <a class="att-link" href="@a" target="_blank" rel="noopener">@a</a> }
+                else if (IsImage(a) && ImageSrc(a) is string src) { <img class="att-img" src="@src" alt="@System.IO.Path.GetFileName(a)" /> }
+                else if (IsImage(a)) { <span class="muted">@System.IO.Path.GetFileName(a)</span> }
+                else { <button type="button" class="att-file" @onclick="() => OpenFile(a)">@System.IO.Path.GetFileName(a)</button> }
+                @if (remove is not null) { <button type="button" class="ic att-x" aria-label="Remove attachment" data-hint="Remove" @onclick="() => remove(a)">×</button> }
+            </span>
         }
     </text>;
+
+    /// <summary>The Remove button of a note's attachment in its editor: the attachment goes now, as a pasted picture is attached now (the note page does the same).</summary>
+    private Task RemoveAttachment(int id, string entry) => RunAttachment(() => NotesApi.RemoveAttachment(id, entry));
+
+    /// <summary>The Remove button of a picture in the description's editor: its image link leaves the text being edited (saved with the rest). The file stays in the attachments folder.</summary>
+    private void DropImage(string entry) =>
+        editBody = System.Text.RegularExpressions.Regex.Replace(editBody, @"[ \t]*!\[[^\]]*\]\(([^)\s]+)\)[ \t]*(\r?\n)?", m => Uri.UnescapeDataString(m.Groups[1].Value) == entry ? "" : m.Value);
 
     // ── The note editor, in place ──
 
@@ -674,7 +709,7 @@
         <div class="wk-main">
             <div class="wk-line"><span class="wk-label">Description</span></div>
             @* #wi258 n999: the pictures the text embeds show above the box: under it, the box filling the window pushed them out of sight *@
-            @if (ImagesIn(editBody) is { Count: > 0 } pictures) { <div class="wk-atts">@Attachments(pictures)</div> }
+            @if (ImagesIn(editBody) is { Count: > 0 } pictures) { <div class="wk-atts">@Attachments(pictures, DropImage)</div> }
             <textarea @ref="editorBox" class="desc-in" data-paste-img value="@editBody" @oninput="BodyTyped" aria-label="Description" placeholder="Write in markdown. Paste an image to attach it."></textarea>
         </div>
     </div>;
@@ -780,7 +815,15 @@
             string? body = editBody.Replace("\r\n", "\n") != n.Body ? editBody : null;
             string? title = editTitle.Trim() is { Length: > 0 } t && t != n.Title ? t : null;
             bool shown = !leaving && (body is not null || title is not null);
-            if (subtaskDraft == id) { subtaskDraft = null; _ = SaveAsSubtask(id, body, title, shown ? () => ShowNote(n, body, title) : null); return true; }
+            if (subtaskDraft == id)
+            {
+                // never a plain note (#wi215 1.27): with no title the text's first line is the subtask's title; with nothing written the entry goes
+                subtaskDraft = null;
+                if (NotesApi.SubtaskText(n with { Title = title ?? n.Title, Body = body?.Replace("\r\n", "\n") ?? n.Body }) is not string line) { _ = SaveAsSubtask(id, null, null, null); return true; }
+                if (title is null && line != n.Title) (title, shown) = (line, !leaving);
+                _ = SaveAsSubtask(id, body, title, shown ? () => ShowNote(n, body, title) : null);
+                return true;
+            }
             _ = SaveNote(id, body, title, shown ? () => ShowNote(n, body, title) : null);   // the entry shows the saved note now (nothing to show when leaving, or with the checkboxes only); the write follows on the pool
         }
         return true;
@@ -878,9 +921,25 @@
     // ── Menus and links ──
 
     private const string EditChoice = "Edit", UnlinkChoice = "Unlink", ToDecision = "Make it a decision", ToNote = "Make it a note", ToBug = "Make it a bug", ToSubtask = "Make it a subtask", ReportChoice = "Report a bug from this", ResolveChoice = "Mark it resolved", ReopenChoice = "Reopen the bug";
+    private const string PromoteChoice = "Promote to a work item", MoveChoice = "Move to another work item…";   // #wi215 1.32
 
     /// <summary>A note's look and data-kind follow <see cref="NoteFilter"/>: a promoted note is drawn as a subtask whatever its own kind (#wi215 n1003).</summary>
     private string? NoteClass(Note n) => NoteFilter(n) switch { "subtasks" => "wk-subtask", "decisions" => "wk-decision", "bugs" => "wk-bug", _ => null };
+    /// <summary>The subtask a promoted note made: the line that ends in its <c>#nN</c>; null when none does (made before lines named their note).</summary>
+    private Subtask? SubtaskOf(Note n) => promoted.Contains(n.Id) ? item.Subtasks.FirstOrDefault(s => NotesApi.SubtaskReference(s.Text).Note == n.Id) : null;
+
+    /// <summary>Whether a subtask or bug entry is done (ticked, resolved); null for any other entry, and for a subtask whose line is not found (no box to tick).</summary>
+    private bool? StateOf(Note n) => promoted.Contains(n.Id) ? SubtaskOf(n)?.Done : n.IsBug ? n.ResolvedAt is not null : null;
+
+    /// <summary>The tick box of a subtask or bug entry: ticks or reopens the subtask, resolves or reopens the bug; every page reads it again once it is written.</summary>
+    private async Task Tick(Note n, bool done)
+    {
+        int itemId = item.Id;
+        string? number = SubtaskOf(n)?.Number;
+        bool ok = await RunInBackground(() => number is not null ? WorkItemsApi.SetSubtaskDone(itemId, number, done) : NotesApi.SetResolved(n.Id, done), null, $"#wi{itemId} #n{n.Id}");   // no show: every page reads it once written
+        if (ok) await OnChanged.InvokeAsync();
+    }
+
     private string NoteName(Note n) => NoteFilter(n) switch { "subtasks" => "subtask", "decisions" => "decision", "bugs" => "bug", _ => "note" };
     private static string? KindOfChoice(string choice) => choice == ToDecision ? NoteKinds.Decision : choice == ToBug ? NoteKinds.Bug : null;
 
@@ -898,6 +957,8 @@
             if (!n.IsBug) choices.Add(ToBug);
             if (n.IsBug) choices.Add(n.ResolvedAt is null ? ResolveChoice : ReopenChoice);
             if (!promoted.Contains(n.Id)) choices.Add(ToSubtask);
+            if (n.IsBug || promoted.Contains(n.Id)) choices.Add(PromoteChoice);   // #wi215 1.32: a bug or a subtask becomes a work item of its own
+            if (!promoted.Contains(n.Id)) choices.Add(MoveChoice);               // ...and any note but a subtask's moves to another item
             return choices;
         }
         if (OpenSubtaskOf(r) is not null) return [ToNote, ToDecision, ToBug];
@@ -920,6 +981,8 @@
         {
             if (choice == EditChoice) StartEdit(n);
             else if (choice is ResolveChoice or ReopenChoice) await Linked(() => NotesApi.SetResolved(n.Id, choice == ResolveChoice));
+            else if (choice == PromoteChoice) await PromoteEntry(n);
+            else if (choice == MoveChoice) { moveNote = n.Id; OpenPicker(r.At?.Date ?? Today, MovePicker); }
             else if (choice == ToSubtask) await Linked(() => { (bool ok, string why, _) = NotesApi.ConvertToSubtask(n.Id); return (ok, why); }, what: "NotesApi.ConvertToSubtask(");
             else { string? kind = KindOfChoice(choice); await Linked(() => NotesApi.ConvertKind(n.Id, kind)); }
             return;
@@ -1153,4 +1216,39 @@
         try { await Js.InvokeVoidAsync(which == "desc" ? "rtm.stopPasteDescription" : "rtm.stopPasteImages"); }
         catch (Exception e) when (e is JSException or JSDisconnectedException or InvalidOperationException or TaskCanceledException) { }
     }
+
+    // ── #wi215 1.32: an entry leaves the item: a bug or subtask promoted to a work item of its own, a note moved to another ──
+
+    private const string MovePicker = "move";
+    private int? moveNote;   // the note Move to another work item… was picked on: the picker's choice moves it
+
+    /// <summary>The open work items a note can move into: every one but this item (read when the picker is open, not on every render).</summary>
+    private IEnumerable<WorkItem> MoveChoices => ItemsCache.All(includeHidden: false).Where(w => !w.Archived && w.Id != item.Id);
+
+    private async Task MoveNote(WorkItem to)
+    {
+        int id = moveNote ?? 0, itemId = item.Id;
+        moveNote = null;
+        if (id == 0) return;
+        if (!await RunInBackground(() => NotesApi.MoveToWorkItem(id, to.Id), null, $"#wi{itemId} #n{id}")) return;
+        Popups.Toast($"Moved #n{id} to #wi{to.Id}", ToastKind.Success);
+        await OnChanged.InvokeAsync();
+    }
+
+    // the new item's number waits for the id lock other processes share: on the pool (#wi247 1.39)
+    private async Task PromoteEntry(Note n)
+    {
+        (int itemId, string me, int newId) = (item.Id, Workspace.Me, 0);
+        if (!await RunInBackground(() => { (bool ok, string why, newId) = NotesApi.PromoteToWorkItem(n.Id, me); return (ok, why); }, null, $"#wi{itemId} #n{n.Id}", what: "NotesApi.PromoteToWorkItem(")) return;
+        Popups.Toast($"Promoted into #wi{newId}", ToastKind.Success);
+        await OnChanged.InvokeAsync();
+    }
+
+    /// <summary>An event's <c>#n12 -&gt; #wi130</c>, <c>#n12 of #wi123</c> or <c>#n12 from #wi123</c> as "… #n12 to #wi130", the work item a link.</summary>
+    private static RenderFragment Arrow(string text, string word) => @<text>
+        @{
+            string[] p = text.Split(word == "to" ? " -> " : $" {word} ", 2);
+        }
+        @p[0]@if (p.Length > 1) { <text> @word </text>@ItemLink(p[1]) }
+    </text>;
 }

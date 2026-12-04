@@ -4,9 +4,9 @@ using TaskManager.Agents;
 namespace TaskManager.Components.Chat;
 
 /// <summary>
-/// What the chat's column shows (#wi247 C6, plan 2.7), shared by the panel, the prompt strip and the overlay: the live chat or a stored one, the prompts selected, the event types
-/// and the words. With nothing selected every prompt is searched. One per window, kept by its <see cref="ChatSession"/> (<see cref="ChatSession.Finder"/>), so closing the panel keeps
-/// a stored chat shown; the event types are kept per computer by the overlay.
+/// What the chat's column shows of the chat (#wi247 C6, plan 2.7), shared by the panel, the prompt strip and the overlay: the prompts selected, the event types and the words. With nothing
+/// selected every prompt is searched. One per window, kept by its <see cref="ChatSession"/> (<see cref="ChatSession.Finder"/>); the event types are kept per computer by the overlay.
+/// #wi263: a stored chat is no longer a view here: picking one makes it the chat (<see cref="ChatSession.AdoptAsync"/>).
 /// </summary>
 public sealed class PromptFinder
 {
@@ -20,33 +20,20 @@ public sealed class PromptFinder
     public bool Open { get; set; }
     /// <summary>The event types kept on this computer were read (once per window).</summary>
     public bool Primed { get; set; }
-    /// <summary>The stored chat shown instead of the live one, or null.</summary>
-    public StoredChat? Stored { get; private set; }
-    public IReadOnlyList<ChatSession.Turn> StoredTurns { get; private set; } = [];
     /// <summary>The selected prompts, by their place in the chat shown.</summary>
     public HashSet<int> Selected { get; } = [];
     /// <summary>The event types shown; empty: every part.</summary>
     public HashSet<string> Shown { get; } = [];
     public string Words { get; set; } = "";
+    /// <summary>#wi263: the prompts (their <c>n</c>, from 1) the chat index found <see cref="Words"/> in, stemmed, in replies, tool calls and events too; null while none was asked or answered. Shown in union with the in-memory test.</summary>
+    public IReadOnlySet<int>? Hits { get; set; }   // ponytail: n is the prompt's number in its chat file, the turn's place from 1 while the chat is one file
 
     /// <summary>Something changed: the panel draws again.</summary>
     public event Action? Changed;
     public void Raise() => Changed?.Invoke();
 
-    /// <summary>Shows a stored chat. The selection and the words belong to the chat that was shown, so they are cleared; the event types stay (they are kept per computer).</summary>
-    public void Load(StoredChat chat, IReadOnlyList<ChatSession.Turn> turns, Func<IReadOnlyList<ChatSession.Turn>>? reread = null) { Stored = chat; StoredTurns = turns; this.reread = reread; Selected.Clear(); Words = ""; }
-    public void Live() { Stored = null; StoredTurns = []; reread = null; Selected.Clear(); Words = ""; }
-
-    private Func<IReadOnlyList<ChatSession.Turn>>? reread;
-
-    /// <summary>
-    /// The stored chat's turns read again from what this computer knows now (its event lines do not say whether a note is a decision: that is looked up in the notes index, whose snapshot
-    /// may still lack a note written just before the chat was picked). The panel calls it when the board's caches land; the selection and the words stay.
-    /// </summary>
-    public void Reread() { if (Stored is not null && reread is not null) StoredTurns = reread(); }
-
-    /// <summary>The turns of the chat shown: the stored one, else the live ones.</summary>
-    public IReadOnlyList<ChatSession.Turn> Source(IReadOnlyList<ChatSession.Turn> live) => Stored is null ? live : StoredTurns;
+    /// <summary>Another chat is shown: the selection and the words belonged to the one before, so they are cleared; the event types stay (they are kept per computer).</summary>
+    public void Reset() { Selected.Clear(); Words = ""; Hits = null; }
 
     /// <summary>
     /// What the column draws from <paramref name="turns"/>: the selected prompts (all when none is), those whose prompt or replies hold every word, and in each only the parts of the
@@ -74,7 +61,7 @@ public sealed class PromptFinder
             ChatSession.Turn t = turns[i];
             if (Selected.Count > 0 && !Selected.Contains(i)) continue;
             string text = t.Prompt + "\n" + string.Join("\n", t.Parts.OfType<ReplyPart>().Select(r => r.Text));
-            if (!words.All(w => text.Contains(w, StringComparison.CurrentCultureIgnoreCase))) continue;
+            if (Hits?.Contains(i + 1) != true && !words.All(w => text.Contains(w, StringComparison.CurrentCultureIgnoreCase))) continue;   // the index's hits (stemmed, tool and event text too) or the in-memory test
             if (Shown.Count == 0) { shown.Add((i, t)); continue; }
             ChatPart[] parts = [.. t.Parts.Where(p => p is PermissionPart { Waiting: true } || KindOf(p) is { } k && Shown.Contains(k))];   // a question waiting is always shown
             if (parts.Length == 0) continue;

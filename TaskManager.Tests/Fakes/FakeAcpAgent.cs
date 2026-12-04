@@ -38,6 +38,19 @@ public sealed class FakeAcpAgent(string script = "reply") : IAgentLauncher, IAsy
     /// <summary>agentCapabilities.loadSession: whether it answers session/load.</summary>
     public bool LoadSession { get; set; }
 
+    /// <summary>#wi263: sessionCapabilities.resume: whether it answers session/resume (nothing replayed).</summary>
+    public bool Resume { get; set; }
+
+    /// <summary>#wi263: the sessions it still has: session/load and session/resume of any other answer -32002 (resource not found). Starts with <see cref="SessionId"/>; each session/new adds its own.</summary>
+    public HashSet<string> KnownSessions { get; } = [SessionId];
+
+    /// <summary>#wi263: what session/load replays before its answer: (role user or agent, text), as user_message_chunk and agent_message_chunk updates.</summary>
+    public List<(string Role, string Text)> Replay { get; set; } = [];
+
+    private int sessions;                   // session/new calls so far: the first makes fake-session-1, the next fake-session-2 ...
+    private readonly HashSet<string> seen = [];   // sessions a load or resume asked for: session/new never answers one of them (an agent's new session is never an old one's id)
+    private string session = SessionId;     // the session the updates and requests name
+
     /// <summary>The slash commands it offers (available_commands_update after session/new): name and description.</summary>
     public static readonly (string Name, string Description)[] Commands = [("compact", "Compact the conversation"), ("context", "Show the context usage"), ("review", "Review the changes")];
 
@@ -206,7 +219,7 @@ public sealed class FakeAcpAgent(string script = "reply") : IAgentLauncher, IAsy
                             ["agentCapabilities"] = new JsonObject
                             {
                                 ["loadSession"] = LoadSession,
-                                ["sessionCapabilities"] = SystemPrompt ? new JsonObject { ["systemPrompt"] = new JsonObject { ["mode"] = new JsonObject { ["override"] = new JsonObject() } } } : new JsonObject(),
+                                ["sessionCapabilities"] = SessionCapabilities(),
                                 ["promptCapabilities"] = new JsonObject { ["image"] = Image, ["audio"] = false, ["embeddedContext"] = EmbeddedContext },
                                 ["mcpCapabilities"] = new JsonObject { ["http"] = false, ["sse"] = false, ["acp"] = true },   // as the pinned claude-agent-acp advertises acp
                             },
@@ -216,14 +229,25 @@ public sealed class FakeAcpAgent(string script = "reply") : IAgentLauncher, IAsy
                     case "session/new":
                         cwd = m["params"]?["cwd"]?.GetValue<string>() ?? "";
                         acpServerId = (m["params"]?["mcpServers"] as JsonArray ?? []).OfType<JsonObject>().FirstOrDefault(s => (string?)s["type"] == "acp")?["serverId"]?.GetValue<string>();
-                        await Answer(m["id"], new JsonObject { ["sessionId"] = SessionId, ["configOptions"] = Options(model, mode) });
+                        do session = "fake-session-" + ++sessions; while (seen.Contains(session));
+                        KnownSessions.Add(session);
+                        await Answer(m["id"], new JsonObject { ["sessionId"] = session, ["configOptions"] = Options(model, mode) });
                         await SendAsync(Update(new JsonObject
                         {
                             ["sessionUpdate"] = "available_commands_update",
                             ["availableCommands"] = new JsonArray([.. Commands.Select(c => (JsonNode)new JsonObject { ["name"] = c.Name, ["description"] = c.Description })]),
                         }));
                         break;
-                    case "session/load":
+                    case "session/load" or "session/resume":
+                        string wanted = m["params"]?["sessionId"]?.GetValue<string>() ?? "";
+                        seen.Add(wanted);
+                        if (!KnownSessions.Contains(wanted)) { await SendAsync(new JsonObject { ["jsonrpc"] = "2.0", ["id"] = m["id"]?.DeepClone(), ["error"] = new JsonObject { ["code"] = -32002, ["message"] = "Resource not found" } }); break; }
+                        session = wanted;
+                        cwd = m["params"]?["cwd"]?.GetValue<string>() ?? cwd;
+                        acpServerId = (m["params"]?["mcpServers"] as JsonArray ?? []).OfType<JsonObject>().FirstOrDefault(s => (string?)s["type"] == "acp")?["serverId"]?.GetValue<string>() ?? acpServerId;
+                        if (method == "session/load")
+                            foreach ((string role, string text) in Replay)
+                                await SendAsync(Update(Chunk(role == "user" ? "user_message_chunk" : "agent_message_chunk", text)));
                         await Answer(m["id"], new JsonObject { ["configOptions"] = Options(model, mode) });
                         break;
                     case "session/set_config_option":
@@ -303,7 +327,7 @@ public sealed class FakeAcpAgent(string script = "reply") : IAgentLauncher, IAsy
             ["jsonrpc"] = "2.0", ["id"] = id, ["method"] = "session/request_permission",
             ["params"] = new JsonObject
             {
-                ["sessionId"] = SessionId,
+                ["sessionId"] = session,
                 ["toolCall"] = new JsonObject { ["toolCallId"] = toolCallId, ["title"] = "Edit README.md", ["kind"] = PermissionKind },
                 ["options"] = new JsonArray(
                     new JsonObject { ["optionId"] = "allow", ["name"] = "Allow once", ["kind"] = "allow_once" },
@@ -377,17 +401,25 @@ public sealed class FakeAcpAgent(string script = "reply") : IAgentLauncher, IAsy
         JsonObject answer = await CallClientAsync("mcp/message", new JsonObject
         {
             ["serverId"] = serverId, ["requestId"] = "mcp-" + Guid.NewGuid().ToString("N")[..6], ["method"] = method, ["params"] = @params,
-            ["sessionId"] = SessionId, ["toolCallId"] = method == "tools/call" ? toolCallId : null,
+            ["sessionId"] = session, ["toolCallId"] = method == "tools/call" ? toolCallId : null,
         });
         McpAnswers.Enqueue((method, answer));
         return answer;
     }
 
-    private static JsonObject Update(JsonObject update) => new()
+    private JsonObject Update(JsonObject update) => new()
     {
         ["jsonrpc"] = "2.0", ["method"] = "session/update",
-        ["params"] = new JsonObject { ["sessionId"] = SessionId, ["update"] = update },
+        ["params"] = new JsonObject { ["sessionId"] = session, ["update"] = update },
     };
+
+    private JsonObject SessionCapabilities()
+    {
+        JsonObject caps = [];
+        if (SystemPrompt) caps["systemPrompt"] = new JsonObject { ["mode"] = new JsonObject { ["override"] = new JsonObject() } };
+        if (Resume) caps["resume"] = new JsonObject();
+        return caps;
+    }
 
     public async ValueTask DisposeAsync()
     {

@@ -51,8 +51,8 @@
 
     @if (Root is not null)
     {
-        <fieldset class="chat-set-group">
-            <legend>Board tools the agent may use in this project</legend>
+        <fieldset class="chat-set-group" aria-labelledby="chat-set-tools">
+            <h3 id="chat-set-tools">Board tools the agent may use in this project</h3>
             @foreach (string tool in Tools)
             {
                 <label class="chat-set-check">
@@ -62,7 +62,8 @@
             }
         </fieldset>
 
-        <section class="chat-set-group" aria-label="Auto-answer">
+        <section class="chat-set-group" aria-labelledby="chat-set-auto">
+            <h3 id="chat-set-auto">Auto-answer</h3>
             <label class="chat-set-check">
                 <input type="checkbox" class="chat-set-auto" checked="@project.AutoAnswer" disabled="@(ReadOnly || settings.Unsandboxed)" aria-describedby="chat-set-auto-note" @onchange="e => SaveProject(project with { AutoAnswer = (bool)e.Value! })" />
                 <span>Allow file edits and commands without asking inside the sandbox</span>
@@ -71,10 +72,17 @@
         </section>
     }
 
-    <label class="chat-set-row chat-set-group">
+    <section class="chat-set-group" aria-labelledby="chat-set-keep">
+    <h3 id="chat-set-keep">Chats</h3>
+    <label class="chat-set-row">
         <span>Keep chats for</span>
         <span><input type="number" class="chat-set-days" min="1" max="3650" value="@settings.RetentionDays" disabled="@ReadOnly" aria-label="Keep chats for this many days" @onchange="SetRetention" /> days</span>
     </label>
+    <label class="chat-set-row">
+        <span>Context from a stored chat</span>
+        <span><input type="number" class="chat-set-budget" min="500" max="200000" step="500" value="@settings.ContextBudget" disabled="@ReadOnly" aria-label="Tokens of a stored chat sent as context to a new session" @onchange="SetBudget" /> tokens</span>
+    </label>
+    </section>
 </div>
 
 @code {
@@ -144,6 +152,13 @@
             return;
         }
         await Save(settings with { Unsandboxed = on });
+    }
+
+    /// <summary>#wi263: how much of a stored chat goes into a new session that continues it (the agent no longer had the old session, or never ran it).</summary>
+    private async Task SetBudget(ChangeEventArgs e)
+    {
+        if (!int.TryParse(e.Value?.ToString(), out int tokens)) return;
+        await Save(settings with { ContextBudget = Math.Clamp(tokens, 500, 200_000) });
     }
 
     private async Task SetRetention(ChangeEventArgs e)

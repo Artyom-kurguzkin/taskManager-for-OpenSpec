@@ -69,6 +69,44 @@ public sealed class BoardWriter : IDisposable
     /// <summary>#wi254 C6: the board files a git merge left unmerged are merged and staged (MergeResolver), in the writer, not on git's watcher.</summary>
     public const string ResolveMerge = "ResolveMerge";
 
+    /// <summary>#wi263: the chat files taken into the chat index (<see cref="IndexChats"/>).</summary>
+    public const string IndexChatsCommand = "IndexChats";
+
+    private readonly object chatsGate = new();
+    private readonly HashSet<string> chatsChanged = new(StringComparer.Ordinal), chatsRemoved = new(StringComparer.Ordinal), chatsReplaced = new(StringComparer.Ordinal);
+    private bool chatsAll;
+
+    /// <summary>
+    /// Queues the one command that brings the chat index up to date (#wi263), coalesced like a repair: <paramref name="changed"/> chat ids are read from where the last read stopped (a turn ended here, the sync
+    /// brought a file), <paramref name="replaced"/> ones whole again, <paramref name="removed"/> ones lose their rows (the sync deleted them, the prune moved them); with nothing named the chats folder is listed and
+    /// compared with the stamps (the open and each reconcile). Quiet, on the writer's thread, never the window's; the pages are told (<see cref="Caches.LandedIn"/>) when rows changed. Nothing is queued where no
+    /// index or no chat store is kept.
+    /// </summary>
+    public Task<CommandResult> IndexChats(IReadOnlyCollection<string>? changed = null, IReadOnlyCollection<string>? removed = null, IReadOnlyCollection<string>? replaced = null)
+    {
+        if (caches.Chats is not { } store || IndexDb.Of(Root) is null) return Task.FromResult(new CommandResult(true, "", Seq, null));
+        lock (chatsGate)
+        {
+            if (changed is null && removed is null && replaced is null) chatsAll = true;
+            chatsChanged.UnionWith(changed ?? []);
+            chatsRemoved.UnionWith(removed ?? []);
+            chatsReplaced.UnionWith(replaced ?? []);
+        }
+        return Once(IndexChatsCommand, () =>
+        {
+            bool all;
+            string[] ch, rm, rp;
+            lock (chatsGate)
+            {
+                (all, ch, rm, rp) = (chatsAll, [.. chatsChanged], [.. chatsRemoved], [.. chatsReplaced]);
+                chatsAll = false;
+                chatsChanged.Clear(); chatsRemoved.Clear(); chatsReplaced.Clear();
+            }
+            if (IndexDb.Of(Root) is { } db && db.IndexChats(store.Folder(Root), all ? null : ch, rm, rp)) Caches.RaiseLanded();   // the chats list and the panel read again
+            return (true, "");
+        });
+    }
+
     private readonly System.Collections.Concurrent.ConcurrentQueue<(string Name, long Seq, bool Wrote)> history = new();
 
     /// <summary>The last commands that ran, in the order they ran: name, the writer's sequence after it and whether it wrote (a test reads the order; at most 256 are kept).</summary>
@@ -197,6 +235,7 @@ public sealed class BoardWriter : IDisposable
         // again with the same content is not found at all, so it asks nothing)
         Caches.AskAdopt(Root, EditedWithoutEvent(OpenSpecStoreApi.ChangesSince(cursor).Paths));
         if (WriterLock.Refusal(Root) is null) CompleteMoves();   // decision 3: only the holder of the board's writer lock completes a move (another instance may be in the middle of it)
+        if (under is null) _ = IndexChats();   // #wi263: the chats folder listed against the index's stamps, queued behind this command
         return (true, "");
     }
 

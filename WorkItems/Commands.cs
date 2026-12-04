@@ -285,20 +285,22 @@ internal static partial class Commands
             return (changed, reason);
         }
 
-        // Completed = archived. Stamp the number first so the archived copy keeps it.
-        (bool ok, string message) = Update(id, m => { if (item.Status != status) m.Moved = Today(); });
+        // Completed = archived. Stamp the number first so the archived copy keeps it. The due day becomes the completion day, so the calendar shows when it ended
+        // (#wi215 1.28); the start day stays. Only this move does it: an archived item takes no other status, and no later edit touches the dates.
+        string completed = Today();
+        (bool ok, string message) = Update(id, m => { if (item.Status != status) m.Moved = completed; m.Due = completed; });
         if (!ok) return (ok, message);
         if (RefreshDeltas(item.Path) is { Success: false } stale) return stale;   // before the CLI sees them
         // Decision 7 (#wi254 C3): the archive's intent goes in the project's log before the folder moves; one that cannot be written stops it with the folder where it is.
         (bool intended, string notIntended, string? begun) = ProjectLog.MoveBegun("archive", [id], [item.Path], $"archive/{DateTime.Today:yyyy-MM-dd}-{item.Folder}");
         if (!intended) return (false, $"{item.Folder} was not archived: the project's event log could not be written ({notIntended.TrimEnd('.')}).");
-        (bool Success, string Message) archivedResult = Archive(id, item, status);
+        (bool Success, string Message) archivedResult = Archive(id, item, status, completed);
         ProjectLog.MoveEnded(begun, "archive", archivedResult.Success, archivedResult.Message);
         return archivedResult;
     }
 
     /// <summary>The archive's moves, after its intent is in the project's log: a free folder name when today's is taken, then the OpenSpec CLI (with fewer checks when it refuses), then the item's events.</summary>
-    private static (bool Success, string Message) Archive(int id, WorkItem item, string status)
+    private static (bool Success, string Message) Archive(int id, WorkItem item, string status, string due)
     {
         string folder = item.Folder;
         if (Directory.Exists(Path.Combine(OpenSpecStoreApi.OpenSpecRoot!, "changes", "archive", $"{DateTime.Today:yyyy-MM-dd}-{folder}")))
@@ -323,7 +325,8 @@ internal static partial class Commands
         if (archived && OpenSpecStoreApi.OpenSpecRoot is string openspec) OpenSpecStoreApi.MarkOwnChange(Path.Combine(openspec, "specs"));   // and merged the item's deltas into the main specs
         if (archived)   // into the archived folder, where the item lives now
         {
-            BoardEvent? moved = Emit(id, "status", new JsonObject { ["status"] = status, ["moved"] = Today() }, $"{item.Status} -> {status}");
+            // the status event carries the due day: a sync replaying it on another computer sets the same date
+            BoardEvent? moved = Emit(id, "status", new JsonObject { ["status"] = status, ["moved"] = Today(), ["due"] = due }, $"{item.Status} -> {status}");
             if (ArchivedDir(folder) is string dir)   // where the folder went, for a sync that finds it gone
             {
                 OpenSpecStoreApi.MarkOwnChange(dir);   // the CLI made it: its stamps are the app's own, not an outside change (#wi254 C5)

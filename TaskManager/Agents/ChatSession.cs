@@ -30,7 +30,7 @@ public sealed partial class ChatSession(IAgentLauncher launcher, BoardBridge? bo
     /// The chat's id: the <c>chat:&lt;id&gt;</c> of the <c>via</c> its agent's board events carry. With a store, the id of the current chat file once it is made
     /// (a new agent session after the agent died makes a new file, so a new id); before that, and without a store, its own random id.
     /// </summary>
-    public string Id { get => chat?.Id ?? ownId; init => ownId = value; }
+    public string Id { get => chat?.Id ?? adopted?.Summary.Id ?? ownId; init => ownId = value; }
     private readonly string ownId = Guid.NewGuid().ToString("N")[..12];
 
     /// <summary>The board tools this chat's agent may use (null: all). Read at each call; C7's Settings will set it per project.</summary>
@@ -93,7 +93,7 @@ public sealed partial class ChatSession(IAgentLauncher launcher, BoardBridge? bo
     /// </summary>
     public async Task SendAsync(string text, string cwd, IReadOnlyList<PromptAttachment>? attachments = null)
     {
-        if (current is not null || text.Trim().Length == 0) return;
+        if (current is not null || text.Trim().Length == 0 || kind == ChatKind.ReadOnly) return;
         if (!BelongsTo(cwd)) await NewChatAsync();   // a prompt for another project starts that project's chat: never the old project's session
         if (current is not null) return;
         project ??= cwd;
@@ -107,7 +107,7 @@ public sealed partial class ChatSession(IAgentLauncher launcher, BoardBridge? bo
         if (store is not null)
         {   // the prompt is kept as it is sent, before the agent is reached (a sandbox start can take long, and the app could close meanwhile); the rest of the turn is appended
             bool live = connection is not null && Same(sessionCwd, cwd);
-            turnLog = chat ??= store.Start(cwd, AgentLabel, agentVersion, live ? sessionId : null);
+            turnLog = chat ??= store.Start(cwd, AgentLabel, agentVersion, live ? sessionId : null, from: adopted?.Summary.Id);   // #wi263: another computer's chat continued here names it
             currentNo = turnLog.Prompt(text, attachments?.Select(a => a.Reference));
             (turn.Log, turn.No, turn.ChatId) = (turnLog, currentNo, Id);
         }
@@ -118,14 +118,17 @@ public sealed partial class ChatSession(IAgentLauncher launcher, BoardBridge? bo
             if (!Same(project, cwd)) throw new InvalidOperationException(NotSent);   // another project became the active one while this turn connected
             prompted = true;
             turn.Status = null;
+            (ContentBlock Block, (int Turns, int Of) Seeded)? context = ContextFor(turn, cwd, lostSession);   // #wi263: a stored chat whose session the agent no longer has goes as context
+            lostSession = null;
             if (turnLog is not null)
             {   // the session this prompt goes to: the chat file is its record (a new session after the agent died keeps the file its prompt was written to), and its head names it
                 chat ??= turnLog;
-                turnLog.Session(AgentLabel, agentVersion, session);
+                turnLog.Session(AgentLabel, agentVersion, session, context?.Seeded);
             }
             (turn.Log, turn.No, turn.ChatId) = (turnLog, currentNo, Id);
             Raise();
             List<ContentBlock> content = [ContentBlock.FromText(text)];
+            if (context is { } c) content.Insert(0, c.Block);
             foreach (PromptAttachment a in attachments ?? [])
             {
                 (ContentBlock? block, string? why) = BlockOf(a, cwd);
@@ -155,6 +158,7 @@ public sealed partial class ChatSession(IAgentLauncher launcher, BoardBridge? bo
             turnLog = null;
             current = null;
             currentNo = 0;
+            Adopted(turn);
             turnEnded?.TrySetResult();
             Raise();
         }
@@ -191,6 +195,7 @@ public sealed partial class ChatSession(IAgentLauncher launcher, BoardBridge? bo
     {
         project = null;
         chat = null;   // the next prompt starts its own file: never the old project's, even when its agent was still starting
+        (kind, adopted, reread, pendingSession, ContinueLine, lineTurn) = (ChatKind.Live, null, null, null, null, null);
         (AgentLine, AgentFailed, failedCwd) = (null, false, null);
         IAgentConnection? old = connection;
         if (current is not null && turnEnded is { } ended)
@@ -300,9 +305,14 @@ public sealed partial class ChatSession(IAgentLauncher launcher, BoardBridge? bo
             if (Same(openingCwd, cwd)) return await running;
             try { await running; } catch (Exception) { }   // another project's start: let it end, it is closed below
         }
-        if (connection is not null && sessionId is not null)
+        if (connection is not null)
         {
-            if (Same(sessionCwd, cwd)) return (connection, sessionId);
+            if (Same(agentCwd, cwd))
+            {
+                if (sessionId is not null && pendingSession is null) return (connection, sessionId);
+                openingCwd = cwd;   // #wi263: the agent started for the project (ahead, or for an adopted chat): its session is opened, or the stored chat's resumed, on it
+                return await (opening = StartSessionAsync(cwd, progress));
+            }
             await CloseAsync(connection);
         }
         openingCwd = cwd;
@@ -311,6 +321,23 @@ public sealed partial class ChatSession(IAgentLauncher launcher, BoardBridge? bo
 
     /// <summary>Starts the agent, initialize, session/new: the options it answers with are the bar's. A start that fails leaves no process behind.</summary>
     private async Task<(IAgentConnection, string)> StartSessionAsync(string cwd, Action<string> progress, bool again = false)
+    {
+        IAgentConnection agent = connection is not null && Same(agentCwd, cwd) ? connection : await StartAgentAsync(cwd, progress);   // #wi263: the agent started for the project already (ahead, or for an adopted chat)
+        (IAgentConnection, string) opened;
+        try { opened = await OpenSessionAsync(agent, cwd); }
+        catch (Exception) { await AbandonAsync(agent); throw; }
+        if (KnownModel() is not { } model) return opened;
+        Remember(model);
+        if (await SetIdentityAsync(cwd, model) || again) return opened;
+        if (resumed) pendingSession = resumedSession;   // started again below: the stored chat's session is resumed again on the new agent
+        await CloseAsync(agent);   // before the first prompt: started again with the model it runs (it is the saved one now)
+        return await StartSessionAsync(cwd, progress, again: true);
+    }
+
+    private string? agentCwd;   // the project the running agent was started for (its sessions are that project's)
+
+    /// <summary>Starts the agent for <paramref name="cwd"/> and initializes it (no session yet): what it can do is known from here. A start that fails leaves no process behind.</summary>
+    private async Task<IAgentConnection> StartAgentAsync(string cwd, Action<string> progress)
     {
         unsandboxedStart = Settings().Unsandboxed;   // as the launcher reads it now: auto-answer never applies to an agent started on the host
         string? started = KnownModel() ?? Settings().Model;   // #wi217 1.9: its commits are by agent [the chosen model, else the one the chat settings kept]
@@ -321,20 +348,17 @@ public sealed partial class ChatSession(IAgentLauncher launcher, BoardBridge? bo
         agent.Ended += OnEnded;
         agent.RequestPermission = OnPermission;
         connection = agent;
-        (IAgentConnection, string) opened;
-        try { opened = await NewSessionAsync(agent, cwd); }
-        catch (Exception)
-        {
-            agent.Ended -= OnEnded;
-            if (connection == agent) Drop();
-            await agent.DisposeAsync();
-            throw;
-        }
-        if (KnownModel() is not { } model) return opened;
-        Remember(model);
-        if (await SetIdentityAsync(cwd, model) || again) return opened;
-        await CloseAsync(agent);   // before the first prompt: started again with the model it runs (it is the saved one now)
-        return await StartSessionAsync(cwd, progress, again: true);
+        agentCwd = cwd;
+        try { await InitializeAsync(agent, cwd); }
+        catch (Exception) { await AbandonAsync(agent); throw; }
+        return agent;
+    }
+
+    private async Task AbandonAsync(IAgentConnection agent)
+    {
+        agent.Ended -= OnEnded;
+        if (connection == agent) Drop();
+        await agent.DisposeAsync();
     }
 
     private string? identityModel;   // the model the agent's commit identity names (#wi217 1.9/1.10)
@@ -354,11 +378,13 @@ public sealed partial class ChatSession(IAgentLauncher launcher, BoardBridge? bo
     /// <summary>The agent as the chat file names it: the name it sent on initialize, else its configured command's file name (claude-agent-acp), never a bare "agent".</summary>
     private string AgentLabel => agentName is { Length: > 0 } name ? name : Path.GetFileNameWithoutExtension(ChatSettings.Words(Settings().AgentCommand).FirstOrDefault() ?? "") is { Length: > 0 } command ? command : "agent";
 
-    private async Task<(IAgentConnection, string)> NewSessionAsync(IAgentConnection agent, string cwd)
+    /// <summary>initialize, and the board declared for the sessions to come (<see cref="mcpServers"/>).</summary>
+    private async Task InitializeAsync(IAgentConnection agent, string cwd)
     {
         AgentInfo info = await agent.InitializeAsync(CancellationToken.None);
         agentName = (string?)info.Raw["agentInfo"]?["name"];
         agentVersion = (string?)info.Raw["agentInfo"]?["version"];
+        canContinue = info.LoadSession || info.Raw["agentCapabilities"]?["sessionCapabilities"]?["resume"] is JsonObject;
         Accepts = new PromptCapabilities(Flag(info.Raw["agentCapabilities"]?["promptCapabilities"]?["image"]), Flag(info.Raw["agentCapabilities"]?["promptCapabilities"]?["embeddedContext"]));
         List<McpServer> servers = [];
         if (board is { } b && info.Raw["agentCapabilities"]?["mcpCapabilities"]?["acp"] is JsonValue acp && acp.TryGetValue(out bool served) && served)
@@ -374,9 +400,49 @@ public sealed partial class ChatSession(IAgentLauncher launcher, BoardBridge? bo
                 return answer;
             };
         }
-        SessionInfo made = await agent.NewSessionAsync(cwd, servers, CancellationToken.None);
+        mcpServers = servers;
+    }
+
+    private List<McpServer> mcpServers = [];   // the servers declared to the session: declared again on resume and load
+    private string? lostSession;               // #wi263: the stored chat's session the agent no longer had (the first prompt's line says so)
+    private bool? canContinue;                 // #wi263: the agent advertises session/resume or session/load (null before any agent was initialized)
+    private string? resumedSession;            // the stored chat's session the agent resumed or loaded
+
+    /// <summary>
+    /// The session on <paramref name="agent"/>: a stored chat's own, resumed (session/resume) or loaded (session/load, its replay dropped: the file already showed those turns); else the one
+    /// opened ahead for the project, else session/new. A session the agent no longer has (-32002) or cannot resume or load leaves the stored chat to go as context (<see cref="ContextFor"/>).
+    /// </summary>
+    private async Task<(IAgentConnection, string)> OpenSessionAsync(IAgentConnection agent, string cwd)
+    {
+        if (pendingSession is { } wanted)
+        {
+            pendingSession = null;
+            string? ahead = sessionId;
+            sessionId = null;   // a loaded session's replay is nobody's: OnUpdate drops it
+            try
+            {
+                SessionInfo? got = await agent.ResumeSessionAsync(wanted, cwd, mcpServers, CancellationToken.None) ?? await agent.LoadSessionAsync(wanted, cwd, mcpServers, CancellationToken.None);
+                if (got is not null)
+                {
+                    sessionCwd = cwd;
+                    if (got.Raw?["configOptions"] is JsonArray options) SetOptions(options);
+                    resumed = true;
+                    resumedSession = got.SessionId;
+                    sessionId = got.SessionId;
+                    return (agent, sessionId);
+                }
+            }
+            catch (AgentErrorException e)
+            {
+                log.Log(e.Code == AgentErrorException.NotFound ? LogLevel.Information : LogLevel.Warning, "Session {Session} was not resumed ({Code}): {Why}", Short(wanted), e.Code, e.Message);
+                lostSession = wanted;
+            }
+            sessionId = ahead;
+        }
+        if (sessionId is not null && Same(sessionCwd, cwd)) return (agent, sessionId);   // the session opened ahead
+        SessionInfo made = await agent.NewSessionAsync(cwd, mcpServers, CancellationToken.None);
         sessionCwd = cwd;
-        if (made.Raw?["configOptions"] is JsonArray options) SetOptions(options);
+        if (made.Raw?["configOptions"] is JsonArray opts) SetOptions(opts);
         sessionId = made.SessionId;
         return (agent, sessionId);
     }
@@ -583,6 +649,7 @@ public sealed partial class ChatSession(IAgentLauncher launcher, BoardBridge? bo
     {
         IAgentConnection? ended = connection;
         connection = null;
+        agentCwd = null;
         sessionId = null;
         chat = null;
         prompted = false;

@@ -15,7 +15,7 @@ namespace TaskManager.Mcp;
 public sealed record BoardHost(Action? AfterWrite = null, bool DefaultToWorkingDirectory = true);
 
 /// <summary>
-/// The board as nine MCP tools; none of them creates a work item or moves one (#wi248: the owner does). The app (<c>TaskManager/Api</c>) registers them with
+/// The board as ten MCP tools; none of them creates a work item or moves one (#wi248: the owner does). The app (<c>TaskManager/Api</c>) registers them with
 /// <c>services.AddMcpServer().AddBoardTools(host)</c> and adds the HTTP transport; the stdio relay (<c>McpShim</c>) only borrows their definitions.
 /// </summary>
 public static class BoardMcp
@@ -52,12 +52,13 @@ public static class BoardMcp
         - An item that ends undone: board_update `resolution` (cancelled, duplicate of #wiN, superseded by #wiN) hides it (its status stays) and writes a decision note.
         - Linked tests: `suite` is the test class short name, `test` the display name, exactly as the latest results file; unknown names come back as warnings, so run the tests first. A plan is a markdown file you write in the plans folder (openspec/REPO-TASKS.md names it) and link with `plan`. Write #wiN or #nN to link items and notes; commits that mention #wiN link themselves.
         - Attachments: board_get detailed lists each note's and the description's (path, size, type); board_attachment returns one (an image as image content). board_attach stores a file (`content` base64, or `path` on this computer; up to 10 MB) on a `note`, else on the description, which links it.
+        - board_chats: search past chats before asking the owner what was decided in one. `query` finds turns best first, `chat` returns one chat's turns (`from`, `next` to page), `item` lists the chats that touched an item. A read: no agent.
         - Errors say how to fix the call: read them, fix, call again.
 
         Log as you go: the supervisor and every subagent post one short event per step with board_log id=N kind=<kind> text=..., which answers one line. Kinds: started, found, decision (line one what was decided, line two why), tests-red, tests-green (with the Passed line), verified, blocked, done (the final report); leave `kind` out for a plain line. The text may span lines up to 4,000 characters (longer becomes a note). A subagent in a worktree may pass its own path as `repo` or leave it out (both reach the base board, where the others see its entries) and passes its own `agent`. board_note (kind decision for a decision) is for a hand-off worth a note file; links and ticked subtasks are logged for you.
         """;
 
-    /// <summary>Registers the nine board tools and sets the server's name and instructions. <paramref name="host"/>: what the app that serves them tells them (none: a plain library host).</summary>
+    /// <summary>Registers the ten board tools and sets the server's name and instructions. <paramref name="host"/>: what the app that serves them tells them (none: a plain library host).</summary>
     public static IMcpServerBuilder AddBoardTools(this IMcpServerBuilder builder, BoardHost? host = null)
     {
         if (host is not null) builder.Services.AddSingleton(host);

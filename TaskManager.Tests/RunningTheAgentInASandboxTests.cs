@@ -761,6 +761,7 @@ public class RunningTheAgentInASandboxTests : IDisposable
         {
             IAgentConnection agent = await launcher.StartAsync(repo, CancellationToken.None).WaitAsync(Wait);
             sbx.Agent.LoadSession = load;
+            sbx.Agent.KnownSessions.Add("s1");   // #wi263: the fake answers -32002 for a session it does not have
             await agent.InitializeAsync(CancellationToken.None).WaitAsync(Wait);
             if (load) await agent.LoadSessionAsync("s1", repo, [], CancellationToken.None).WaitAsync(Wait);
             else await agent.NewSessionAsync(repo, [], CancellationToken.None).WaitAsync(Wait);

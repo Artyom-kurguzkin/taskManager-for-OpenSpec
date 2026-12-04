@@ -1083,7 +1083,10 @@ public sealed class BoardSyncService : IDisposable
         try
         {
             if (!Directory.Exists(dir) && (File.Exists(Path.Combine(state, "state.json")) || await view.Get("manifest.json") is null)) return;   // as the attachments: no folder and nothing to bring or to guard
-            await Engine(new SyncOptions(dir, state, view, settings.DeviceId(), setup.UtcNow, null, null, WholeFilesOnly: true, SettleWindow: setup.SettleWindow));
+            SyncReport report = await Engine(new SyncOptions(dir, state, view, settings.DeviceId(), setup.UtcNow, null, null, WholeFilesOnly: true, SettleWindow: setup.SettleWindow));
+            static string[] Ids(IEnumerable<string> paths) => [.. paths.Select(Path.GetFileNameWithoutExtension).OfType<string>()];
+            if (report.Downloaded.Count + report.DeletedHere.Count + report.Replaced.Count > 0)   // #wi263: what landed goes into the chat index (a replaced file is read again whole)
+                _ = BoardWriter.For(l.Root).IndexChats(changed: Ids(report.Downloaded), removed: Ids(report.DeletedHere), replaced: Ids(report.Replaced));
         }
         catch (BoardStorageException) { }
     }

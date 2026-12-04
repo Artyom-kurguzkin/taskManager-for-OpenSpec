@@ -35,12 +35,12 @@ public partial class Roadmap : IDisposable
     /// <summary>The menu of a column's group (project root, column key): the board's column actions. Null leaves the group names plain text.</summary>
     [Parameter] public RenderFragment<(string Root, string Column)>? GroupMenu { get; set; }
 
-    /// <summary>The saved resolution (day, week, fortnight, month, year), first day in view and fold of the items column: read when the calendar opens (#wi259).</summary>
+    /// <summary>The saved resolution (day, week, fortnight, month, year), first day in view and fold of the items column (null: never chosen, folded): read when the calendar opens (#wi259).</summary>
     [Parameter] public string? Scale { get; set; }
     [Parameter] public DateOnly? At { get; set; }
-    [Parameter] public bool ItemsShut { get; set; }
-    /// <summary>The resolution, the first day in view or the fold changed: the view options keep them.</summary>
-    [Parameter] public EventCallback<(string Scale, DateOnly At, bool ItemsShut)> OnView { get; set; }
+    [Parameter] public bool? ItemsOpen { get; set; }
+    /// <summary>The resolution, the first day in view or the fold changed: the view options keep them. The fold stays null until the user clicks its control (#n1021).</summary>
+    [Parameter] public EventCallback<(string Scale, DateOnly At, bool? ItemsOpen)> OnView { get; set; }
     /// <summary>A bar was dragged (#wi259): the project's root, the item and its new start and due dates.</summary>
     [Parameter] public EventCallback<(string Root, int Id, DateOnly? Started, DateOnly? Due)> OnDates { get; set; }
 
@@ -50,7 +50,8 @@ public partial class Roadmap : IDisposable
     /// <summary>The day by the app's clock.</summary>
     private DateOnly Today => Ui.Today(Ui.ClockOf(Services));
     private string scale = "day";
-    private bool itemsShut;
+    private bool? itemsOpen;
+    private bool itemsShut => itemsOpen != true;
     private RoadmapWindow? window;
     private RoadmapWindow Window => window!;
     private (DateOnly First, DateOnly Last) seen;   // the days in view, as the script last said
@@ -68,7 +69,7 @@ public partial class Roadmap : IDisposable
         groups = null;
         if (window is not null) return;   // the saved spot is read once, when the calendar opens; after that the calendar keeps its own
         scale = RoadmapModel.ScaleOf(Scale);
-        itemsShut = ItemsShut;
+        itemsOpen = ItemsOpen;
         Place(At ?? RoadmapModel.Lead(Today, scale));
     }
 
@@ -128,13 +129,20 @@ public partial class Roadmap : IDisposable
         await OnDates.InvokeAsync((root, id, to.Started, to.Due));
     }
 
-    private Task Saved() => OnView.InvokeAsync((scale, seen.First, itemsShut));
+    private Task Saved() => OnView.InvokeAsync((scale, seen.First, itemsOpen));
 
-    private async Task Zoom(string key)
+    /// <summary>
+    /// The script (#n1022): Ctrl+wheel over the timeline, <paramref name="dir"/> above 0 for finer (wheel up: year, month, fortnight, week, day), below for coarser. <paramref name="day"/> is the day under the pointer
+    /// (from the window's start) and <paramref name="offset"/> its pixels from the timeline's left edge: the view is placed so that day stays under the pointer at the new resolution.
+    /// </summary>
+    [JSInvokable]
+    public async Task WheelScale(int dir, int day, double offset)
     {
-        if (key == scale) return;
-        scale = key;
-        Place(seen.First);
+        int i = RoadmapModel.Scales.ToList().FindIndex(s => s.Key == scale) - Math.Sign(dir);
+        if (i < 0 || i >= RoadmapModel.Scales.Count) return;
+        DateOnly under = Window.Start.AddDays(day);
+        scale = RoadmapModel.Scales[i].Key;
+        Place(under.AddDays(-(int)(offset / RoadmapModel.PxPerDay(scale))));
         StateHasChanged();
         await Saved();
     }
@@ -147,7 +155,7 @@ public partial class Roadmap : IDisposable
 
     private async Task Fold()
     {
-        itemsShut = !itemsShut;
+        itemsOpen = itemsShut;
         StateHasChanged();
         await Saved();
     }

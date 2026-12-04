@@ -1,0 +1,29 @@
+@* #wi255 n1008: a long block of the chat (a tool's output, a diff, a long code block of a reply) folded to its first lines, with Show all to unfold it in place and Collapse to
+   fold it again. Nothing in the chat scrolls on its own: the block is as tall as the lines it shows. A short block shows whole, with no toggle. The toggle's click, double-click
+   and keys stay on it, so they never open the entry's menu. *@
+<div class="fold @(Long && !open ? "folded" : null)" aria-label="@Label">
+    <pre class="@Class">@(Long && !open ? string.Join("\n", Body.Split('\n').Take(Shown)) : Text)</pre>
+    @if (Long)
+    {
+        <button type="button" class="fold-toggle" aria-expanded="@(open ? "true" : "false")" @onclick="() => open = !open" @onclick:stopPropagation
+                @ondblclick:stopPropagation @onkeydown:stopPropagation>@(open ? "Collapse" : $"Show all {LineCount(Text)} lines")</button>
+    }
+</div>
+
+@code {
+    /// <summary>The lines a folded block shows.</summary>
+    public const int Shown = 6;
+
+    [Parameter, EditorRequired] public string Text { get; set; } = "";
+    /// <summary>The classes of the block's pre (tool-out, mono...).</summary>
+    [Parameter] public string? Class { get; set; }
+    /// <summary>What the block is, for a screen reader (Output).</summary>
+    [Parameter] public string? Label { get; set; }
+
+    private bool open;
+    private string Body => Text.TrimEnd('\r', '\n');
+    private bool Long => LineCount(Text) > Shown;
+
+    /// <summary>The lines of a block, a last line break aside.</summary>
+    public static int LineCount(string text) => text.TrimEnd('\r', '\n').Split('\n').Length;
+}

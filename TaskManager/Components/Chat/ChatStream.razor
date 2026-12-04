@@ -1,5 +1,5 @@
 @using TaskManager.Agents
-@* The chat's column (#wi247 C4): each turn as the owner's prompt and then its parts in the order they happened, one ChatBubble each. A turn that failed says why, with Try again;
+@* The chat's column (#wi247 C4): each turn as the owner's prompt and then its parts in the order they happened, one ChatBubble each, entries apart by a straight line (#wi255 n1010). A turn that failed says why, with Try again;
    the running turn's last line says what it is doing (the sandbox starting, or "Working…"). A log region: a screen reader hears what is added. It draws only what it is given,
    so a stored chat (C6) can be shown the same way. *@
 <div class="chat-turns" role="log" aria-label="Chat with the agent" aria-live="polite" aria-relevant="additions">
@@ -10,12 +10,14 @@
     @foreach (ChatSession.Turn turn in Turns)
     {
         <div class="chat-turn">
-            <div class="chat-prompt">@turn.Prompt</div>
-            <time class="chat-when" datetime="@turn.At.ToString("s", System.Globalization.CultureInfo.InvariantCulture)">@PromptFinder.When(turn.At)</time>   @* #wi255 n991: its day and time *@
-            @if (turn.Attachments.Count > 0)
-            {
-                <div class="chat-prompt-att">attached: @string.Join(", ", turn.Attachments.Select(a => a.Name))</div>
-            }
+            <div class="chat-entry prompt">   @* #wi255 n1010: the owner's prompt is an entry like the others, tagged prompt *@
+                <div class="bubble-kind"><time class="chat-when" datetime="@turn.At.ToString("s", System.Globalization.CultureInfo.InvariantCulture)">@PromptFinder.When(turn.At)</time><span class="kind-tag">prompt</span></div>   @* #wi255 n991: its day and time *@
+                <div class="chat-prompt">@turn.Prompt</div>
+                @if (turn.Attachments.Count > 0)
+                {
+                    <div class="chat-prompt-att">attached: @string.Join(", ", turn.Attachments.Select(a => a.Name))</div>
+                }
+            </div>
             @foreach (ChatPart part in turn.Parts)
             {
                 <ChatBubble Part="part" Root="@Root" OnAnswer="OnAnswer" Live="Live" />

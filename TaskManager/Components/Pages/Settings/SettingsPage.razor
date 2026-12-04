@@ -10,7 +10,7 @@
 @{
     string? tabRepo = TabRepo();   // the open project whose tab is chosen, or null: General
 }
-<div class="sheet settings" data-sk="soft">
+<div class="sheet settings" data-sk="soft" data-outline>
     <h2>Settings</h2>
     <div class="settings-tabs"><Seg Name="settings-tab" Options="Tabs" Value="@(tabRepo ?? "general")" ValueChanged="ChooseTab" CtrlTab /></div>
 
@@ -19,6 +19,8 @@
         <div class="settings-panel" data-setting="general">
             <h3>General</h3>
             <p class="muted set-help">What applies to this computer and to every project. Each project has a tab of its own.</p>
+            @* #wi257 1.2: a few groups, each under a heading with an id: the side menu lists them and a click scrolls to one (Groups, below) *@
+            <h4 id="set-you">You & appearance</h4>
             <table class="set-table">
                 <tbody>
                     <tr>
@@ -43,6 +45,12 @@
                             <p class="muted set-note">Press F to show a letter on every clickable element, then type it. Shift + the letter selects.</p>
                         </td>
                     </tr>
+                </tbody>
+                <ShortcutsSection />
+            </table>
+            <h4 id="set-repos">Editor & repositories</h4>
+            <table class="set-table">
+                <tbody>
                     <tr>
                         <th scope="row">External editor</th>
                         <td>
@@ -63,6 +71,24 @@
                             @if (error is not null) { <p class="warning">@error</p> }
                         </td>
                     </tr>
+                    <tr data-setting="rebuild-index">
+                        <th scope="row">Rebuild index</th>
+                        <td>
+                            @foreach (string project in Workspace.Projects)
+                            {
+                                <div class="set-loc">
+                                    <span class="set-path" data-hint="@project">@ProjectName(project)</span>
+                                    <button class="btn rebuild-index" data-sk data-index-of="@ProjectName(project)" @onclick="() => RebuildIndex(project)">Rebuild index</button>
+                                </div>
+                            }
+                            <p class="muted set-note">The app keeps what it read of each project on this computer, so the next start shows the board at once and only reads what changed since. If the board ever looks out of date after a start, rebuild: every file is read again.</p>
+                        </td>
+                    </tr>
+                </tbody>
+            </table>
+            <h4 id="set-files">Files & logs</h4>
+            <table class="set-table">
+                <tbody>
                     <tr data-setting="user-settings">
                         <th scope="row">User settings</th>
                         <td>
@@ -94,19 +120,11 @@
                             @if (logsNote is { } logsSaid) { <p class="@(logsOk ? "muted set-note logs-note" : "warning logs-note")">@logsSaid</p> }
                         </td>
                     </tr>
-                    <tr data-setting="rebuild-index">
-                        <th scope="row">Rebuild index</th>
-                        <td>
-                            @foreach (string project in Workspace.Projects)
-                            {
-                                <div class="set-loc">
-                                    <span class="set-path" data-hint="@project">@ProjectName(project)</span>
-                                    <button class="btn rebuild-index" data-sk data-index-of="@ProjectName(project)" @onclick="() => RebuildIndex(project)">Rebuild index</button>
-                                </div>
-                            }
-                            <p class="muted set-note">The app keeps what it read of each project on this computer, so the next start shows the board at once and only reads what changed since. If the board ever looks out of date after a start, rebuild: every file is read again.</p>
-                        </td>
-                    </tr>
+                </tbody>
+            </table>
+            <h4 id="set-agents">Agents & updates</h4>
+            <table class="set-table">
+                <tbody>
                     <tr class="mcp">
                         <th scope="row">Agents over MCP</th>
                         <td>
@@ -148,6 +166,7 @@
         <div class="settings-panel" data-project="@project">
             <h3>@project</h3>
             <p class="muted set-help">Folders are written relative to the repository and saved with the project. Images stay out of git and sync with the board storage; plans stay in git.</p>
+            <h4 id="set-folders">Folders</h4>
             <table class="set-table">
                 <tbody>
                     <tr>
@@ -181,9 +200,11 @@
                         </tr>
                     }
                 </tbody>
-                <BoardStorageSection Root="@repo" />
-                <StatusesSection Root="@repo" />
             </table>
+            <h4 id="set-storage">Storage & sync</h4>
+            <table class="set-table"><BoardStorageSection Root="@repo" /></table>
+            <h4 id="set-statuses">Statuses</h4>
+            <table class="set-table"><StatusesSection Root="@repo" /></table>
         </div>
     }
 </div>
@@ -193,6 +214,7 @@
     [Inject] private Workspace Workspace { get; set; } = default!;
     [Inject] private NavigationManager Nav { get; set; } = default!;
     [Inject] private UiService Popups { get; set; } = default!;
+    [CascadingParameter] public Pane? Pane { get; set; }
     /// <summary>Native folder dialog, registered by the desktop host (absent in tests).</summary>
     [Inject] private IServiceProvider Services { get; set; } = default!;
     private FolderPicker? Picker => Services.GetService(typeof(FolderPicker)) as FolderPicker;
@@ -212,9 +234,17 @@
 
     private void UpdatesChanged() => _ = InvokeAsync(StateHasChanged);   // the check runs on the pool
 
+    /// <summary>#wi257 1.2: the page's groups go to the side menu as its outline (the Settings button has no point here); a click scrolls to the heading (rtm.jumpToHeading).</summary>
+    protected override void OnAfterRender(bool firstRender) => Popups.SetOutline(this, Pane, Groups());
+
+    private IReadOnlyList<OutlineEntry> Groups() => TabRepo() is null
+        ? [new(4, "You & appearance", "set-you"), new(4, "Editor & repositories", "set-repos"), new(4, "Files & logs", "set-files"), new(4, "Agents & updates", "set-agents")]
+        : [new(4, "Folders", "set-folders"), new(4, "Storage & sync", "set-storage"), new(4, "Statuses", "set-statuses")];
+
     public void Dispose()
     {
         if (Updates is { } updates) updates.Changed -= UpdatesChanged;
+        Popups.ClearOutline(this);
     }
 
 

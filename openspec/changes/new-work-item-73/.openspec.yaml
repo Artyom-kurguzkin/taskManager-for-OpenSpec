@@ -1,0 +1,14 @@
+schema: spec-driven
+skip_specs: true
+created: 2026-12-05
+x-rtm:
+  id: 267
+  title: I can't open two different browser views in panes
+  status: Planning
+  priority: high
+  contributors: [Artyom-kurguzkin]
+  features: [general-ux]
+  label: bug
+  started: 2026-12-05
+  due: 2026-12-12
+  moved: 2026-12-05

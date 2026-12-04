@@ -10,6 +10,7 @@ x-rtm:
   started: 2026-12-04
   due: 2026-12-07
   moved: 2026-12-04
-  tests: [{suite: OpeningPanesTests, test: 'After swapping two panes and closing the first, Back in the remaining pane shows the board and a new browser view opens on the board', note: 1007}, {suite: SelectingARangeWithShiftTests, test: Dragging a bar's edge moves its start or due date}, {suite: SelectingARangeWithShiftTests, test: Dragging a bar's middle moves both dates}, {suite: SelectingARangeWithShiftTests, test: Esc cancels a drag}, {suite: SelectingARangeWithShiftTests, test: A click on a bar still selects it}, {suite: SelectingARangeWithShiftTests, test: Bars in the board's groups}, {suite: SelectingARangeWithShiftTests, test: Scrolling past the edge}, {suite: SelectingARangeWithShiftTests, test: Resolution and fold kept}, {suite: SelectingARangeWithShiftTests, test: Next month and back}]
-  agentBy: Claude wi259a
-  agentAt: 2026-12-04T22:15:11
+  commits: [33f0eb3]
+  tests: [{suite: OpeningPanesTests, test: 'After swapping two panes and closing the first, Back in the remaining pane shows the board and a new browser view opens on the board', note: 1007}, {suite: SelectingARangeWithShiftTests, test: Dragging a bar's edge moves its start or due date}, {suite: SelectingARangeWithShiftTests, test: Dragging a bar's middle moves both dates}, {suite: SelectingARangeWithShiftTests, test: Esc cancels a drag}, {suite: SelectingARangeWithShiftTests, test: A click on a bar still selects it}, {suite: SelectingARangeWithShiftTests, test: Bars in the board's groups}, {suite: SelectingARangeWithShiftTests, test: Scrolling past the edge}, {suite: SelectingARangeWithShiftTests, test: Resolution and fold kept}, {suite: SelectingARangeWithShiftTests, test: Next month and back}, {suite: SelectingARangeWithShiftTests, test: The items column starts folded and its fold control sits on the ITEMS row}, {suite: SelectingARangeWithShiftTests, test: Ctrl+wheel keeps the day under the pointer in place, note: 1022}]
+  agentBy: Claude wi259d
+  agentAt: 2026-12-05T08:10:43

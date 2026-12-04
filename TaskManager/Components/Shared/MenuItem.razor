@@ -13,6 +13,8 @@
     [Parameter] public string Look { get; set; } = "menu-item";
     [Parameter] public string Role { get; set; } = "menuitem";
     [Parameter] public bool Disabled { get; set; }
+    /// <summary>Its place in the list's keyboard order; items of equal Order keep the order they were made in. An item that is made anew on a redraw (the tray's model button when it turns enabled) names its place here, else it would move to the end.</summary>
+    [Parameter] public int Order { get; set; }
     [Parameter] public RenderFragment? ChildContent { get; set; }
     [Parameter(CaptureUnmatchedValues = true)] public Dictionary<string, object>? Attributes { get; set; }
 

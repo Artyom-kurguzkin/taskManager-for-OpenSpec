@@ -58,6 +58,8 @@ internal sealed class CacheState
     public TimeSpan SearchDebounce = TimeSpan.FromMilliseconds(150);
     /// <summary>The last search asked per repository (<see cref="ItemsCache.Search"/>'s debounce).</summary>
     public readonly System.Collections.Concurrent.ConcurrentDictionary<string, long> SearchTickets = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>The app's chat store (#wi263): where the board writer's IndexChats finds a repository's chats folder. Set by the store when it is made; null where no chats are kept.</summary>
+    public TaskManager.Agents.ChatStore? Chats;   // ponytail: one store per state; two stores of one state (two computers in one test) share the last one's folders, which only matters with an index kept
 }
 
 /// <summary>All caching of the app lives in this folder: one static class per kind of data, each remembering the module versions it was read at.</summary>

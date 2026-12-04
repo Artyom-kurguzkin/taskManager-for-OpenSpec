@@ -1,0 +1,13 @@
+schema: spec-driven
+skip_specs: true
+created: 2026-12-05
+x-rtm:
+  id: 268
+  title: Collapse collumn in board view
+  status: Planning
+  contributors: [Artyom-kurguzkin]
+  features: [general-ux]
+  label: enhancement
+  started: 2026-12-05
+  due: 2026-12-14
+  moved: 2026-12-05

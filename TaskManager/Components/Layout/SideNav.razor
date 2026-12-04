@@ -93,7 +93,7 @@
             </Items>
         </Menu>
         @if (!OnSettingsPage) {
-            <button class="nav-btn nav-new" aria-label="New work item" data-hint="New work item (Ctrl+N)" data-ctrl-n="item" @onclick="NewItem">@Ui.Icon("plus")<span class="nav-l">New work item</span></button> }
+            <button class="nav-btn nav-new" aria-label="New work item" data-hint="@($"New work item ({Settings.Chord("new-entry")})")" data-ctrl-n="item" @onclick="NewItem">@Ui.Icon("plus")<span class="nav-l">New work item</span></button> }
         }
         @if (!expanded)
         {
@@ -155,7 +155,17 @@
                 }
             </div>
         }
-        @if (expanded && Popups.Outline is { Count: > 0 } outline && !Settings.MenuSectionOnRight("outline"))
+        @if (expanded && OnSettingsPage && Popups.Outline is { Count: > 0 } sections)
+        {
+            @* #wi257 1.2: on the settings pages the Settings button is pointless; the menu lists the open page's groups instead (its outline, with no fold and no drag), a click scrolls to one *@
+            <div class="nav-view nav-outline nav-settings-outline" role="navigation" aria-label="@(OnSettings ? "Settings" : "Chat settings")">
+                <div class="nav-h"><span>@(OnSettings ? "Settings" : "Chat settings")</span></div>
+                <div class="nav-acts">
+                    @foreach (OutlineEntry h in sections) { <button type="button" class="nav-out" data-id="@h.Id" data-hint="@h.Text" @onclick="() => JumpToHeading(h)">@h.Text</button> }
+                </div>
+            </div>
+        }
+        else if (expanded && Popups.Outline is { Count: > 0 } outline && !OutlineOnRight)
         {
             @OutlineSection(outline)
         }
@@ -174,7 +184,7 @@
         }
     }
     <span class="spacer"></span>
-    <button class="nav-btn @(OnSettings ? "is-sel" : "")" aria-label="Settings" data-hint="Settings" @onclick='() => Nav.NavigateTo("settings")'>@Ui.Icon("gear")<span class="nav-l">Settings</span></button>
+    @if (!OnSettingsPage) { <button class="nav-btn" aria-label="Settings" data-hint="Settings" @onclick='() => Nav.NavigateTo("settings")'>@Ui.Icon("gear")<span class="nav-l">Settings</span></button> }
 </nav>
 
 @code {
@@ -201,7 +211,9 @@
     internal static readonly string[] BoardSections = ["organise", "filters", "hidden"];
     private bool dragging => Popups.DraggedSection is not null;
     private bool RightDays => Settings.MenuSectionOnRight("days") && Popups.WorklogOpen is not null && Popups.WorklogDays.Count > 0;
-    private bool RightOutline => Settings.MenuSectionOnRight("outline") && Popups.Outline.Count > 0;
+    private bool RightOutline => OutlineOnRight && Popups.Outline.Count > 0;
+    /// <summary>The Outline section is on the right menu; on the settings pages the outline is the left menu's own block (#wi257 1.2), wherever the section was dragged.</summary>
+    private bool OutlineOnRight => !OnSettingsPage && Settings.MenuSectionOnRight("outline");
     private bool RightBoard => OnBoard && !examining && BoardSections.Any(Settings.MenuSectionOnRight);
     /// <summary>The right menu shows a section now (a section's side is saved; it shows where its content is: Days on a work item, the board's on the board).</summary>
     private bool RightChat => TrackedChat is not null && ChatSecs.Any(Settings.MenuSectionOnRight);
@@ -289,15 +301,15 @@
     /// <summary>Expanded, the collapse icon has no row of its own: it ends the projects row, or the Worklog header while a work item fills the window (no projects row then).</summary>
     private bool ToggleInRow => expanded && Workspace.Root is not null && (!ItemFillsWindow || Popups.WorklogOpen is not null || Popups.ItemMeta is not null);
     private RenderFragment Toggle(bool inRow) =>
-        @<button class="@(inRow ? "ic nav-toggle" : "nav-btn nav-toggle")" aria-label="Menu" aria-expanded="@(expanded ? "true" : "false")" data-hint="@(expanded ? "Collapse menu (Ctrl+Shift+<)" : "Expand menu (Ctrl+Shift+<)")"
+        @<button class="@(inRow ? "ic nav-toggle" : "nav-btn nav-toggle")" aria-label="Menu" aria-expanded="@(expanded ? "true" : "false")" data-hint="@($"{(expanded ? "Collapse" : "Expand")} menu ({Settings.Chord("toggle-menu")})")"
                  @onclick="ToggleMenu">@Ui.Icon("menu")</button>;
 
     /// <summary>The menu of what an entry can be: a labelled button in the expanded Worklog block, a plus icon on the collapsed rail; one list of items for both. Ctrl+N presses it (data-ctrl-n, app.js; #wi215).</summary>
     private RenderFragment AddEntryMenu(WorklogActions worklog, bool icon) =>
         @<Menu Label="Add entry" Class="nav-add-menu">
             <Activator>
-                @if (icon) { <button type="button" class="nav-btn nav-new nav-add-icon" aria-label="Add entry" data-hint="Add entry (Ctrl+N)" data-ctrl-n="entry" aria-haspopup="menu">@Ui.Icon("plus")</button> }
-                else { <button type="button" class="nav-btn nav-new nav-add" data-hint="Add entry (Ctrl+N)" data-ctrl-n="entry" aria-haspopup="menu">@Ui.Icon("plus") Add entry</button> }
+                @if (icon) { <button type="button" class="nav-btn nav-new nav-add-icon" aria-label="Add entry" data-hint="@($"Add entry ({Settings.Chord("new-entry")})")" data-ctrl-n="entry" aria-haspopup="menu">@Ui.Icon("plus")</button> }
+                else { <button type="button" class="nav-btn nav-new nav-add" data-hint="@($"Add entry ({Settings.Chord("new-entry")})")" data-ctrl-n="entry" aria-haspopup="menu">@Ui.Icon("plus") Add entry</button> }
             </Activator>
             <Items>
                 <MenuItem OnClick="worklog.AddNote">Note</MenuItem>
@@ -392,7 +404,7 @@
         bool Right, string RightSections, string? Dragged, bool HasDays, bool? RightMenuShown, int? TrackedChat, string ChatSecsOpen);
 
     /// <summary>The Outline block's headings, as text; empty when the menu is a rail, the section is folded or the text has too few headings (the page script then marks none).</summary>
-    private string OutlineKey => (Right || expanded) && outlineOpen && Settings.MenuSectionOnRight("outline") == Right ? string.Join('|', Popups.Outline.Select(h => $"{h.Level}:{h.Id}:{h.Text}")) : "";
+    private string OutlineKey => (Right || expanded) && (outlineOpen || OnSettingsPage) && OutlineOnRight == Right ? string.Join('|', Popups.Outline.Select(h => $"{h.Level}:{h.Id}:{h.Text}")) : "";
 
     private NavKey MakeKey()
     {
@@ -451,7 +463,7 @@
     /// <summary>The page script marks the heading in view while the Outline is shown; told again whenever the list or the pane changes, and to stop when the block goes.</summary>
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        if (Settings.MenuSectionOnRight("outline") != Right) { watching = ""; return; }   // the other menu holds the Outline: it marks the heading in view
+        if (OutlineOnRight != Right) { watching = ""; return; }   // the other menu holds the Outline: it marks the heading in view
         string now = OutlineKey is { Length: > 0 } k ? PaneNumber + "/" + k : "";
         if (now == watching) return;
         watching = now;

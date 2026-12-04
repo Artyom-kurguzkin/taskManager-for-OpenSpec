@@ -3,9 +3,11 @@
 @* The prompt strip (#wi247 C6, plan 2.7): a thin column at the right edge of the chat's column, one dot per owner prompt at its place in the column (chat.js measures it; until then by
    its order). A dot is a button named by its prompt: hovering or focusing it shows its time and the prompt's head in the window bar (data-hint), a click (or Enter) scrolls the column to it.
    A dot whose turn waits for a permission or failed has a mark, said in its name too. A click anywhere else on the strip opens the prompts browser over the chat (#wi255 n1001:
-   no button for it, no double-click); open already, it stays. *@
+   no button for it, no double-click); open already, it stays. The column's own scrollbar is hidden (#wi255 n1018): the strip carries a thin muted thumb behind the dots, placed by
+   chat.js from the column's scroll position, so the scroller is part of the dots' navigator rather than a bar of its own. *@
 <div class="prompt-strip" @ref="strip" @onclick="Open" data-chat-strip data-hint="Click to browse the prompts">
     <div class="strip-track">
+        <div class="strip-thumb" aria-hidden="true"></div>
         @for (int i = 0; i < Turns.Count; i++)
         {
             int at = i;

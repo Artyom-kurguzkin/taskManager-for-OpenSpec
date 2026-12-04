@@ -36,7 +36,8 @@
         if (active == item) active = null;
     }
 
-    private IEnumerable<MenuItem> Enabled => items.Where(i => !i.Disabled);
+    /// <summary>The enabled items in keyboard order: by Order, then as they were made (OrderBy is stable).</summary>
+    private IEnumerable<MenuItem> Enabled => items.Where(i => !i.Disabled).OrderBy(i => i.Order);
 
     private MenuItem? Current => active is { Disabled: false } a && items.Contains(a) ? a : Enabled.FirstOrDefault(i => i.IsCur) ?? Enabled.FirstOrDefault();
 

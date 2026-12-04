@@ -4,11 +4,13 @@
 @inject UiService Popups
 @inject IJSRuntime Js
 @inject IServiceProvider Services
-@* One part of a turn as a bubble (#wi247 C4, plan 2.2). Its kind is said in words on its first line, the colour only repeats it: board events blue (made an item), yellow (a note),
-   red (a decision) or grey (any other board change); tool calls and permissions purple; the plan neutral; a reply is plain text. A double-click (or Enter, Space) on an event opens its
-   menu, "Open within work item's feed"; on a reply or a tool call, "Turn into note", "Turn into decision" (C7, plan 2.4: on the active pane's item, else the examined one, else the chat's
-   last-touched one, else the item picker asks), "New chat from this" (#wi255 n990: a new chat, the entry's text in its message box) and "Copy". A plain click opens nothing (#wi255 n988),
-   so a click or a drag selects text. A reply made into a note shows "→ #nN". Every bubble says its day and time (#wi255 n991); a tool call shows its command and output as code. *@
+@* One part of a turn as an entry of the chat (#wi247 C4, plan 2.2; #wi255 n1010: no bubbles, entries apart by a straight line as the feed's, plain text on the pane). Its kind is
+   named by a small tag filled with the kind's colour, repeated by a solid mark on its left: board events blue (made an item), yellow (a note), red (a decision) or grey (any other
+   board change); tool calls and permissions purple; the plan neutral; a reply mint. A double-click (or Enter, Space) on an event opens its menu, "Open within work item's feed"; on a
+   reply or a tool call, "Turn into note", "Turn into decision" (C7, plan 2.4: on the active pane's item, else the examined one, else the chat's last-touched one, else the item picker
+   asks), "New chat from this" (#wi255 n990: a new chat, the entry's text in its message box) and "Copy". A plain click opens nothing (#wi255 n988), so a click or a drag selects text.
+   A reply made into a note shows "→ #nN". Every entry says its day and time (#wi255 n991); a tool call shows its command and output as code. Nothing in it scrolls (#wi255 n1008):
+   a tool's output, a diff and a long code block of a reply are folded to their first lines (ChatFold), Show all unfolds them in place. *@
 @switch (Part)
 {
     case ReplyPart reply:
@@ -17,7 +19,14 @@
             {
                 <Menu @ref="menu" Label="Reply" Class="bubble-menu" DoubleClick>
                     <Activator>
-                        <div class="bubble reply desc" tabindex="0" aria-haspopup="menu" data-reply="@reply.Index" @onkeydown="Key">@When(reply)@Ui.Markdown(reply.Text, Root)</div>
+                        <div class="bubble chat-entry reply desc" tabindex="0" aria-haspopup="menu" data-reply="@reply.Index" @onkeydown="Key">
+                            <div class="bubble-kind">@When(reply)<span class="kind-tag">reply</span></div>
+                            @foreach ((string text, bool code) in Segments(reply.Text))
+                            {
+                                if (code) { <ChatFold Text="@text" Class="mono reply-code" /> }
+                                else { @Ui.Markdown(text, Root) }
+                            }
+                        </div>
                     </Activator>
                     <Items>@EntryItems(reply, reply.Text)</Items>
                 </Menu>
@@ -35,8 +44,8 @@
     case EventPart ev:
         <Menu @ref="menu" Label="@($"Event on #wi{ev.Item}")" Class="bubble-menu" DoubleClick>
             <Activator>
-                <div class="bubble ev ev-@ev.Bubble @(ev.NotSynced ? "not-synced" : null)" tabindex="0" aria-haspopup="menu" data-event="@ev.EventId" @onkeydown="Key">
-                    <div class="bubble-kind">@When(ev)event: @EventLabel(ev)@(ev.NotSynced ? " (not on this computer yet)" : null)</div>
+                <div class="bubble chat-entry ev ev-@ev.Bubble @(ev.NotSynced ? "not-synced" : null)" tabindex="0" aria-haspopup="menu" data-event="@ev.EventId" @onkeydown="Key">
+                    <div class="bubble-kind">@When(ev)<span class="kind-tag">event</span> @EventLabel(ev)@(ev.NotSynced ? " (not on this computer yet)" : null)</div>
                     <div class="bubble-text">@(ev.Note is int note ? SayOfNote(ev.Say, note) : ev.Bubble == EventPart.Created ? ev.Say : $"{ev.Kind.Replace('-', ' ')}: {ev.Say.Replace(" -> ", " → ")}")</div>
                 </div>
             </Activator>
@@ -48,12 +57,12 @@
     case ToolPart tool:
         <Menu @ref="menu" Label="Tool call" Class="bubble-menu" DoubleClick>
             <Activator>
-                <div class="bubble tool" tabindex="0" aria-haspopup="menu" aria-label="@($"Tool call: {ToolName(tool)}, {tool.Title ?? "no command"}, {tool.Status ?? "pending"}")" @onkeydown="Key">
-                    <div class="bubble-kind">@When(tool)tool: @ToolName(tool) <span class="tool-status">@(tool.Status ?? "pending")</span></div>
+                <div class="bubble chat-entry tool" tabindex="0" aria-haspopup="menu" aria-label="@($"Tool call: {ToolName(tool)}, {tool.Title ?? "no command"}, {tool.Status ?? "pending"}")" @onkeydown="Key">
+                    <div class="bubble-kind">@When(tool)<span class="kind-tag">tool</span> @ToolName(tool) <span class="tool-status">· @(tool.Status ?? "pending")</span></div>
                     <pre class="tool-cmd mono">@(tool.Title ?? tool.Kind ?? "A tool")</pre>
                     @if (tool.Output is { Length: > 0 } output)
                     {
-                        <pre class="tool-out mono" aria-label="Output">@output</pre>
+                        <ChatFold Text="@output" Class="tool-out mono" Label="Output" />
                     }
                     @if (tool.Paths.Count > 0)
                     {
@@ -63,7 +72,7 @@
                     {
                         <details class="tool-diff">
                             <summary>Diff of @System.IO.Path.GetFileName(diff.Path)</summary>
-                            <pre class="mono">@DiffText(diff)</pre>
+                            <ChatFold Text="@DiffText(diff)" Class="mono" />
                         </details>
                     }
                 </div>
@@ -72,8 +81,8 @@
         </Menu>
         break;
     case PlanPart plan:
-        <div class="bubble plan" tabindex="0" role="group" aria-label="The agent's plan">
-            <div class="bubble-kind">@When(plan)plan</div>
+        <div class="bubble chat-entry plan" tabindex="0" role="group" aria-label="The agent's plan">
+            <div class="bubble-kind">@When(plan)<span class="kind-tag">plan</span></div>
             <ol class="plan-list">
                 @foreach (PlanEntry entry in plan.Entries)
                 {
@@ -83,8 +92,8 @@
         </div>
         break;
     case PermissionPart ask:
-        <div class="bubble perm @(ask.Waiting ? "waiting" : null)" role="group" aria-label="Permission request">
-            <div class="bubble-kind">@When(ask)permission</div>
+        <div class="bubble chat-entry perm @(ask.Waiting ? "waiting" : null)" role="group" aria-label="Permission request">
+            <div class="bubble-kind">@When(ask)<span class="kind-tag">permission</span></div>
             <div class="bubble-text">The agent asks to: @(ask.Title ?? "use a tool")</div>
             @if (ask.Waiting)
             {
@@ -217,6 +226,25 @@
     {
         <time class="bubble-when" datetime="@part.At.ToString("s", System.Globalization.CultureInfo.InvariantCulture)">@PromptFinder.When(part.At)</time>
     };
+
+    /// <summary>
+    /// #wi255 n1008: a reply cut at its long fenced code blocks (more lines than a fold shows), each drawn folded; the text between them, short code blocks included, stays markdown.
+    /// </summary>
+    private static IEnumerable<(string Text, bool Code)> Segments(string text)
+    {
+        int cut = 0;
+        foreach (Match m in Fence.Matches(text))
+        {
+            string code = m.Groups["code"].Value;
+            if (ChatFold.LineCount(code) <= ChatFold.Shown) continue;
+            if (m.Index > cut) yield return (text[cut..m.Index], false);
+            yield return (code, true);
+            cut = m.Index + m.Length;
+        }
+        if (cut < text.Length) yield return (cut == 0 ? text : text[cut..], false);
+    }
+
+    private static readonly Regex Fence = new(@"^[ ]{0,3}(?<f>`{3,}|~{3,})[^\n]*\n(?<code>.*?)\r?\n?^[ ]{0,3}\k<f>[ \t]*\r?$", RegexOptions.Multiline | RegexOptions.Singleline);
 
     /// <summary>Which tool: the agent's name for it (Bash, Edit), else its kind (execute, edit), else "tool".</summary>
     private static string ToolName(ToolPart t) => t.Tool ?? t.Kind ?? "tool";

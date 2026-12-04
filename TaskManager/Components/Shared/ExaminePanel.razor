@@ -14,30 +14,10 @@
     <div class="examine" role="group" aria-label="Examined work item" @onclick:stopPropagation="true">
         <div class="nav-h"><span>Examining</span></div>
         <div class="ex-title"><span class="muted">#wi@(v.Item.Id)</span> @v.Item.Title</div>
-        @{ var arranged = Arranged; }
-        @if (!arranged.Contains("feature")) { @Line("feature", v.Features.Length > 0 ? v.Features : "none") }
-        @if (!arranged.Contains("status")) { @Line("status", v.Item.Status) }
-        @if (!arranged.Contains("priority")) { @Line("priority", v.Item.Priority) }
-        @if (!arranged.Contains("label")) { @Line("label", v.Item.Label ?? "none") }
-        @if (!arranged.Contains("contributor")) { @Line("who", v.Item.Contributors.Count > 0 ? string.Join(", ", v.Item.Contributors) : "nobody") }
-        @if (!arranged.Contains("started")) { @Line("started", Day(v.Item.Started)) }
-        @if (!arranged.Contains("due")) { @Line("due", Day(v.Item.Due)) }
-        @Line("updated", Ui.DayWithYear(DateOnly.FromDateTime(v.Item.Modified)))
-        @if (v.Commit is { } commit) { @Line("last commit", commit) }
-        <div class="nav-h ex-sum">Summary</div>
-        @Line("notes", v.Notes.ToString())
-        @Line("bugs", v.Bugs.ToString())
-        @* how busy it has been: its feed entries per day over the last 14 days, in place of a subtask count (the subtasks are listed below) *@
-        <div class="ex-line ex-velocity" data-line="velocity" data-hint="@($"{v.Velocity.Sum()} entr{(v.Velocity.Sum() == 1 ? "y" : "ies")} in the last {v.Velocity.Length} days")">
-            <span>activity</span>
-            <svg width="84" height="18" viewBox="0 0 84 18" role="img" aria-label="Feed entries per day, last @v.Velocity.Length days" style="overflow:visible">
-                <polyline points="@TaskManager.Helpers.Velocity.Points(v.Velocity)" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round" />
-            </svg>
-        </div>
-        @Line("waiting", v.Waiting.ToString(), "waiting on it")
-        @Line("needs", v.Needs.ToString(), "it waits on")
+        @* the fields and the summary: the item page's Details (ItemDetails), so they are edited from here too (#wi265 1.1); the view's arranged fields are left out *@
+        <ItemDetails Item="v.Item" Root="@v.Root" Hide="Arranged" />
         @* the item decomposed: its groups and open subtasks as rows (done ones folded behind a count); a click or a drag on one asks what it becomes *@
-        <div class="nav-h ex-sum">Subtasks</div>
+        <div class="nav-h ex-sec">Subtasks</div>
         @if (v.Item.Subtasks.Count == 0)
         {
             <div class="ex-none muted">none</div>
@@ -71,7 +51,7 @@
 }
 
 @code {
-    private sealed record View(WorkItem Item, string Features, int Notes, int Bugs, int Waiting, int Needs, string? Commit, int[] Velocity);
+    private sealed record View(string Root, WorkItem Item);
 
     /// <summary>The fields the board, list or calendar beside the panel already shows for every item: its columns, rows, colour and one-value filters.</summary>
     private IReadOnlySet<string> Arranged => Workspace.ViewRoot is string r ? TaskManager.Components.Pages.BoardModel.ArrangedFields(Settings.Board(r), Settings.Board(r).View, filters: true) : new HashSet<string>();
@@ -79,18 +59,6 @@
     private View? view;
     private bool showDone;
     private (string, int)? shown;   // the item the folded count belongs to: another item starts folded again
-
-    private RenderFragment Line(string key, string value, string? label = null) =>
-        @<div class="ex-line" data-line="@key"><span>@(label ?? key)</span><b>@value</b></div>;
-
-    /// <summary>"abc1234 · subject" for the newest commit that touched the item, "uncommitted changes" while its files are not committed, null when git knows nothing of it.</summary>
-    private static string? CommitLine(WorkItem item)
-    {
-        (bool dirty, GitHistory.PublicDTOs.CommitInfo? last) = TaskManager.Components.Pages.BoardModel.LastCommit(item);
-        return dirty ? "uncommitted changes" : last is null ? null : $"{last.Hash} · {last.Subject}";
-    }
-
-    private static string Day(DateOnly? d) => d is { } v ? Ui.DayWithYear(v) : "none";
 
     protected override void OnInitialized()
     {
@@ -109,7 +77,7 @@
     private bool disposed;
 
     /// <summary>
-    /// Reads the examined item on the pool and shows it when it is in (#wi247 1.41: counting its notes read its notes folder, and its last commit asked git, on the window's thread). The last view
+    /// Reads the examined item on the pool and shows it when it is in (#wi247 1.41: nothing of the window's thread waits on the disk; the details' own reads follow in ItemDetails). The last view
     /// of the same item stays meanwhile; another item shows once its read is in.
     /// </summary>
     private void Read()
@@ -122,15 +90,7 @@
             View? read;
             try
             {
-                read = Workspace.In(root, () =>
-                {
-                    if (ItemsCache.Get(id) is not { } item) return null;
-                    IReadOnlyDictionary<string, string> names = Workspace.FeatureNames;
-                    IReadOnlyList<Notes.PublicDTOs.Note> notes = NotesCache.ForWorkItem(id);
-                    int[] velocity = TaskManager.Helpers.Velocity.PerDay(WorkItemsApi.GetEvents(id).Select(e => e.At).Concat(notes.Select(n => n.Created)), Ui.Today());   // the feed: its events and its notes
-                    return new View(item, string.Join(", ", item.Features.Select(f => names.GetValueOrDefault(f.Path, f.Path))), notes.Count, notes.Count(n => n.IsBug),
-                        WorkItemsApi.GetBlocking(id).Count(w => !w.Archived), item.DependsOn?.Count ?? 0, CommitLine(item), velocity);
-                });
+                read = Workspace.In(root, () => ItemsCache.Get(id) is { } item ? new View(root, item) : null);
             }
             catch (Exception e)   // files moving under the read: the last view stays, the next change reads again
             {

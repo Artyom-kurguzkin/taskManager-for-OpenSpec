@@ -1,0 +1,13 @@
+schema: spec-driven
+skip_specs: true
+created: 2026-12-05
+x-rtm:
+  id: 266
+  title: hide window manager
+  status: Research
+  contributors: [Artyom-kurguzkin]
+  features: [general-ux]
+  label: enhancement
+  started: 2026-12-05
+  due: 2026-12-05
+  moved: 2026-12-05

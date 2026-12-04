@@ -25,7 +25,8 @@ public sealed record AppSettings(
     int? RightPanelWidth = null,   // the right panel's width in px, the same
     List<string>? ChatKinds = null,    // #wi247 C6: the chat overlay's event-type filter (PromptFinder kinds); null = every kind
     List<string>? RightMenuSections = null,   // #wi255 1.3: the side menu's sections (MenuSectionHead's Sec) the user dragged to the right menu; null = every section on the left
-    List<SavedPane>? PaneLayout = null);      // #wi255 1.2: the window's panes left to right (kind and width); null = one browser view
+    List<SavedPane>? PaneLayout = null,       // #wi255 1.2: the window's panes left to right (kind and width); null = one browser view
+    Dictionary<string, string>? Shortcuts = null);   // #wi257 1.3: the keyboard shortcuts the user changed (Shortcuts.Defaults' id -> chord); null = every default
 
 /// <summary>A pane of the saved layout (#wi255 1.2): "browser" or "chat", and its width in px as dragged (null: an equal share).</summary>
 public sealed record SavedPane(string Kind, double? Width = null);
@@ -348,6 +349,9 @@ public sealed class SettingsStore
     }
 
     /// <summary>The side menu's saved width, inside the limits; null = the default.</summary>
+    /// <summary>#wi257 1.3: the action's shortcut as the app writes it in a hint (Ctrl+N, Ctrl+Shift+&lt;): the user's, else the default.</summary>
+    public string Chord(string action) => AppState.Shortcuts.Show(AppState.Shortcuts.Of(Current, action));
+
     public int? MenuWidth => PanelWidths.Menu(Current.MenuWidth);
 
     /// <summary>The right panel's saved width, inside the limits; null = the default.</summary>

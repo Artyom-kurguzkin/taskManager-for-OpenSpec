@@ -16,7 +16,7 @@ public static class AgentGuide
 {
     public const string FileName = "REPO-TASKS.md";
     private const string Marker = "<!-- repo-tasks-guide v";
-    private const int Version = 24;   // 24: #wi260, board_attachment reads an attachment and board_attach stores one; 23: #wi217, `agent` is required on every write and a person's name is refused (no RTM_AGENT default); 22: #wi254, an event goes to board_log, not board_note; 21: #wi254 C7, a worktree's path reaches the base checkout's board; 20: #wi248, the owner creates and moves items; agents work inside them
+    private const int Version = 25;   // 25: #wi263, board_chats searches and reads the project's past chats; 24: #wi260, board_attachment reads an attachment and board_attach stores one; 23: #wi217, `agent` is required on every write and a person's name is refused (no RTM_AGENT default); 22: #wi254, an event goes to board_log, not board_note; 21: #wi254 C7, a worktree's path reaches the base checkout's board; 20: #wi248, the owner creates and moves items; agents work inside them
 
     /// <summary>
     /// The .mcp.json entry for the stdio shim (<c>TaskManager.exe --mcp</c>) with the path of the running app, in forward slashes
@@ -97,6 +97,7 @@ public static class AgentGuide
         - `board_log`: one short progress event on an item's worklog (see "Log as you go").
         - `board_attachment`: one attachment of an item, by the path `board_get` (detailed) lists for a note's or the description's attachments (or its file name when only one has it): an image comes back as image content you can see, a text file as text, anything else as an embedded file. Only the files the item attaches are served.
         - `board_attach`: store a file on a note of the item (`note`) or, without one, on its description, which gets a link to it; the bytes as `content` (base64), or `path` when you run on this computer. It lands where the app's paste puts it and answers the stored path; up to 10 MB.
+        - `board_chats`: the project's past agent chats (this computer's and synced ones), read only: `query` finds turns by words (prompts, replies, tool calls and board events; stemmed), best first; `chat` returns one chat's turns as text (`from` and `next` page it); `item` lists the chats that touched an item. Search them before asking the owner what was decided in one.
         - `board_validate`: the OpenSpec validator (`--strict`) plus the app's own warnings (duplicate ids, wrong statuses, test names not in the results), for one item or every open one.
 
         The order is `board_get` the item you were given → `board_update` while you work → `board_log` as each step lands (`board_note` for a hand-off worth a note file) → `board_validate` before you stop. Rules for the calls:

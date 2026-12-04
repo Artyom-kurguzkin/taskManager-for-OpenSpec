@@ -1,4 +1,4 @@
-<!-- repo-tasks-guide v24 plans=DevResources/plans attachments=local/task-tracking -->
+<!-- repo-tasks-guide v25 plans=DevResources/plans attachments=local/task-tracking -->
 # Repo Tasks: conventions for agents
 
 This repository's `openspec/` folder is shown and edited by the **Repo Tasks** app, a board of work items.
@@ -40,6 +40,7 @@ The Repo Tasks app serves this board to agents over MCP (Model Context Protocol)
 - `board_log`: one short progress event on an item's worklog (see "Log as you go").
 - `board_attachment`: one attachment of an item, by the path `board_get` (detailed) lists for a note's or the description's attachments (or its file name when only one has it): an image comes back as image content you can see, a text file as text, anything else as an embedded file. Only the files the item attaches are served.
 - `board_attach`: store a file on a note of the item (`note`) or, without one, on its description, which gets a link to it; the bytes as `content` (base64), or `path` when you run on this computer. It lands where the app's paste puts it and answers the stored path; up to 10 MB.
+- `board_chats`: the project's past agent chats (this computer's and synced ones), read only: `query` finds turns by words (prompts, replies, tool calls and board events; stemmed), best first; `chat` returns one chat's turns as text (`from` and `next` page it); `item` lists the chats that touched an item. Search them before asking the owner what was decided in one.
 - `board_validate`: the OpenSpec validator (`--strict`) plus the app's own warnings (duplicate ids, wrong statuses, test names not in the results), for one item or every open one.
 
 The order is `board_get` the item you were given → `board_update` while you work → `board_log` as each step lands (`board_note` for a hand-off worth a note file) → `board_validate` before you stop. Rules for the calls:

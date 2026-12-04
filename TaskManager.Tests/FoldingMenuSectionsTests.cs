@@ -2,8 +2,10 @@ using Bunit;
 using Microsoft.AspNetCore.Components;
 using Microsoft.Extensions.DependencyInjection;
 using Radzen;
+using TaskManager.Agents;
 using TaskManager.AppState;
 using TaskManager.Components.Layout;
+using TaskManager.Components.Pages;
 using TaskManager.Helpers;
 using TaskManager.Tests.Fakes;
 
@@ -22,10 +24,11 @@ public sealed class FoldingMenuSectionsTests : IDisposable
         try { File.Delete(settingsFile); } catch (IOException) { }
     }
 
-    private BunitContext NewContext()
+    private BunitContext NewContext(bool chat = false)
     {
         BunitContext ctx = new();
         ctx.JSInterop.Mode = JSRuntimeMode.Loose;
+        if (chat) ctx.Services.AddSingleton(new ChatSession(new FakeAcpAgent()));   // the chat settings form's window chat
         ctx.Services.AddSingleton<UiService>();
         ctx.Services.AddRadzenComponents();
         ctx.Services.AddSingleton(new SettingsStore(settingsFile));
@@ -166,8 +169,29 @@ public sealed class FoldingMenuSectionsTests : IDisposable
         string css = File.ReadAllText(Path.Combine(dir!, "TaskManager", "wwwroot", "css", "app.css"));
         foreach (string kind in WorklogFilters.Kinds)   // one colour per kind, from the theme's variables (no hex of its own)
             Assert.Matches(@"\.kind-" + kind.ToLowerInvariant() + @"\s*\{\s*--kind:[^}#]*var\(--[a-z]+\)[^}#]*\}", css);
-        Assert.Matches(@"\.wk-chip::before\s*\{[^}]*background:\s*var\(--kind\)", css);       // off: the kind's dot, as on the feed's marks
-        Assert.Matches(@"\.wk-chip\.is-sel\s*\{[^}]*var\(--kind\)[^}]*\}", css);               // on: filled in the kind's colour
+        // #wi215 1.24 (n1011): solid only, like the Details pills: the kind's fill with dark text, no inner dot; off is the same pill dimmed, on is full
+        Assert.DoesNotMatch(@"\.wk-chip::before", css);
+        Assert.Matches(@"\.wk-chip\s*\{[^}]*background:\s*var\(--kind\);[^}]*color:\s*var\(--on-fill\);[^}]*opacity:\s*\.45", css);
+        Assert.Matches(@"\.wk-chip\.is-sel\s*\{[^}]*opacity:\s*1", css);
+    }
+
+    // #wi215 1.24 (n1011, owner 4 Dec): "Solid coloring only": the Worklog tab had a grey border on its yellow fill, the chips an outline in their colour; a pill is one fill, no border of another colour.
+    [Fact(DisplayName = "Every pill in the side menu and the feed is a solid fill with no border of another colour")]
+    public void PillsAreSolidWithoutBorders()
+    {
+        string? dir = AppContext.BaseDirectory;
+        while (dir is not null && !File.Exists(Path.Combine(dir, "TaskManager", "wwwroot", "css", "app.css"))) dir = Path.GetDirectoryName(dir);
+        Assert.NotNull(dir);
+        string css = File.ReadAllText(Path.Combine(dir!, "TaskManager", "wwwroot", "css", "app.css"));
+        // every rule for a chosen pill (.is-sel: the item's Worklog tab, a nav entry, an on filter), the menu's dropdown and date pills, and the agent's chip
+        System.Text.RegularExpressions.MatchCollection rules = System.Text.RegularExpressions.Regex.Matches(css, @"(?<sel>[^{}]*(\.is-sel|\.dd\.nav-dd|\.dates-btn|\.agent-contrib)[^{}]*)\{(?<body>[^}]*)\}");
+        Assert.NotEmpty(rules);
+        foreach (System.Text.RegularExpressions.Match r in rules)
+        {
+            string body = r.Groups["body"].Value;
+            Assert.DoesNotMatch(@"(border(-color)?|--stroke):\s*[^;]*var\(--(line|kind)\)", body);   // no outline in grey (--line) or in the kind's colour round a fill
+        }
+        Assert.Matches(@"\.is-sel\s*\{[^}]*--stroke:\s*transparent", css);   // a segment's chosen option (the Worklog tab) is its fill only
     }
 
     // #wi255 1.3: a second side menu on the right. A section header is dragged from one menu to the other (HTML5 drag and drop); the side of each section is saved in the user settings.
@@ -280,10 +304,56 @@ public sealed class FoldingMenuSectionsTests : IDisposable
             ctx.Services.GetRequiredService<NavigationManager>().NavigateTo(page);
             IRenderedComponent<SideNav> nav = ctx.Render<SideNav>();
 
-            nav.WaitForAssertion(() => Assert.Single(nav.FindAll("button[aria-label=Settings]")), Wait);
+            nav.WaitForAssertion(() => Assert.Single(nav.FindAll(".nav-view-btn")), Wait);
             Assert.Empty(nav.FindAll("[aria-label='New work item']"));
             Assert.Empty(nav.FindAll("[data-ctrl-n=item]"));
         }
+    }
+
+    // #wi257 1.2 (n1027, owner 5 Dec): on the settings pages the Settings button is pointless too; the menu lists the open page's sections instead, a click scrolls to one.
+    [Fact(DisplayName = "On the settings pages the side menu shows the page's sections instead of the Settings button")]
+    public void SettingsOutlineInsteadOfTheSettingsButton()
+    {
+        repo.CreateItem("one");
+        using BunitContext ctx = NewContext();
+        ctx.Services.GetRequiredService<UiService>().SetMenuExpanded(true);
+        ctx.Services.GetRequiredService<NavigationManager>().NavigateTo("settings");
+        IRenderedComponent<SettingsPage> page = ctx.Render<SettingsPage>();
+        IRenderedComponent<SideNav> nav = ctx.Render<SideNav>();
+
+        string[] headings = [.. page.FindAll("[data-outline] h4[id]").Select(h => h.Id!)];
+        Assert.True(headings.Length is >= 3 and <= 6, string.Join(", ", headings));   // a few groups, not a row per setting
+        nav.WaitForAssertion(() => Assert.Equal(headings, nav.FindAll(".nav-settings-outline .nav-out").Select(b => b.GetAttribute("data-id"))), Wait);
+        Assert.Empty(nav.FindAll("button[aria-label=Settings]"));
+        Assert.Empty(nav.FindAll(".nav-sec-h[data-sec=outline]"));   // not the foldable Outline section: the page's sections are the menu here
+
+        // the chat settings page the same way, with its own sections
+        using BunitContext chat = NewContext(chat: true);
+        chat.Services.GetRequiredService<UiService>().SetMenuExpanded(true);
+        chat.Services.GetRequiredService<NavigationManager>().NavigateTo("chat-settings");
+        IRenderedComponent<ChatSettingsPage> chatPage = chat.Render<ChatSettingsPage>();
+        IRenderedComponent<SideNav> chatNav = chat.Render<SideNav>();
+        string[] chatHeadings = [.. chatPage.FindAll("[data-outline] h3[id]").Select(h => h.Id!)];
+        Assert.True(chatHeadings.Length >= 2, string.Join(", ", chatHeadings));
+        chatNav.WaitForAssertion(() => Assert.Equal(chatHeadings, chatNav.FindAll(".nav-settings-outline .nav-out").Select(b => b.GetAttribute("data-id"))), Wait);
+        Assert.Empty(chatNav.FindAll("button[aria-label=Settings]"));
+    }
+
+    [Fact(DisplayName = "A click on a section of the settings outline asks the page script to scroll to that section")]
+    public async Task SettingsOutlineEntryScrollsToTheSection()
+    {
+        repo.CreateItem("one");
+        using BunitContext ctx = NewContext();
+        ctx.Services.GetRequiredService<UiService>().SetMenuExpanded(true);
+        ctx.Services.GetRequiredService<NavigationManager>().NavigateTo("settings");
+        ctx.Render<SettingsPage>();
+        IRenderedComponent<SideNav> nav = ctx.Render<SideNav>();
+
+        nav.WaitForElement(".nav-settings-outline .nav-out", Wait);
+        AngleSharp.Dom.IElement last = nav.FindAll(".nav-settings-outline .nav-out").Last();
+        string id = last.GetAttribute("data-id")!;
+        await nav.InvokeAsync(() => last.Click());
+        nav.WaitForAssertion(() => Assert.Contains(ctx.JSInterop.Invocations, i => i.Identifier == "rtm.jumpToHeading" && Equals(i.Arguments[1], id)), Wait);
     }
 
     [Theory(DisplayName = "On a work item Ctrl+N's target is Add entry, whose menu opens with its first entry focused")]

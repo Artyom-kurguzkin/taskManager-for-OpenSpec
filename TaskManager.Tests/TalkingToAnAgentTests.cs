@@ -1,6 +1,7 @@
 using System.Text.Json.Nodes;
 using TaskManager.Agents;
 using TaskManager.Agents.Acp;
+using TaskManager.AppState;
 using TaskManager.Tests.Fakes;
 
 namespace TaskManager.Tests;
@@ -215,5 +216,160 @@ public class TalkingToAnAgentTests
         Assert.Equal("haiku", chat.ConfigOptions[0].Current);
         Assert.Equal("acceptEdits", chat.ConfigOptions[1].Current);
         Assert.Equal(new ChatUsage(1200, 200000, 0.5m, "USD"), chat.Usage);
+    }
+
+    // ── #wi263 2.2: a stored chat, adopted, continues its agent session: session/resume, else session/load, else a new session with the chat as context ──
+
+    /// <summary>A demo repository with the app's chat index kept under a temp folder, and a chat store whose files land in it.</summary>
+    private sealed class Indexed : IDisposable
+    {
+        public readonly DemoRepo Repo = new();
+        public readonly string Data = Path.Combine(Path.GetTempPath(), "rtm-resume-" + Guid.NewGuid().ToString("N")[..8]);
+        public readonly ChatStore Store;
+
+        public Indexed()
+        {
+            ItemsCache.UseIndex(Path.Combine(Data, "index"));
+            Caches.Install();
+            Store = new(new BoardStorageSettings(Path.Combine(Data, "data"), StorageProviders.Builtin)) { Secrets = () => [] };
+        }
+
+        /// <summary>A chat of <paramref name="prompts"/> turns run here by the fake agent, ended and indexed; the stored chat.</summary>
+        public async Task<StoredChat> OlderChat(params string[] prompts)
+        {
+            await using FakeAcpAgent older = new("reply");
+            await using ChatSession done = new(older, store: Store);
+            foreach (string p in prompts) await done.SendAsync(p, Repo.Path).WaitAsync(Wait);
+            await BoardWriter.Idle().WaitAsync(Wait);
+            return Store.Load(Repo.Path, Assert.Single(Store.List(Repo.Path)).Id)!;
+        }
+
+        public IReadOnlyList<ChatSession.Turn> TurnsOf(StoredChat stored) { using (OpenSpecStore.OpenSpecStoreApi.InRepo(Repo.Path)) return StoredTurns.From(stored, _ => false); }
+
+        public void Dispose()
+        {
+            Repo.Dispose();
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            try { Directory.Delete(Data, true); } catch (IOException) { }
+        }
+    }
+
+    private static string[] Methods(FakeAcpAgent agent) => [.. agent.Received.Select(m => (string?)m["method"]).OfType<string>().Where(m => m.StartsWith("session/", StringComparison.Ordinal))];
+
+    [Fact(DisplayName = "A stored chat's first message resumes its session with session/resume when the agent offers it, and nothing is replayed")]
+    public async Task AStoredChatResumesItsSession()
+    {
+        using Indexed x = new();
+        StoredChat stored = await x.OlderChat("first", "second");
+        Assert.Equal(FakeAcpAgent.SessionId, stored.Summary.SessionId);
+        await using FakeAcpAgent agent = new("reply") { Resume = true, LoadSession = true };
+        await using ChatSession chat = new(agent, store: x.Store);
+
+        await chat.AdoptAsync(stored, x.Repo.Path, x.TurnsOf(stored));
+        Assert.Equal(ChatKind.Stored, chat.Kind);
+        Assert.Equal(stored.Summary.Id, chat.Id);
+        Assert.Equal(["first", "second"], chat.Turns.Select(t => t.Prompt));
+        await chat.SendAsync("third", x.Repo.Path).WaitAsync(Wait);
+
+        Assert.Equal(["session/resume", "session/prompt"], Methods(agent));   // resumed: no session/new, no session/load, nothing replayed
+        JsonObject resume = agent.Received.Single(m => (string?)m["method"] == "session/resume");
+        Assert.Equal(FakeAcpAgent.SessionId, (string?)resume["params"]!["sessionId"]);
+        Assert.Equal(x.Repo.Path, (string?)resume["params"]!["cwd"]);
+        Assert.NotNull(resume["params"]!["mcpServers"]);   // the board is passed again
+        JsonObject prompt = agent.Received.Single(m => (string?)m["method"] == "session/prompt");
+        Assert.Equal(FakeAcpAgent.SessionId, (string?)prompt["params"]!["sessionId"]);
+        Assert.Equal("third", (string?)Assert.Single(prompt["params"]!["prompt"]!.AsArray())!["text"]);   // no context block: the agent has the session
+        Assert.Equal(["first", "second", "third"], chat.Turns.Select(t => t.Prompt));
+        Assert.Equal(ChatKind.Live, chat.Kind);
+        Assert.Null(chat.ContinueLine);
+        ChatSummary kept = Assert.Single(x.Store.List(x.Repo.Path));   // the same file, one prompt more
+        Assert.Equal((stored.Summary.Id, 3), (kept.Id, kept.Prompts));
+        Assert.Equal(["model", "mode"], chat.ConfigOptions.Select(o => o.Category));   // resume's configOptions are the bar's
+    }
+
+    [Fact(DisplayName = "Without resume, session/load is used and the replayed updates add no turn and no line to the chat file")]
+    public async Task WithoutResumeTheSessionIsLoaded()
+    {
+        using Indexed x = new();
+        StoredChat stored = await x.OlderChat("first");
+        string file = Path.Combine(x.Store.Folder(x.Repo.Path), stored.Summary.Id + ".jsonl");
+        int lines = File.ReadAllLines(file).Length;
+        await using FakeAcpAgent agent = new("reply") { LoadSession = true, Replay = [("user", "first"), ("agent", "Hello from the fake agent. You said: **first**")] };
+        await using ChatSession chat = new(agent, store: x.Store);
+        await chat.AdoptAsync(stored, x.Repo.Path, x.TurnsOf(stored));
+
+        await chat.SendAsync("second", x.Repo.Path).WaitAsync(Wait);
+
+        Assert.Equal(["session/load", "session/prompt"], Methods(agent));
+        Assert.Equal(["first", "second"], chat.Turns.Select(t => t.Prompt));   // the replay added nothing: the file already showed those turns
+        Assert.Equal(string.Concat(FakeAcpAgent.ReplyChunks("first")), chat.Turns[0].Reply);
+        Assert.Equal(string.Concat(FakeAcpAgent.ReplyChunks("second")), chat.Turns[1].Reply);
+        string[] after = File.ReadAllLines(file);
+        Assert.Equal(lines + 3, after.Length);   // the new prompt, its reply and its end only
+        Assert.Equal(2, Assert.Single(x.Store.List(x.Repo.Path)).Prompts);
+    }
+
+    [Fact(DisplayName = "A session the agent no longer knows (-32002) starts a new session whose first prompt carries the chat's turns as context within the budget")]
+    public async Task AForgottenSessionStartsANewOneWithContext()
+    {
+        using Indexed x = new();
+        StoredChat stored = await x.OlderChat([.. Enumerable.Range(1, 5).Select(i => $"turn {i} " + new string((char)('a' + i), 3000))]);   // five turns of ~3,000 characters each
+        string settings = Path.Combine(x.Data, "chat-settings.json");
+        new ChatSettings { ContextBudget = 2000 }.Save(settings);   // 2,000 tokens, about 8,000 characters: the last three turns alone pass it
+        await using FakeAcpAgent agent = new("reply") { Resume = true, LoadSession = true, EmbeddedContext = true };
+        agent.KnownSessions.Clear();   // the sandbox was rebuilt, or the transcript pruned: the agent has no such session
+        await using ChatSession chat = new(agent, store: x.Store) { SettingsPath = settings };
+        await chat.AdoptAsync(stored, x.Repo.Path, x.TurnsOf(stored));
+        Assert.Contains("continues its session fake-ses…", chat.ContinueLine);
+
+        await chat.SendAsync("what did we decide?", x.Repo.Path).WaitAsync(Wait);
+
+        Assert.Equal(["session/resume", "session/new", "session/prompt"], Methods(agent));   // -32002 on resume: straight to a new session (load would fail the same way)
+        JsonObject prompt = agent.Received.Single(m => (string?)m["method"] == "session/prompt");
+        Assert.Equal("fake-session-2", (string?)prompt["params"]!["sessionId"]);
+        JsonArray blocks = prompt["params"]!["prompt"]!.AsArray();
+        Assert.Equal(2, blocks.Count);
+        Assert.Equal("resource", (string?)blocks[0]!["type"]);   // the agent takes embedded context
+        Assert.Equal($"chat:{stored.Summary.Id}", (string?)blocks[0]!["resource"]!["uri"]);
+        Assert.Equal("text/markdown", (string?)blocks[0]!["resource"]!["mimeType"]);
+        string context = (string)blocks[0]!["resource"]!["text"]!;
+        Assert.Contains("turn 3", context);
+        Assert.Contains("turn 4", context);
+        Assert.Contains("turn 5", context);   // the last three turns always
+        Assert.DoesNotContain("turn 1 ", context);   // the budget is spent
+        Assert.Contains("You said: **turn 5", context);   // replies too
+        Assert.Equal("what did we decide?", (string?)blocks[1]!["text"]);
+        Assert.Equal("The agent no longer had session fake-ses…: a new session started with 3 of 5 turns of this chat as context.", chat.ContinueLine);
+        Assert.Equal(6, chat.Turns.Count);
+        JsonObject head = File.ReadLines(Path.Combine(x.Store.Folder(x.Repo.Path), stored.Summary.Id + ".jsonl")).Select(l => JsonNode.Parse(l)!.AsObject()).Last(l => (string?)l["k"] == "chat");
+        Assert.Equal("fake-session-2", (string?)head["sessionId"]);   // the file names the new session, and how it was seeded
+        Assert.Equal((3, 5), ((int)head["seeded"]!["turns"]!, (int)head["seeded"]!["of"]!));
+
+        await chat.SendAsync("and then?", x.Repo.Path).WaitAsync(Wait);
+        Assert.Null(chat.ContinueLine);   // the line stays until the next turn ended
+        Assert.Single(agent.Received.Where(m => (string?)m["method"] == "session/new"));
+    }
+
+    [Fact(DisplayName = "An agent without loadSession starts a new session with the chat as context")]
+    public async Task AnAgentWithoutLoadSessionStartsANewSessionWithContext()
+    {
+        using Indexed x = new();
+        StoredChat stored = await x.OlderChat("the first question", "the second question");
+        await using FakeAcpAgent agent = new("reply");   // neither loadSession nor resume
+        await using ChatSession chat = new(agent, store: x.Store);
+        await chat.AdoptAsync(stored, x.Repo.Path, x.TurnsOf(stored));
+        Assert.StartsWith("Stored chat of ", chat.ContinueLine);
+        Assert.EndsWith(" Your next message starts a new session with this chat as context.", chat.ContinueLine);
+
+        await chat.SendAsync("a third", x.Repo.Path).WaitAsync(Wait);
+
+        Assert.Equal(["session/new", "session/prompt"], Methods(agent));
+        JsonArray blocks = agent.Received.Single(m => (string?)m["method"] == "session/prompt")["params"]!["prompt"]!.AsArray();
+        Assert.Equal(["text", "text"], blocks.Select(b => (string?)b!["type"]));   // no embeddedContext: a text block before the prompt
+        Assert.Contains("the first question", (string?)blocks[0]!["text"]);
+        Assert.Contains("the second question", (string?)blocks[0]!["text"]);
+        Assert.Contains("2 of 2 turns", (string?)blocks[0]!["text"]);
+        Assert.Equal("a third", (string?)blocks[1]!["text"]);
+        Assert.Equal(3, chat.Turns.Count);
     }
 }

@@ -41,7 +41,7 @@
             </ul>
         }
         <textarea @ref="input" class="chat-input" aria-label="Message to the agent" placeholder="@(Root is null ? "Open a project to chat" : "Ask the agent (Enter sends, / for commands)")"
-                  disabled="@(Root is null)" data-completing="@(Completions is { Count: > 0 } ? "" : null)" role="combobox" aria-autocomplete="list" aria-expanded="@(Completions is { Count: > 0 } ? "true" : "false")"
+                  disabled="@(Root is null || Chat.Kind == ChatKind.ReadOnly)" data-completing="@(Completions is { Count: > 0 } ? "" : null)" role="combobox" aria-autocomplete="list" aria-expanded="@(Completions is { Count: > 0 } ? "true" : "false")"
                   aria-controls="chat-slash" aria-activedescendant="@(Completions is { Count: > 0 } ? $"chat-slash-{chosen}" : null)"
                   @bind="text" @bind:event="oninput" @onkeydown="OnKey"></textarea>
     </div>
@@ -127,7 +127,7 @@
                 catch (Exception x) when (x is JSException or JSDisconnectedException or InvalidOperationException) { }
             return;
         }
-        if (e.Key != "Enter" || e.ShiftKey || Chat.Running || Root is not { } root || text.Trim().Length == 0) return;
+        if (e.Key != "Enter" || e.ShiftKey || Chat.Running || Chat.Kind == ChatKind.ReadOnly || Root is not { } root || text.Trim().Length == 0) return;
         string prompt = text.Trim();
         PromptAttachment[] sending = [.. attachments];
         text = "";

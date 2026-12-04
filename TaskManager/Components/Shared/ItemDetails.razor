@@ -1,0 +1,187 @@
+@using GitHistory
+@using GitHistory.PublicDTOs
+@using Notes
+@using WorkItems
+@using WorkItems.PublicDTOs
+@implements IDisposable
+@inject Workspace Workspace
+@inject UiService Popups
+@* A work item's Details (#wi252, #wi265 1.1): its fields with the editors, then a Summary of what hangs on it (notes, bugs, a sparkline of its feed per day, dependencies). One
+   component for the item page's Details section and for the examine panel beside the board, so the fields are edited from either; every edit is one write in the item's board writer.
+   Hide names the fields the view beside it already shows (BoardModel.ArrangedFields; #wi215): they are left out. *@
+<div class="head kvs item-details">
+    @if (Show("feature"))
+    {
+        <div class="kv" data-line="feature"><label>feature</label>
+            <Dropdown @key="featureKey" Label="feature" Class="mini" Placeholder="no feature" Options="featureChoices" Value="@(shown.Features.FirstOrDefault()?.Path ?? "")" ValueChanged="SetFeature" />
+        </div>
+    }
+    @if (Show("contributor"))
+    {
+        <div class="kv contributors" data-line="who"><label>contributors</label>
+            @* saved persons only: the item's agent is not a contributor (#wi217) *@
+            @foreach (string p in shown.Contributors)
+            {
+                <span class="chip x" data-hint="Remove" @onclick="() => SetContributors([.. shown.Contributors.Where(x => x != p)])">@p</span>
+            }
+            @* known people, or any name typed in the filter *@
+            <PickerMenu TItem="string" Label="Add a contributor" ButtonClass="box dd mini" Boxed Placeholder="Type a name…" Items="PeopleChoices" Text="p => [p]"
+                        OnPick="p => SetContributors([.. shown.Contributors.Append(p)])" OnTyped="p => SetContributors([.. shown.Contributors.Append(p)])"><ItemTemplate Context="p">@p</ItemTemplate></PickerMenu>
+        </div>
+    }
+    @if (Show("status")) { <div class="kv status-field" data-line="status"><label>status</label><Pill Kind="status" Value="@shown.Status" ReadOnly="shown.Archived" ValueChanged="SetStatus" /></div> }
+    @if (Show("priority")) { <div class="kv" data-line="priority"><label>priority</label><Pill Kind="priority" Value="@shown.Priority" ValueChanged="SetPriority" /></div> }
+    @if (Show("label")) { <div class="kv" data-line="label"><label>label</label><Pill Kind="label" Value="@(shown.Label ?? "")" ValueChanged="SetLabel" /></div> }
+    @* start and due as one range; left out only when the view shows both *@
+    @if (Show("started") || Show("due")) { <div class="kv" data-line="dates"><label>dates</label><DateRange Start="shown.Started" End="shown.Due" Changed="SetDates" /></div> }
+    <div class="kv moved-field" data-line="since"><label>in @shown.Status since</label><span class="chip">@Ui.Day(shown.Moved ?? DateOnly.FromDateTime(shown.Created))</span></div>
+    <div class="kv" data-line="updated"><label>updated</label><span class="chip">@Ui.Day(DateOnly.FromDateTime(shown.Modified))</span></div>
+    @* the newest commit that touched the item's folder, or "uncommitted" while its files are changed or new *@
+    @if (dirty) { <div class="kv last-commit"><label>last commit</label><span class="chip" data-hint="Its files have changes that are not committed yet">uncommitted</span></div> }
+    else if (lastCommit is not null) { <div class="kv last-commit"><label>last commit</label><span class="chip" data-hint="@lastCommit.Subject">@lastCommit.Hash</span></div> }
+
+    <div class="nav-h ex-sec">Summary</div>
+    @Line("notes", notes.ToString())
+    @Line("bugs", bugs.ToString())
+    @* how busy it has been: its feed entries per day over the last 14 days *@
+    <div class="ex-line ex-velocity" data-line="velocity" data-hint="@($"{velocity.Sum()} entr{(velocity.Sum() == 1 ? "y" : "ies")} in the last {velocity.Length} days")">
+        <span>activity</span>
+        <svg width="84" height="18" viewBox="0 0 84 18" role="img" aria-label="Feed entries per day, last @velocity.Length days" style="overflow:visible">
+            <polyline points="@Velocity.Points(velocity)" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round" />
+        </svg>
+    </div>
+    @Line("waiting", waiting.ToString(), "waiting on it")
+    @Line("needs", (shown.DependsOn?.Count ?? 0).ToString(), "it waits on")
+</div>
+
+@code {
+    [Parameter, EditorRequired] public WorkItem Item { get; set; } = default!;
+    /// <summary>The item's repository: its board writer takes the edits, its caches answer the reads.</summary>
+    [Parameter, EditorRequired] public string Root { get; set; } = default!;
+    /// <summary>Fields left out (the view beside the panel already shows them): feature, status, priority, label, contributor, started, due.</summary>
+    [Parameter] public IReadOnlySet<string>? Hide { get; set; }
+
+    private WorkItem shown = default!;   // the item as drawn: an edit's expected value goes in ahead of its write (the write's echo brings the read one)
+    private WorkItem? read;              // the Item parameter the pool read was for
+    private bool dirty;
+    private CommitInfo? lastCommit;
+    private int notes, bugs, waiting;
+    private int[] velocity = new int[14];
+    private IReadOnlyList<(string, string)> featureChoices = [("", "no feature")];
+    private (IReadOnlyList<string> Names, IReadOnlyDictionary<string, string> Canonical) people = ([], new Dictionary<string, string>());
+    private bool disposed;
+    private long reads;
+
+    private bool Show(string field) => Hide is null || !Hide.Contains(field);
+
+    private RenderFragment Line(string key, string value, string? label = null) =>
+        @<div class="ex-line" data-line="@key"><span>@(label ?? key)</span><b>@value</b></div>;
+
+    /// <summary>Known people not yet contributors (from the pool read: opening the picker asks git nothing, #wi247 1.41).</summary>
+    private IEnumerable<string> PeopleChoices => people.Names.Except(shown.Contributors.Select(c => people.Canonical.GetValueOrDefault(c, c))).Order(StringComparer.OrdinalIgnoreCase);
+
+    protected override void OnParametersSet()
+    {
+        if (ReferenceEquals(Item, read)) return;   // the parent drew again with the same item: nothing changed
+        (read, shown) = (Item, Item);
+        ReadSummary();
+    }
+
+    /// <summary>What the fields need beyond the item, on the pool (#wi247 1.41): git (the last commit, the people), the notes folder, the feed; a newer read drops an older one.</summary>
+    private void ReadSummary()
+    {
+        long mine = ++reads;
+        WorkItem item = Item;
+        string root = Root, me = Workspace.Me;
+        _ = Task.Run(() =>
+        {
+            try
+            {
+                var r = Workspace.In(root, () =>
+                {
+                    IReadOnlyList<Notes.PublicDTOs.Note> all = NotesCache.ForWorkItem(item.Id);
+                    (bool uncommitted, CommitInfo? last) = BoardModel.LastCommit(item);
+                    return (uncommitted, last, all.Count, all.Count(n => n.IsBug), WorkItemsApi.GetBlocking(item.Id).Count(w => !w.Archived),
+                        Velocity.PerDay(WorkItemsApi.GetEvents(item.Id).Select(e => e.At).Concat(all.Select(n => n.Created)), Ui.Today()), FeatureChoices(), KnownPeople(me));
+                });
+                _ = InvokeAsync(() =>
+                {
+                    if (disposed || mine != reads) return;
+                    (dirty, lastCommit, notes, bugs, waiting, velocity, featureChoices, people) = r;
+                    StateHasChanged();
+                });
+            }
+            catch (Exception e) when (e is not ObjectDisposedException)   // files moving under the read: the next change reads again
+            {
+                Microsoft.Extensions.Logging.LoggerExtensions.LogWarning(AppLog.Logger(nameof(ItemDetails)), e, "Reading the details of #wi{Id} failed", item.Id);
+            }
+        });
+    }
+
+    private static IReadOnlyList<(string, string)> FeatureChoices()
+    {
+        List<Features.PublicDTOs.Feature> all = FeaturesCache.Get().ToList();
+        return [("", "no feature"), .. all.Select(f => (f.Path, all.Count(x => x.Name == f.Name) > 1 ? $"{f.Name} ({f.Group})" : f.Name)), (NewFeature, "+ New feature…")];   // the group only tells two same-named features apart
+    }
+
+    /// <summary>Every commit author, every contributor of the project and me, each under the name git knows the person by, with that name for every contributor's spelling.</summary>
+    private static (IReadOnlyList<string> Names, IReadOnlyDictionary<string, string> Canonical) KnownPeople(string me)
+    {
+        List<string> contributors = [.. ItemsCache.All().SelectMany(w => w.Contributors).Distinct(StringComparer.Ordinal)];
+        Dictionary<string, string> canonical = contributors.ToDictionary(c => c, GitHistoryApi.PersonName, StringComparer.Ordinal);
+        return ([.. GitCache.AllAuthors().Concat(contributors).Append(me).Select(GitHistoryApi.PersonName).Distinct()], canonical);
+    }
+
+    /// <summary>
+    /// One edit: the expected result is drawn at once (<paramref name="show"/>, with the "uncommitted" mark a write leaves), the command runs in the item's board writer, a success is logged and
+    /// every page reads; a refused one shows a toast and the item as it is on disk.
+    /// </summary>
+    private async Task<bool> Write(Func<(bool Success, string Message)> command, Func<WorkItem, WorkItem>? show = null, [System.Runtime.CompilerServices.CallerArgumentExpression(nameof(command))] string? what = null)
+    {
+        if (show is not null) { shown = show(shown); dirty = true; StateHasChanged(); }
+        string name = RepoPage.ActionOf(what, null) ?? "command";
+        (bool ok, string message) = await Workspace.Writer(Root).Do(name, command);
+        if (ok) { UiLog.Action("Details", name, $"#wi{shown.Id}"); Popups.Saved(); Workspace.Notify(); return true; }
+        (shown, dirty) = (Item, false);
+        Popups.Toast(message, ToastKind.Warning);
+        return false;
+    }
+
+    private Task SetContributors(List<string> now) => Write(() => WorkItemsApi.SetContributors(shown.Id, now), i => i with { Contributors = now });
+    private Task SetPriority(string priority) => Write(() => WorkItemsApi.SetPriority(shown.Id, priority), i => i with { Priority = priority });
+    private Task SetLabel(string label) => Write(() => WorkItemsApi.SetLabel(shown.Id, label), i => i with { Label = label.Length == 0 ? null : label });
+    private Task SetDates((DateOnly? Start, DateOnly? End) r) => Write(() => WorkItemsApi.SetDates(shown.Id, r.Start, r.End), i => i with { Started = r.Start, Due = r.End });
+
+    private async Task SetStatus(string status)
+    {
+        if (status == "Completed" && !shown.Archived)
+        {
+            if (!await Popups.Confirm("Complete and archive?", $"#wi{shown.Id} will be archived with the OpenSpec CLI and its delta specs merged into openspec/specs.", yes: "Archive")) return;
+            await Popups.BusyAsync($"Archiving #wi{shown.Id} with the OpenSpec CLI…", () => Write(() => WorkItemsApi.SetStatus(shown.Id, status)));
+            return;
+        }
+        DateOnly today = Ui.Today();
+        await Write(() => WorkItemsApi.SetStatus(shown.Id, status), i => i with { Status = status, Moved = i.Status == status ? i.Moved : today, Started = status == "In Progress" ? i.Started ?? today : i.Started });
+    }
+
+    private int featureKey;   // a new key rebuilds the dropdown, so it drops the "New feature" row it kept as its value
+    private const string NewFeature = "\0new-feature";   // the last option of the feature list; never a feature path
+
+    private async Task SetFeature(string path)
+    {
+        if (path != NewFeature)
+        {
+            await Write(() => WorkItemsApi.MoveFeature(shown.Id, path.Length == 0 ? null : path), i => i with { Features = path.Length == 0 ? [] : [new FeatureLink(path, false)] });
+            return;
+        }
+        // the board's "+ feature" dialog; the new feature then goes on this item
+        if (await Popups.Prompt("New feature", "e.g. Exports", "Create") is not string name) { featureKey++; return; }
+        Features.PublicDTOs.Feature? created = null;
+        (bool ok, string message) = await Workspace.Writer(Root).Do("CreateFeature", () => { (bool made, string why, created) = Features.FeaturesApi.CreateFeature(Features.FeaturesApi.Ungrouped, name); return (made, why); });
+        if (ok && created is not null) { string newPath = created.Path; await Write(() => WorkItemsApi.MoveFeature(shown.Id, newPath)); }
+        else Popups.Toast(message, ToastKind.Warning);
+        featureKey++;
+    }
+
+    public void Dispose() => disposed = true;
+}

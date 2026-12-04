@@ -59,7 +59,7 @@ public sealed class ShowingWhatTheAgentDidTests : IDisposable
         while (dir is not null && !File.Exists(Path.Combine(dir, "TaskManager", "wwwroot", "css", "chat.css"))) dir = Path.GetDirectoryName(dir);
         Assert.NotNull(dir);
         string css = File.ReadAllText(Path.Combine(dir!, "TaskManager", "wwwroot", "css", "chat.css"));
-        Match rule = Regex.Match(css, @"\.bubble\." + Regex.Escape(bubbleClass) + @"\s*\{[^}]*--bub:\s*var\((--[a-z-]+)\)");
+        Match rule = Regex.Match(css, @"\.(?:bubble|chat-entry)\." + Regex.Escape(bubbleClass) + @"\s*\{[^}]*--bub:\s*var\((--[a-z-]+)\)");
         Assert.True(rule.Success, $"chat.css has no --bub for .bubble.{bubbleClass}");
         return rule.Groups[1].Value;
     }
@@ -78,10 +78,11 @@ public sealed class ShowingWhatTheAgentDidTests : IDisposable
         IElement note = column.Find(".bubble.ev-note"), decision = column.Find(".bubble.ev-decision"), other = column.Find(".bubble.ev-board");
         Assert.Empty(column.FindAll(".bubble.ev-created"));   // #wi248: an agent no longer creates items
         // the kind is said in words, not by colour alone
-        Assert.Contains("event: logged a note", note.TextContent);
+        Assert.Equal(["event", "event", "event"], new[] { note, decision, other }.Select(Tag));   // its kind named by its tag
+        Assert.Contains("logged a note", note.TextContent);
         Assert.Contains(FakeAcpAgent.All.Note(Prompt), note.TextContent);
-        Assert.Contains("event: logged a decision", decision.TextContent);
-        Assert.Contains("event: changed the board", other.TextContent);
+        Assert.Contains("logged a decision", decision.TextContent);
+        Assert.Contains("changed the board", other.TextContent);
         Assert.Contains(FakeAcpAgent.All.Subtask, other.TextContent);
         Assert.Equal([note, decision, other], column.FindAll(".bubble.ev"));   // in the order they happened
         // blue (a created item, kept for items made in a turn), yellow, red and the app's neutral grey, from the theme (each theme sets them for light and dark)
@@ -102,7 +103,8 @@ public sealed class ShowingWhatTheAgentDidTests : IDisposable
         IRenderedComponent<ChatStream> column = Column(ctx, chat, repo.Path);
 
         IElement tool = Assert.Single(column.FindAll(".bubble.tool"));   // the three board calls show as their events, not as tool bubbles
-        Assert.Contains("tool: edit", tool.TextContent);
+        Assert.Equal("tool", Tag(tool));
+        Assert.Contains("edit", tool.QuerySelector(".bubble-kind")!.TextContent);
         Assert.Contains(FakeAcpAgent.All.EditTitle, tool.TextContent);
         Assert.Contains("completed", tool.TextContent);
         Assert.Contains(Path.Combine(repo.Path, "README.md"), tool.TextContent);   // a host path
@@ -235,7 +237,7 @@ public sealed class ShowingWhatTheAgentDidTests : IDisposable
         Assert.True(ctx.Services.GetRequiredService<Workspace>().Open(repo.Path).Success);
         IRenderedComponent<ChatPanel> panel = ctx.Render<ChatPanel>();
 
-        await panel.InvokeAsync(() => panel.Find(".chat-turns .bubble.reply").DoubleClick());
+        await panel.InvokeAsync(() => panel.FindComponent<ChatStream>().Find(".bubble.reply").DoubleClick());
         await panel.InvokeAsync(() => panel.FindAll(".chat-turns [role=menu] [role=menuitem]").Single(i => i.TextContent.Trim() == "New chat from this").Click());
 
         panel.WaitForAssertion(() => Assert.Empty(chat.Turns), Wait);   // a new chat, as New chat starts one (nothing running: no question)
@@ -243,26 +245,130 @@ public sealed class ShowingWhatTheAgentDidTests : IDisposable
         Assert.Empty(panel.FindAll(".chat-turns .chat-turn"));
     }
 
-    [Fact(DisplayName = "A tool call shows which tool on its title line, its command and its output as code, long lines wrapped")]
+    /// <summary>The kind tag of a chat entry: prompt, reply, event, tool, plan or permission.</summary>
+    private static string? Tag(IElement entry) => entry.QuerySelector(".kind-tag")?.TextContent.Trim();
+
+    private static IRenderedComponent<ChatBubble> Entry(BunitContext ctx, ChatPart part) => ctx.Render<ChatBubble>(p => p.Add(c => c.Part, part));
+
+    /// <summary>The lines 1 to <paramref name="count"/> of a long block, as a tool or a reply would print them.</summary>
+    private static string Lines(int count, string prefix = "line ") => string.Join("\n", Enumerable.Range(1, count).Select(i => prefix + i));
+
+    /// <summary>The CSS rule (its declarations) of <paramref name="selector"/> in chat.css, exactly that selector list.</summary>
+    private static string Rule(string css, string selector)
+    {
+        Match m = Regex.Match(css, @"(?:^|[}\n])\s*" + Regex.Escape(selector) + @"\s*\{([^}]*)\}", RegexOptions.Multiline);
+        Assert.True(m.Success, $"chat.css has no rule {selector}");
+        return m.Groups[1].Value;
+    }
+
+    [Fact(DisplayName = "A tool call shows its tool and status, its command wrapped and its long output collapsed to its first lines")]
     public async Task ToolCallIsCode()
     {
-        int item = repo.CreateItem("Demo item for a tool's code");
+        await using BunitContext ctx = NewContext();
+        string command = "(command -v tree >/dev/null && tree -L 2 -a -I '.git' --dirsfirst | head -300 || echo \"tree not installed\"); echo ---PARENT---; ls -la ..";
+        string output = Lines(40, "├── dir");
+        IRenderedComponent<ChatBubble> entry = Entry(ctx, new ToolPart("t1", command, "execute", "completed", [], [], output, "Bash"));
+
+        IElement tool = entry.Find(".bubble.tool");
+        Assert.Equal("tool", Tag(tool));
+        IElement head = tool.QuerySelector(".bubble-kind")!;
+        Assert.Contains("Bash", head.TextContent);   // which tool (its name, else its kind)
+        Assert.Contains("completed", head.TextContent);
+        Assert.Equal(command, tool.QuerySelector("pre.tool-cmd")!.TextContent);   // the whole command, apart from its output
+        // the output is collapsed to its first six lines, with the way to show it all
+        Assert.Equal(Lines(6, "├── dir"), tool.QuerySelector("pre.tool-out")!.TextContent);
+        IElement toggle = tool.QuerySelector("button.fold-toggle")!;
+        Assert.Equal("Show all 40 lines", toggle.TextContent.Trim());
+        Assert.Equal("false", toggle.GetAttribute("aria-expanded"));
+
+        await entry.InvokeAsync(() => entry.Find(".tool button.fold-toggle").Click());
+        Assert.Equal(output, entry.Find("pre.tool-out").TextContent);   // expanded in place
+        Assert.Equal("Collapse", entry.Find(".tool button.fold-toggle").TextContent.Trim());
+        Assert.Equal("true", entry.Find(".tool button.fold-toggle").GetAttribute("aria-expanded"));
+        Assert.Empty(entry.FindAll("[role=menu]"));   // the toggle opens no menu
+        // a key or a double-click on the toggle stops there: the entry's menu never gets it
+        await Assert.ThrowsAsync<MissingEventHandlerException>(() => entry.Find(".tool button.fold-toggle").KeyDownAsync(new KeyboardEventArgs { Key = "Enter" }));
+        await Assert.ThrowsAsync<MissingEventHandlerException>(() => entry.Find(".tool button.fold-toggle").DoubleClickAsync(new MouseEventArgs { Detail = 2 }));
+        Assert.Empty(entry.FindAll("[role=menu]"));
+        await entry.InvokeAsync(() => entry.Find(".tool button.fold-toggle").Click());
+        Assert.Equal(Lines(6, "├── dir"), entry.Find("pre.tool-out").TextContent);
+
+        // a short output shows whole, with no toggle
+        IRenderedComponent<ChatBubble> small = Entry(ctx, new ToolPart("t2", "ls", "execute", "completed", [], [], Lines(3), "Bash"));
+        Assert.Equal(Lines(3), small.Find("pre.tool-out").TextContent);
+        Assert.Empty(small.FindAll("button.fold-toggle"));
+
+        string css = ChatCss();
+        foreach (string block in new[] { "tool-cmd", "tool-out" })
+            Assert.Matches(@"\." + block + @"[^{]*\{[^}]*white-space:\s*pre-wrap", css);   // monospace blocks whose long lines wrap
+    }
+
+    [Fact(DisplayName = "A long code block in a reply is collapsed to its first lines; a short one shows whole")]
+    public async Task LongReplyCodeIsCollapsed()
+    {
+        await using BunitContext ctx = NewContext();
+        string text = $"Here is the tree from the repo root:\n\n```\n{Lines(30, "|-- dir")}\n```\n\nAnd a short one:\n\n```\nls -la\n```\n\nThat is all.";
+        IRenderedComponent<ChatBubble> entry = Entry(ctx, new ReplyPart(text));
+
+        IElement reply = entry.Find(".bubble.reply");
+        Assert.Equal("reply", Tag(reply));
+        Assert.Contains("Here is the tree from the repo root:", reply.TextContent);
+        Assert.Contains("That is all.", reply.TextContent);
+        IElement fold = Assert.Single(reply.QuerySelectorAll(".fold"));   // only the long block folds
+        Assert.Equal(Lines(6, "|-- dir"), fold.QuerySelector("pre")!.TextContent);
+        Assert.Equal("Show all 30 lines", fold.QuerySelector("button.fold-toggle")!.TextContent.Trim());
+        Assert.Contains(reply.QuerySelectorAll("pre"), p => p.TextContent.Trim() == "ls -la");   // the short block, whole
+
+        await entry.InvokeAsync(() => entry.Find(".reply button.fold-toggle").Click());
+        Assert.Equal(Lines(30, "|-- dir"), entry.Find(".reply .fold pre").TextContent);
+        Assert.Empty(entry.FindAll("[role=menu]"));
+    }
+
+    [Fact(DisplayName = "No block inside the chat scrolls on its own")]
+    public void NothingScrollsInsideTheChat()
+    {
+        string css = ChatCss();
+        // only the column itself, the "/" completion over the box and the prompts browser's list scroll; no tool output, diff or code block in the column
+        string[] scrolling = [.. Regex.Matches(css, @"([^{}]+)\{[^}]*overflow(?:-[xy])?:[^;}]*\b(?:auto|scroll)\b").Select(m => m.Groups[1].Value.Trim().Split('\n').Last().Trim())];
+        Assert.Equal([".chat-slash", ".chat-turns", ".ov-sel .ov-prompts"], scrolling.Order());
+        Assert.DoesNotMatch(@"\.(tool-out|tool-cmd|tool-diff pre|fold pre)[^{]*\{[^}]*max-height", css);
+    }
+
+    [Fact(DisplayName = "Chat entries are separated by straight lines, not bubbles, each kind named by a solid coloured tag")]
+    public async Task EntriesAreDividedNotBubbled()
+    {
+        int item = repo.CreateItem("Demo item for the dividers");
         await using FakeAcpAgent agent = new("all") { BoardItem = item };
         await using ChatSession chat = new(agent, new BoardBridge());
         await ChatTurns.AnsweredAsync(chat, Prompt, repo.Path, Wait);
         await using BunitContext ctx = NewContext();
+        await using FakeAcpAgent asking = new("permission");
+        await using ChatSession waiting = new(asking);
+        Task send = waiting.SendAsync("edit the readme", repo.Path);
+        await ChatTurns.WaitingPermissionAsync(waiting, Wait);
 
         IRenderedComponent<ChatStream> column = Column(ctx, chat, repo.Path);
+        IRenderedComponent<ChatStream> second = Column(ctx, waiting, repo.Path);
 
-        IElement tool = Assert.Single(column.FindAll(".bubble.tool"));
-        IElement head = tool.QuerySelector(".bubble-kind")!;
-        Assert.Contains("tool: edit", head.TextContent);   // which tool (its name, else its kind), after its time
-        Assert.Contains("completed", head.TextContent);
-        Assert.Equal(FakeAcpAgent.All.EditTitle, tool.QuerySelector("pre.tool-cmd")!.TextContent);   // the command, apart from
-        Assert.Equal(FakeAcpAgent.All.EditOutput, tool.QuerySelector("pre.tool-out")!.TextContent);   // its output
+        Assert.Equal("prompt", Tag(column.Find(".chat-turn .chat-entry.prompt")));
+        Assert.Equal(Prompt, column.Find(".chat-turn .chat-prompt").TextContent);
+        string?[] tags = [.. column.FindAll(".chat-turn .bubble").Select(Tag).Distinct()];
+        Assert.Subset(new HashSet<string?> { "reply", "event", "tool", "plan", "permission" }, tags.ToHashSet());   // every entry is tagged with its kind
+        Assert.Superset(new HashSet<string?> { "reply", "event", "tool" }, tags.ToHashSet());
+        Assert.All(column.FindAll(".chat-turn .bubble"), b => Assert.Contains("chat-entry", b.ClassList));
+        Assert.Equal("permission", Tag(second.Find(".bubble.perm")));
+
         string css = ChatCss();
-        foreach (string block in new[] { "tool-cmd", "tool-out" })
-            Assert.Matches(@"\." + block + @"[^{]*\{[^}]*white-space:\s*pre-wrap", css);   // monospace blocks whose long lines wrap
+        string entry = Rule(css, ".chat-entry");
+        Assert.DoesNotMatch(@"border-radius:\s*[1-9]", entry);   // no rounded rectangle
+        Assert.Matches(@"border-top:\s*1px solid var\(--line-soft\)", entry);   // a straight line between entries, as the feed has
+        Assert.Matches(@"background:\s*transparent", entry);   // plain text on the pane
+        Assert.Matches(@"border-left:\s*\d+px solid var\(--bub\)", entry);   // the kind's mark on the left, solid
+        string tag = Rule(css, ".kind-tag");
+        Assert.Matches(@"background:\s*var\(--bub\)", tag);   // the tag is filled with the kind's colour
+        Assert.DoesNotMatch(@"border:[^;]*(currentColor|var\(--bub\))", tag);   // not a coloured outline
+        Assert.DoesNotMatch(@"border:[^;]*currentColor", Rule(css, ".tool-status"));
+        Assert.Equal(("--peach", "--mint", "--lilac", "--lilac"), (ColourOf("prompt"), ColourOf("reply"), ColourOf("tool"), ColourOf("perm")));
     }
 
     [Fact(DisplayName = "Every chat entry shows its day and time")]
@@ -276,7 +382,7 @@ public sealed class ShowingWhatTheAgentDidTests : IDisposable
 
         IRenderedComponent<ChatStream> column = Column(ctx, chat, repo.Path);
 
-        Assert.Equal(PromptFinder.When(turn.At), column.Find(".chat-turn > time.chat-when").TextContent);   // the prompt, "Fri 14:58" as the feed and the strip say it
+        Assert.Equal(PromptFinder.When(turn.At), column.Find(".chat-turn .chat-entry.prompt time.chat-when").TextContent);   // the prompt, "Fri 14:58" as the feed and the strip say it
         IReadOnlyList<IElement> bubbles = column.FindAll(".chat-turn .bubble");
         Assert.Equal(turn.Parts.Count, bubbles.Count);
         Assert.Equal(turn.Parts.Select(p => PromptFinder.When(p.At)), bubbles.Select(b => b.QuerySelector("time.bubble-when")?.TextContent));   // each reply, event, tool call, plan and question
@@ -430,8 +536,8 @@ public sealed class ShowingWhatTheAgentDidTests : IDisposable
         Assert.Null(ui.Dialog);
     }
 
-    [Fact(DisplayName = "New chat closes a stored chat shown in the panel; a project switch leaves it shown")]
-    public async Task NewChatClosesTheStoredView()
+    [Fact(DisplayName = "New chat closes an adopted chat shown in the panel; a project switch leaves it shown")]
+    public async Task NewChatClosesTheAdoptedChat()
     {
         using DemoRepo other = new();
         ChatStore store = new(new BoardStorageSettings(Path.Combine(Path.GetTempPath(), "rtm-c4-data-" + Guid.NewGuid().ToString("N")[..8]), StorageProviders.Builtin)) { Secrets = () => [] };
@@ -451,23 +557,215 @@ public sealed class ShowingWhatTheAgentDidTests : IDisposable
         Assert.True(ws.Switch(repo.Path).Success);
         IReadOnlyList<ChatSession.Turn> turns;
         using (OpenSpecStoreApi.InRepo(other.Path)) turns = StoredTurns.From(stored, _ => false);
-        chat.Finder.Load(stored, turns);   // a stored chat of the other project, shown in the panel
+        await chat.AdoptAsync(stored, other.Path, turns);   // #wi263: a stored chat of the other project, adopted: it is the chat now
         IRenderedComponent<ChatPanel> panel = ctx.Render<ChatPanel>();
-        Assert.Contains("Stored chat", panel.Find(".chat-stored").TextContent);
+        Assert.Equal(["the other project's chat"], panel.FindAll(".chat-turns .chat-turn .chat-prompt").Select(p => p.TextContent));
+        Assert.Empty(panel.FindAll(".chat-stored"));   // no banner: it is not a view over the live chat
+        Assert.Equal(Path.GetFileName(other.Path), panel.Find(".chat-project").TextContent.Trim());   // the chat names its project
 
-        // a project switch: browsing is independent of the chat, the stored view stays
+        // a project switch: browsing is independent of the chat, the adopted chat stays
         Assert.True(ws.Switch(other.Path).Success);
         ws.Notify();
         await Task.Delay(300);
-        Assert.Contains("Stored chat", panel.Find(".chat-stored").TextContent);
-        Assert.Same(stored, chat.Finder.Stored);
+        Assert.Equal(["the other project's chat"], panel.FindAll(".chat-turns .chat-turn .chat-prompt").Select(p => p.TextContent));
+        Assert.Equal(stored.Summary.Id, chat.Id);
 
         // New chat: the panel shows the new live chat
         IRenderedComponent<ChatList> chats = ctx.Render<ChatList>();
         await panel.InvokeAsync(() => chats.Find("button.ov-new").ClickAsync(new MouseEventArgs())).WaitAsync(Wait);
-        panel.WaitForAssertion(() => Assert.Empty(panel.FindAll(".chat-stored")), Wait);
-        Assert.Null(chat.Finder.Stored);
+        panel.WaitForAssertion(() => Assert.Empty(panel.FindAll(".chat-turns .chat-turn")), Wait);
+        Assert.Equal(ChatKind.Live, chat.Kind);
         Assert.Empty(chat.Turns);
+    }
+
+    // ── #wi263 2.2: picking a stored chat makes it the chat ──
+
+    private static ChatStore NewStore() => new(new BoardStorageSettings(Path.Combine(Path.GetTempPath(), "rtm-c4-data-" + Guid.NewGuid().ToString("N")[..8]), StorageProviders.Builtin)) { Secrets = () => [] };
+
+    private static string[] PromptsShown(IRenderedComponent<ChatPanel> panel) => [.. panel.FindAll(".chat-turns .chat-turn .chat-prompt").Select(p => p.TextContent)];
+
+    private static Task Pick(IRenderedComponent<ChatList> chats, string firstPrompt) =>
+        chats.InvokeAsync(() => chats.FindAll(".ov-chats .ov-chat").Single(c => c.TextContent.Contains(firstPrompt)).ClickAsync(new MouseEventArgs()));
+
+    /// <summary>A chat file as another computer (or another agent) wrote it, synced here: one prompt and its reply.</summary>
+    private static string OtherChatFile(ChatStore store, string root, string id, string computer, string agent, string prompt)
+    {
+        string folder = store.Folder(root);
+        Directory.CreateDirectory(folder);
+        File.WriteAllLines(Path.Combine(folder, id + ".jsonl"),
+        [
+            new JsonObject { ["k"] = "chat", ["id"] = id, ["repo"] = "demo", ["agent"] = agent, ["created"] = "2026-11-30T09:10:00.0000000+01:00", ["computer"] = computer, ["sessionId"] = "s-other" }.ToJsonString(),
+            new JsonObject { ["k"] = "prompt", ["n"] = 1, ["at"] = "2026-11-30T09:10:01.0000000+01:00", ["text"] = prompt, ["att"] = new JsonArray() }.ToJsonString(),
+            new JsonObject { ["k"] = "reply", ["n"] = 1, ["text"] = "Answered over there." }.ToJsonString(),
+            new JsonObject { ["k"] = "end", ["n"] = 1, ["stopReason"] = "end_turn" }.ToJsonString(),
+        ]);
+        return id;
+    }
+
+    [Fact(DisplayName = "Picking a stored chat makes it the chat: no stored-chat banner, its turns stay, and the next message is appended to its file")]
+    public async Task PickingAStoredChatMakesItTheChat()
+    {
+        ChatStore store = NewStore();
+        await using (FakeAcpAgent older = new("reply"))
+        await using (ChatSession done = new(older, store: store))
+            await done.SendAsync("the older chat", repo.Path).WaitAsync(Wait);
+        string olderId = Assert.Single(store.List(repo.Path)).Id;
+        await using FakeAcpAgent agent = new("reply") { Resume = true };
+        await using ChatSession chat = new(agent, store: store);
+        await using BunitContext ctx = NewContext();
+        ctx.Services.AddSingleton(chat);
+        ctx.Services.AddSingleton(store);
+        Assert.True(ctx.Services.GetRequiredService<Workspace>().Open(repo.Path).Success);
+        IRenderedComponent<ChatPanel> panel = ctx.Render<ChatPanel>();
+        IRenderedComponent<ChatList> chats = ctx.Render<ChatList>();
+
+        await Pick(chats, "the older chat");
+
+        Assert.Equal(["the older chat"], PromptsShown(panel));
+        Assert.Empty(panel.FindAll(".chat-stored"));
+        Assert.Equal(olderId, chat.Id);
+        IElement listed = Assert.Single(chats.FindAll(".ov-chats .ov-chat"));
+        Assert.Equal("true", listed.GetAttribute("aria-current"));
+        Assert.Contains("this chat", listed.TextContent);
+        Assert.Contains(FakeAcpAgent.ReplyChunks("the older chat")[0], panel.Find(".chat-turns .bubble.reply").TextContent);
+
+        // the next message goes on in it: appended to its file, drawn under its turns
+        await panel.InvokeAsync(() => panel.FindComponent<ChatInput>().Find("textarea.chat-input").Input("the next prompt"));
+        await panel.InvokeAsync(() => panel.FindComponent<ChatInput>().Find("textarea.chat-input").KeyDownAsync(new KeyboardEventArgs { Key = "Enter" }));
+        panel.WaitForAssertion(() => Assert.Equal(["the older chat", "the next prompt"], PromptsShown(panel)), Wait);
+        panel.WaitForAssertion(() => Assert.False(chat.Running), Wait);
+        ChatSummary kept = Assert.Single(store.List(repo.Path));
+        Assert.Equal((olderId, 2), (kept.Id, kept.Prompts));
+        Assert.Equal(ChatKind.Live, chat.Kind);
+        Assert.Contains(agent.Received, m => (string?)m["method"] == "session/resume");
+    }
+
+    [Fact(DisplayName = "The line under the chat says whether the next message continues the session or starts a new one with the chat as context")]
+    public async Task TheLineUnderTheChatSaysWhatTheNextMessageDoes()
+    {
+        ChatStore store = NewStore();
+        await using (FakeAcpAgent older = new("reply"))
+        await using (ChatSession done = new(older, store: store))
+            await done.SendAsync("the older chat", repo.Path).WaitAsync(Wait);
+        ChatLog noSession = store.Start(repo.Path, "claude-agent-acp", null, null);   // a chat whose agent was never reached: no session id
+        noSession.Prompt("the chat that never got an answer");
+        noSession.End("error", null, "The agent stopped: it broke");
+        await using FakeAcpAgent agent = new("reply") { Resume = true };
+        await using ChatSession chat = new(agent, store: store);
+        await using BunitContext ctx = NewContext();
+        ctx.Services.AddSingleton(chat);
+        ctx.Services.AddSingleton(store);
+        Assert.True(ctx.Services.GetRequiredService<Workspace>().Open(repo.Path).Success);
+        IRenderedComponent<ChatPanel> panel = ctx.Render<ChatPanel>();
+        IRenderedComponent<ChatList> chats = ctx.Render<ChatList>();
+        Assert.Empty(panel.FindAll(".chat-continue"));   // a new chat: no line
+
+        await Pick(chats, "the older chat");
+        IElement line = panel.Find(".chat-continue");
+        Assert.Equal("status", line.GetAttribute("role"));
+        Assert.Equal($"Stored chat of {PromptFinder.When(chat.Turns[0].At)}. Your next message continues its session fake-ses… (claude-agent-acp).", line.TextContent.Trim());
+
+        await Pick(chats, "the chat that never got an answer");
+        Assert.Equal($"Stored chat of {PromptFinder.When(chat.Turns[0].At)}. Your next message starts a new session with this chat as context.", panel.Find(".chat-continue").TextContent.Trim());
+
+        await Pick(chats, "the older chat");
+        await panel.InvokeAsync(() => panel.FindComponent<ChatInput>().Find("textarea.chat-input").Input("go on"));
+        await panel.InvokeAsync(() => panel.FindComponent<ChatInput>().Find("textarea.chat-input").KeyDownAsync(new KeyboardEventArgs { Key = "Enter" }));
+        panel.WaitForAssertion(() => Assert.Equal(["the older chat", "go on"], PromptsShown(panel)), Wait);
+        panel.WaitForAssertion(() => Assert.Empty(panel.FindAll(".chat-continue")), Wait);   // the session continued: nothing to say
+    }
+
+    [Fact(DisplayName = "A chat from another computer is read only, and Continue here starts a new chat on this computer that names it")]
+    public async Task AChatFromAnotherComputerIsReadOnlyUntilContinueHere()
+    {
+        string data = Path.Combine(Path.GetTempPath(), "rtm-c4-data-" + Guid.NewGuid().ToString("N")[..8]);
+        ItemsCache.UseIndex(Path.Combine(data, "index"));   // the context of the new chat is read from the chat index
+        Caches.Install();
+        ChatStore store = new(new BoardStorageSettings(Path.Combine(data, "data"), StorageProviders.Builtin)) { Secrets = () => [] };
+        string otherId = OtherChatFile(store, repo.Path, "20261130-091000-beef", "beef0000", "claude-agent-acp", "a chat from the other computer");
+        string otherAgent = OtherChatFile(store, repo.Path, "20261130-091500-" + store.Computer[..4], store.Computer, "Fake 1.0", "a chat another agent ran here");
+        await using FakeAcpAgent agent = new("reply") { Resume = true };
+        await using ChatSession chat = new(agent, store: store);
+        await using BunitContext ctx = NewContext();
+        ctx.Services.AddSingleton(chat);
+        ctx.Services.AddSingleton(store);
+        Assert.True(ctx.Services.GetRequiredService<Workspace>().Open(repo.Path).Success);
+        await BoardWriter.Idle().WaitAsync(Wait);   // the open's reconcile indexed the two files
+        IRenderedComponent<ChatPanel> panel = ctx.Render<ChatPanel>();
+        IRenderedComponent<ChatList> chats = ctx.Render<ChatList>();
+
+        await Pick(chats, "a chat another agent ran here");
+        Assert.Equal(ChatKind.ReadOnly, chat.Kind);
+        Assert.Equal("Read only: this chat ran with Fake 1.0; chats here use claude-agent-acp.", panel.Find(".chat-continue span").TextContent.Trim());
+
+        await Pick(chats, "a chat from the other computer");
+        Assert.Equal(ChatKind.ReadOnly, chat.Kind);
+        Assert.Equal(["a chat from the other computer"], PromptsShown(panel));
+        IElement line = panel.Find(".chat-continue");
+        Assert.Equal("Read only: this chat ran on beef0000.", line.QuerySelector("span")!.TextContent.Trim());
+        Assert.True(panel.Find("textarea.chat-input").HasAttribute("disabled"));
+        await panel.InvokeAsync(() => panel.FindComponent<ChatStream>().Find(".bubble.reply").DoubleClick());
+        Assert.Equal(["New chat from this", "Copy"], panel.FindAll(".chat-turns [role=menu] [role=menuitem]").Select(i => i.TextContent.Trim()));   // no Turn into note on a chat this computer did not write
+        await panel.InvokeAsync(() => panel.Find(".chat-turns .menu-backdrop").Click());
+
+        await panel.InvokeAsync(() => line.QuerySelector("button.chat-back")!.ClickAsync(new MouseEventArgs()));
+        Assert.Equal(ChatKind.Stored, chat.Kind);
+        Assert.False(panel.Find("textarea.chat-input").HasAttribute("disabled"));
+        Assert.EndsWith("Your next message starts a new session with this chat as context.", panel.Find(".chat-continue").TextContent.Trim());
+        await panel.InvokeAsync(() => panel.FindComponent<ChatInput>().Find("textarea.chat-input").Input("going on here"));
+        await panel.InvokeAsync(() => panel.FindComponent<ChatInput>().Find("textarea.chat-input").KeyDownAsync(new KeyboardEventArgs { Key = "Enter" }));
+        panel.WaitForAssertion(() => Assert.Equal(["a chat from the other computer", "going on here"], PromptsShown(panel)), Wait);
+        panel.WaitForAssertion(() => Assert.False(chat.Running), Wait);
+
+        Assert.Equal($"A new chat on this computer, with 1 of 1 turns of the chat of {PromptFinder.When(chat.Turns[0].At)} as context.", panel.Find(".chat-continue").TextContent.Trim());
+        Assert.Equal(["session/new", "session/prompt"], agent.Received.Select(m => (string?)m["method"]).Where(m => m is not null && m.StartsWith("session/", StringComparison.Ordinal)));   // another computer's session is not resumed
+        JsonArray blocks = agent.Received.Single(m => (string?)m["method"] == "session/prompt")["params"]!["prompt"]!.AsArray();
+        Assert.Contains("a chat from the other computer", (string?)blocks[0]!["text"]);
+        ChatSummary made = store.List(repo.Path).Single(c => !c.ReadOnly && c.Id != otherAgent);   // the new file on this computer
+        Assert.Equal(made.Id, chat.Id);
+        Assert.NotEqual(otherId, made.Id);
+        Assert.Equal(1, made.Prompts);
+        JsonObject head = store.Load(repo.Path, made.Id)!.Lines.Last(l => l.Kind == "chat").Json;
+        Assert.Equal(otherId, (string?)head["from"]);
+        Assert.Equal(1, Assert.Single(store.List(repo.Path), c => c.Id == otherId).Prompts);   // the other computer's file is untouched
+    }
+
+    [Fact(DisplayName = "Picking a stored chat while a turn runs asks first, as New chat does")]
+    public async Task PickingAStoredChatWhileATurnRunsAsksFirst()
+    {
+        ChatStore store = NewStore();
+        await using (FakeAcpAgent older = new("reply"))
+        await using (ChatSession done = new(older, store: store))
+            await done.SendAsync("the older chat", repo.Path).WaitAsync(Wait);
+        await using FakeAcpAgent agent = new("permission");   // the turn waits on a permission: it is running
+        await using ChatSession chat = new(agent, store: store);
+        await using BunitContext ctx = NewContext();
+        ctx.Services.AddSingleton(chat);
+        ctx.Services.AddSingleton(store);
+        Assert.True(ctx.Services.GetRequiredService<Workspace>().Open(repo.Path).Success);
+        UiService ui = ctx.Services.GetRequiredService<UiService>();
+        IRenderedComponent<ChatPanel> panel = ctx.Render<ChatPanel>();
+        IRenderedComponent<ChatList> chats = ctx.Render<ChatList>();
+        Task turn = chat.SendAsync("edit the readme", repo.Path);
+        await agent.PermissionAsked.Task.WaitAsync(Wait);
+
+        Task asked = Pick(chats, "the older chat");
+        panel.WaitForAssertion(() => Assert.NotNull(ui.Dialog), Wait);
+        Assert.Equal("A turn is still running. Open the stored chat anyway? The running turn is cancelled and kept in its chat.", ui.Dialog!.Text);
+        ui.Close(null);
+        await asked.WaitAsync(Wait);
+        Assert.True(chat.Running);
+        Assert.Equal(["edit the readme"], PromptsShown(panel));
+
+        asked = Pick(chats, "the older chat");
+        panel.WaitForAssertion(() => Assert.NotNull(ui.Dialog), Wait);
+        ui.Close("yes");
+        await asked.WaitAsync(Wait);
+        await turn.WaitAsync(Wait);
+        Assert.Equal(["the older chat"], PromptsShown(panel));
+        Assert.Equal(ChatKind.Stored, chat.Kind);
+        Assert.Equal(2, store.List(repo.Path).Count);
+        Assert.Contains(store.Load(repo.Path, store.List(repo.Path).Single(c => c.FirstPrompt == "edit the readme").Id)!.Lines, l => l.Kind == "end" && (string?)l.Json["stopReason"] == "cancelled");
     }
 
     [Fact(DisplayName = "A turn that needs Claude's login says so, with Log in beside Try again")]
@@ -544,10 +842,10 @@ public sealed class ShowingWhatTheAgentDidTests : IDisposable
         Assert.Equal(["hello"], chat.Turns.Select(t => t.Prompt));
     }
 
-    [Fact(DisplayName = "A stored chat shown in the panel is still shown when the panel is closed and opened again")]
-    public async Task StoredChatSurvivesThePanel()
+    [Fact(DisplayName = "An adopted chat shown in the panel is still shown when the panel is closed and opened again")]
+    public async Task AdoptedChatSurvivesThePanel()
     {
-        ChatStore store = new(new BoardStorageSettings(Path.Combine(Path.GetTempPath(), "rtm-c4-data-" + Guid.NewGuid().ToString("N")[..8]), StorageProviders.Builtin)) { Secrets = () => [] };
+        ChatStore store = NewStore();
         await using (FakeAcpAgent older = new("reply"))
         await using (ChatSession done = new(older, store: store))
             await done.SendAsync("the older chat", repo.Path).WaitAsync(Wait);
@@ -560,16 +858,18 @@ public sealed class ShowingWhatTheAgentDidTests : IDisposable
         Assert.True(ctx.Services.GetRequiredService<Workspace>().Open(repo.Path).Success);
         IRenderedComponent<ChatPanel> panel = ctx.Render<ChatPanel>();
         IRenderedComponent<ChatList> chats = ctx.Render<ChatList>();   // the side menu's Chats section (#wi255 n1001)
-        await panel.InvokeAsync(() => chats.FindAll(".ov-chats .ov-chat").Single(c => c.TextContent.Contains("the older chat")).Click());
-        Assert.Contains("Stored chat", panel.Find(".chat-stored").TextContent);
+        await Pick(chats, "the older chat");
+        Assert.Equal(["the older chat"], PromptsShown(panel));
 
         await ctx.DisposeComponentsAsync();   // the panel closed (Ctrl+Shift+.) and opened again
         IRenderedComponent<ChatPanel> again = ctx.Render<ChatPanel>();
 
-        Assert.Contains("Stored chat", again.Find(".chat-stored").TextContent);
-        Assert.Equal(["the older chat"], again.FindAll(".chat-turns .chat-turn > .chat-prompt").Select(p => p.TextContent));
+        Assert.Equal(["the older chat"], PromptsShown(again));
+        Assert.Empty(again.FindAll(".chat-stored"));
         Assert.Empty(again.FindAll(".chat-overlay"));   // the overlay itself opens closed
-        await again.InvokeAsync(() => again.Find(".chat-stored button.chat-back").Click());
-        Assert.Equal(["the live prompt"], again.FindAll(".chat-turns .chat-turn > .chat-prompt").Select(p => p.TextContent));
+        Assert.StartsWith("Stored chat of ", again.Find(".chat-continue").TextContent.Trim());
+        IRenderedComponent<ChatList> list = ctx.Render<ChatList>();   // the chat left behind is in the list, with its turns, and comes back the same way
+        await Pick(list, "the live prompt");
+        Assert.Equal(["the live prompt"], PromptsShown(again));
     }
 }

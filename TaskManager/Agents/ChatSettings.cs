@@ -37,6 +37,11 @@ public sealed record ChatSettings
     /// <summary>Chats older than this many days move to the sync's trash (<see cref="ChatStore.Retention"/>).</summary>
     public int RetentionDays { get; init; } = DefaultRetentionDays;
 
+    public const int DefaultContextBudget = 8000;
+
+    /// <summary>#wi263: how much of a stored chat (in tokens, about 4 characters each) goes as context into the first prompt of a new session that continues it.</summary>
+    public int ContextBudget { get; init; } = DefaultContextBudget;
+
     /// <summary><see cref="RetentionDays"/> as a span, kept between 1 day and 10 years whatever the file says.</summary>
     [System.Text.Json.Serialization.JsonIgnore] public TimeSpan Retention => TimeSpan.FromDays(Math.Clamp(RetentionDays, 1, 3650));
 
