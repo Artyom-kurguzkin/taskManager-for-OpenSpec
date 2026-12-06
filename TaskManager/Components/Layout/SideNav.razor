@@ -315,6 +315,8 @@
                 <MenuItem OnClick="worklog.AddNote">Note</MenuItem>
                 <MenuItem OnClick="worklog.AddDecision">Decision</MenuItem>
                 @if (worklog.AddBug is { } addBug) { <MenuItem OnClick="addBug">Bug</MenuItem> }
+                @if (worklog.AddQuestion is { } addQuestion) { <MenuItem OnClick="addQuestion">Question</MenuItem> }
+                @if (worklog.AddPending is { } addPending) { <MenuItem OnClick="addPending">Pending decision</MenuItem> }
                 <MenuItem OnClick="worklog.AddSubtask">Subtask</MenuItem>
                 <MenuItem OnClick="worklog.LinkDocument">Link document</MenuItem>
                 @if (worklog.CanLinkTest?.Invoke() ?? true) { <MenuItem OnClick="worklog.LinkTest">Link test</MenuItem> }

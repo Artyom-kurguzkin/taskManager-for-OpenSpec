@@ -55,7 +55,7 @@ internal static class ReplayFiles
         }
         string? S(string key) => f[key] is JsonValue v && v.TryGetValue(out string? s) ? s : null;
         List<string>? L(string key) => f[key] is JsonArray a && a.Count > 0 ? [.. a.Select(x => x?.ToString()).OfType<string>()] : null;
-        meta.Kind = S("kind") switch { "decision" => NoteKinds.Decision, "bug" => NoteKinds.Bug, _ => null };
+        meta.Kind = S("kind") is { } kind && NoteKinds.All.Contains(kind) ? kind : null;
         meta.Title = S("title") is { Length: > 0 } title ? title : null;
         meta.Links = L("links");
         meta.Commits = L("commits");

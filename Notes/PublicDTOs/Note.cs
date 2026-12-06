@@ -78,7 +78,9 @@ public static class NoteKinds
 {
     public const string Decision = "decision";
     public const string Bug = "bug";             // a bug report: what is wrong, how to see it
-    public static readonly IReadOnlyList<string> All = [Decision, Bug];
+    public const string Question = "question";   // something to find out
+    public const string PendingDecision = "pending-decision";   // a decision still to make
+    public static readonly IReadOnlyList<string> All = [Decision, Bug, Question, PendingDecision];
 }
 
 /// <summary>A reference found in note text. Kind is "doc" ([[path]]), "item" (#wiN) or "note" (#nN).</summary>
