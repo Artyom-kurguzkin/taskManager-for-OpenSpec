@@ -29,7 +29,7 @@ public sealed record AppSettings(
     Dictionary<string, string>? Shortcuts = null);   // #wi257 1.3: the keyboard shortcuts the user changed (Shortcuts.Defaults' id -> chord); null = every default
 
 /// <summary>A pane of the saved layout (#wi255 1.2): "browser" or "chat", and its width in px as dragged (null: an equal share).</summary>
-public sealed record SavedPane(string Kind, double? Width = null);
+public sealed record SavedPane(string Kind, double? Width = null, string? View = null);   // #wi267: the pane's board view
 
 /// <summary>The widths the user can drag the side menu and the right panel to (#wi239), in px.</summary>
 public static class PanelWidths
@@ -559,10 +559,10 @@ public sealed class SettingsStore
     public void ToggleProjectHidden(string repo) => Update(s => s with { HiddenProjects = Toggle(s.HiddenProjects, Key(repo)) });
     public bool MenuSectionOpen(string section) => Current.OpenMenuSections?.Contains(section) ?? false;
     public void ToggleMenuSection(string section) => Update(s => s with { OpenMenuSections = Toggle(s.OpenMenuSections, section) });
-    /// <summary>#wi255 1.2: the window's panes as they are now; one browser view is the default and saves nothing.</summary>
+    /// <summary>#wi255 1.2: the window's panes as they are now; one browser view that never chose a view is the default and saves nothing.</summary>
     public void SavePaneLayout(IReadOnlyList<SavedPane> panes)
     {
-        List<SavedPane>? layout = panes.Count == 1 && panes[0].Kind != Panes.ChatKind ? null : [.. panes];
+        List<SavedPane>? layout = panes.Count == 1 && panes[0].Kind != Panes.ChatKind && panes[0].View is null ? null : [.. panes];
         if ((Current.PaneLayout ?? []).SequenceEqual(layout ?? [])) return;
         Update(s => s with { PaneLayout = layout });
     }

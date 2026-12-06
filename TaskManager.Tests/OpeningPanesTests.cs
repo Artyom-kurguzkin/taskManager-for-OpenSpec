@@ -227,6 +227,84 @@ public sealed class OpeningPanesTests : IDisposable
         Assert.Contains("400.0fr", style);
     }
 
+    /// <summary>#wi267: the layout menu's pick (Board, List, Calendar) in the tracked pane.</summary>
+    private static async Task ChooseView(IRenderedComponent<MainLayout> layout, string view)
+    {
+        await layout.InvokeAsync(() => layout.Find("button[aria-label=Layout]").Click());
+        await layout.InvokeAsync(() => layout.FindAll("[role=menu] [role=menuitem]").First(i => i.TextContent.Trim() == view).Click());
+    }
+
+    private static string?[] Views(BunitContext ctx) => [.. PanesOf(ctx).All.Select(p => p.View)];
+
+    /// <summary>The window on the board with the layout's menu: one pane, then a second one opened from the palette (the tracked one).</summary>
+    private static async Task<IRenderedComponent<MainLayout>> OnTheBoard(BunitContext ctx)
+    {
+        IRenderedComponent<MainLayout> layout = Layout(ctx);
+        ctx.Services.GetRequiredService<NavigationManager>().NavigateTo("");
+        return layout;
+    }
+
+    [Fact(DisplayName = "Each pane keeps its own board view: Calendar in one and List in another leave each other as they were")]
+    public async Task EachPaneKeepsItsOwnView()
+    {
+        await using FakeAcpAgent agent = new("reply");
+        await using ChatSession chat = new(agent, store: store);
+        await using BunitContext ctx = NewContext(agent, chat);
+        IRenderedComponent<MainLayout> layout = await OnTheBoard(ctx);
+
+        await ChooseView(layout, "Calendar");
+        Assert.Equal(["calendar"], Views(ctx));
+        await Pick(layout, "Browser view");
+        Assert.Equal(["calendar", "board"], Views(ctx));   // the new browser view opens on the board, not on the other pane's view
+        await ChooseView(layout, "List");   // in the new pane, which is tracked
+        Assert.Equal(["calendar", "list"], Views(ctx));   // the first pane stays on the calendar
+        layout.WaitForAssertion(() => Assert.NotEmpty(layout.FindAll("section.pane[data-pane='1'] .rm-grid")), Wait);
+        Assert.Empty(layout.FindAll("section.pane[data-pane='2'] .rm-grid"));
+
+        await layout.InvokeAsync(() => layout.Instance.TrackPane(-1));
+        await ChooseView(layout, "Board");
+        Assert.Equal(["board", "list"], Views(ctx));   // the second pane stays on the list
+        Assert.Equal("Board", layout.Find("button[aria-label=Layout] .nav-l").TextContent.Trim());
+        await layout.InvokeAsync(() => layout.Instance.TrackPane(1));
+        Assert.Equal("List", layout.Find("button[aria-label=Layout] .nav-l").TextContent.Trim());   // the menu shows the tracked pane's view
+    }
+
+    [Fact(DisplayName = "A new browser view opens on the board, whatever view the tracked pane shows")]
+    public async Task ANewBrowserViewOpensOnTheBoard()
+    {
+        await using FakeAcpAgent agent = new("reply");
+        await using ChatSession chat = new(agent, store: store);
+        await using BunitContext ctx = NewContext(agent, chat);
+        IRenderedComponent<MainLayout> layout = await OnTheBoard(ctx);
+
+        await ChooseView(layout, "Calendar");
+        await Pick(layout, "Browser view");
+        Assert.Equal("board", PanesOf(ctx).Active.View);
+        Assert.Equal("Board", layout.Find("button[aria-label=Layout] .nav-l").TextContent.Trim());
+    }
+
+    [Fact(DisplayName = "The view of each pane is saved with the pane layout and restored at start")]
+    public async Task EachPanesViewSurvivesARestart()
+    {
+        await using FakeAcpAgent agent = new("reply");
+        await using (ChatSession chat = new(agent, store: store))
+        await using (BunitContext ctx = NewContext(agent, chat))
+        {
+            IRenderedComponent<MainLayout> layout = await OnTheBoard(ctx);
+            await ChooseView(layout, "Calendar");
+            await Pick(layout, "Browser view");
+            await ChooseView(layout, "List");
+            SettingsStore settings = ctx.Services.GetRequiredService<SettingsStore>();
+            Assert.Equal(["calendar", "list"], settings.Current.PaneLayout!.Select(p => p.View));
+            settings.Flush();
+        }
+
+        await using ChatSession again = new(agent, store: store);
+        await using BunitContext next = NewContext(agent, again);
+        Layout(next);
+        Assert.Equal(["calendar", "list"], Views(next));
+    }
+
     /// <summary>The widths the panes hold now, left to right (0: an equal share), as the layout is saved.</summary>
     private static double[] Widths(BunitContext ctx) => [.. PanesOf(ctx).All.Select(p => p.Width ?? 0)];
 
