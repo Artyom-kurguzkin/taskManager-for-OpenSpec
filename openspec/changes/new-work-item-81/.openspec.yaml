@@ -1,0 +1,13 @@
+schema: spec-driven
+skip_specs: true
+created: 2026-12-06
+x-rtm:
+  id: 275
+  title: All menu elements should be draggable to right menu
+  status: Backlog
+  contributors: [Artyom-kurguzkin]
+  features: [general-ux]
+  label: feature
+  started: 2026-12-06
+  due: 2026-12-06
+  moved: 2026-12-06

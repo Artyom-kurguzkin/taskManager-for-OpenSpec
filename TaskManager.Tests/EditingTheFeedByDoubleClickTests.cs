@@ -597,14 +597,91 @@ public sealed class EditingTheFeedByDoubleClickTests : IDisposable
         Assert.True(order.IndexOf("preview") < order.IndexOf("textarea"), string.Join(", ", order));
     }
 
-    // #wi215 1.29 (n1020, owner 5 Dec): the author and time took a column of their own beside every entry, an empty strip below them; they share the header line only, the text spans the width.
+    // #wi215 1.29 (n1020, reopened n1047): the author and time share the header line (a flex row, the author and time pushed right), the text and pictures are plain blocks below it; the grid that
+    // gave the time a column of its own let a wide picture squeeze the header column to a letter.
     [Fact(DisplayName = "A feed entry's author and time sit on its header line only: the entry's text and pictures span the whole width below")]
-    public void AuthorAndTimeShareTheHeaderLine()
+    public async Task AuthorAndTimeShareTheHeaderLine()
     {
+        (int item, int mine, _) = Item();
+        using (OpenSpecStoreApi.InRepo(repo.Path)) Assert.True(NotesApi.AttachBytes(mine, "shot.png", [0x89, 0x50, 0x4E, 0x47, 1, 2, 3]).Success);
+        await using BunitContext ctx = NewContext();
+        IRenderedComponent<Worklog> feed = Feed(ctx, item);
+        feed.WaitForElement($".wk-e[data-note='{mine}'] .wk-atts img", Wait);
+        var entry = feed.Find($".wk-e[data-note='{mine}']");
+        Assert.NotNull(entry.QuerySelector(".wk-line > .wk-meta"));                      // the author and time are in the header line...
+        Assert.Single(entry.QuerySelectorAll(".wk-meta"));
+        Assert.Null(entry.QuerySelector(".wk-atts")!.Closest(".wk-line"));               // ...and the pictures are not
+        Assert.Null(entry.QuerySelector(".wk-body")?.Closest(".wk-line"));
+        foreach (var e in feed.FindAll(".wk-list .wk-e")) Assert.NotNull(e.QuerySelector(".wk-line > .wk-meta"));   // an event's too
+
         string css = AppCss();
-        Assert.Matches(@"\.wk-e:not\(\.wk-edit\) > \.wk-main\s*\{[^}]*display:\s*contents", css);           // the header line, the text and the pictures are the entry's own grid items
-        Assert.Matches(@"\.wk-meta\s*\{[^}]*grid-row:\s*1;[^}]*grid-column:\s*2", css);                       // the author and time: the header line's row, its right end
-        Assert.Matches(@"\.wk-e > \.wk-body,\s*\.wk-e > \.wk-atts\s*\{[^}]*grid-column:\s*1 / -1", css);     // the text and the pictures: both columns
+        Assert.Matches(@"\.wk-meta\s*\{[^}]*margin-left:\s*auto", css);                 // pushed to the right end of the line
+        Assert.Matches(@"\.wk-line\s*\{[^}]*flex-wrap:\s*wrap", css);                   // and wrapping, never squeezed
+        Assert.DoesNotMatch(@"\.wk-main\s*\{[^}]*display:\s*contents", css);            // no shared grid for a picture to distort
+    }
+
+    // #wi215 1.35 (n1052, owner 6 Dec): two more kinds of entry next to the decision and the bug: a question and a pending decision.
+    [Fact(DisplayName = "A note's menu offers Make it a question and Make it a pending decision; picking one tags the entry Question or Pending decision")]
+    public async Task MenuMakesAQuestionAndAPendingDecision()
+    {
+        (int item, int mine, _) = Item();
+        await using BunitContext ctx = NewContext();
+        IRenderedComponent<Worklog> feed = Feed(ctx, item);
+        feed.WaitForElement($".wk-e[data-note='{mine}']", Wait);
+        await feed.InvokeAsync(() => feed.Find($".wk-e[data-note='{mine}']").DoubleClick());
+        feed.WaitForElement("[role=menu]", Wait);
+        string[] choices = [.. feed.FindAll("[role=menu] [role=menuitem]").Select(i => i.TextContent.Trim())];
+        Assert.Contains("Make it a question", choices);
+        Assert.Contains("Make it a pending decision", choices);
+
+        await feed.InvokeAsync(() => feed.FindAll("[role=menu] [role=menuitem]").First(i => i.TextContent.Trim() == "Make it a question").Click());
+        feed.WaitForAssertion(() => Assert.Equal("Question", feed.Find($".wk-e[data-note='{mine}'] .wk-tag").TextContent.Trim()), Wait);
+        Assert.Contains("kind-questions", feed.Find($".wk-e[data-note='{mine}']").ClassList);
+
+        await feed.InvokeAsync(() => feed.Find($".wk-e[data-note='{mine}']").DoubleClick());
+        feed.WaitForElement("[role=menu]", Wait);
+        var items = feed.FindAll("[role=menu] [role=menuitem]").Select(i => i.TextContent.Trim()).ToList();
+        Assert.DoesNotContain("Make it a question", items);   // it is one already
+        await feed.InvokeAsync(() => feed.FindAll("[role=menu] [role=menuitem]").First(i => i.TextContent.Trim() == "Make it a pending decision").Click());
+        feed.WaitForAssertion(() => Assert.Equal("Pending decision", feed.Find($".wk-e[data-note='{mine}'] .wk-tag").TextContent.Trim()), Wait);
+        Assert.Contains("kind-pending", feed.Find($".wk-e[data-note='{mine}']").ClassList);
+    }
+
+    [Fact(DisplayName = "A question is filtered by its Questions chip and a pending decision by its Pending chip")]
+    public async Task QuestionsAndPendingDecisionsHaveTheirChips()
+    {
+        (int item, int plain, _) = Item();
+        int question, pending;
+        using (OpenSpecStoreApi.InRepo(repo.Path))
+        {
+            int Note(string body, string kind)
+            {
+                (bool ok, string why, int id) = NotesApi.Create(item, Me, DateTime.Now, kind);
+                Assert.True(ok, why);
+                Assert.True(NotesApi.SaveBody(id, body).Success);
+                return id;
+            }
+            question = Note("which database", NoteKinds.Question);
+            pending = Note("buy or build", NoteKinds.PendingDecision);
+        }
+        await using BunitContext ctx = NewContext();
+        UiService ui = ctx.Services.GetRequiredService<UiService>();
+        IRenderedComponent<Worklog> feed = Feed(ctx, item);
+        feed.WaitForElement($".wk-e[data-note='{question}']", Wait);
+        Assert.Equal("Question", feed.Find($".wk-e[data-note='{question}'] .wk-tag").TextContent.Trim());
+        Assert.Equal("Pending decision", feed.Find($".wk-e[data-note='{pending}'] .wk-tag").TextContent.Trim());
+        Assert.Contains("Questions", WorklogFilters.Kinds);
+        Assert.Contains("Pending", WorklogFilters.Kinds);
+
+        await feed.InvokeAsync(() => ui.ClickWorklogKind("Questions"));
+        feed.WaitForAssertion(() => Assert.Empty(feed.FindAll($".wk-e[data-note='{plain}']")), Wait);
+        Assert.NotEmpty(feed.FindAll($".wk-e[data-note='{question}']"));
+        Assert.Empty(feed.FindAll($".wk-e[data-note='{pending}']"));
+
+        await feed.InvokeAsync(() => ui.ClickWorklogKind("Pending"));
+        feed.WaitForElement($".wk-e[data-note='{pending}']", Wait);
+        Assert.NotEmpty(feed.FindAll($".wk-e[data-note='{question}']"));
+        Assert.Empty(feed.FindAll($".wk-e[data-note='{plain}']"));
     }
 
     // #wi215 1.30 (n1023, owner 5 Dec): a picture attached to a note, or embedded in the description, can be taken off again while editing.
@@ -665,6 +742,28 @@ public sealed class EditingTheFeedByDoubleClickTests : IDisposable
         Assert.Empty(feed.FindAll($".wk-e[data-note='{twice}'] .wk-body"));
         Assert.Equal("A title of its own", feed.Find($".wk-e[data-note='{mine}'] .wk-title").TextContent);
         Assert.Contains("my note", feed.Find($".wk-e[data-note='{mine}'] .wk-body").TextContent);
+    }
+
+    // #wi215 1.36 (n1060, owner 6 Dec): a plain note saved with the default title "New note" shows no bold heading, as a decision or bug with its default title does; its text stays.
+    [Fact(DisplayName = "A note saved without a title shows no New note heading, only its text")]
+    public async Task UntitledNoteShowsNoNewNoteHeading()
+    {
+        (int item, int mine, _) = Item();
+        int untitled;
+        using (OpenSpecStoreApi.InRepo(repo.Path))
+        {
+            (bool ok, string why, int id) = NotesApi.Create(item, Me);
+            Assert.True(ok, why);
+            untitled = id;
+            Assert.True(NotesApi.SaveBody(untitled, "a note with no title").Success);
+        }
+        await using BunitContext ctx = NewContext();
+        IRenderedComponent<Worklog> feed = Feed(ctx, item);
+        feed.WaitForElement($".wk-e[data-note='{untitled}']", Wait);
+
+        Assert.Empty(feed.FindAll($".wk-e[data-note='{untitled}'] .wk-title"));
+        Assert.DoesNotContain("New note", feed.Find($".wk-e[data-note='{untitled}']").TextContent);
+        Assert.Contains("a note with no title", feed.Find($".wk-e[data-note='{untitled}'] .wk-body").TextContent);
     }
 
     // #wi215 1.33 (n1025, owner 5 Dec): with Bugs and Subtasks chosen alone, the subtask events (added, ticked...) still showed; they are events, shown with Events.

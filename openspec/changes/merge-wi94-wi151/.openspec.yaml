@@ -5,6 +5,7 @@ x-rtm:
   id: 155
   title: remote agent runtime control
   status: In Review
+  priority: high
   contributors: [Artyom-kurguzkin, Claude]
   features: [integration-with-agents]
   label: feature

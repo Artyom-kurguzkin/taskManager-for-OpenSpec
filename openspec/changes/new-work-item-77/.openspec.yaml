@@ -1,0 +1,14 @@
+schema: spec-driven
+skip_specs: true
+created: 2026-12-06
+x-rtm:
+  id: 271
+  title: feed items and notes linking
+  status: Research
+  priority: high
+  contributors: [Artyom-kurguzkin]
+  features: [work-feed]
+  label: feature
+  started: 2026-12-06
+  due: 2026-12-06
+  moved: 2026-12-06

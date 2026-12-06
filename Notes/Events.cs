@@ -23,7 +23,7 @@ internal static class Events
     /// <summary>Until the scope is disposed the events of the commands called from here are not written (the caller writes its own).</summary>
     internal static IDisposable Quiet() { Muted.Value++; return new Scope(); }
 
-    internal static string Noun(string? kind) => kind switch { NoteKinds.Decision => "decision", NoteKinds.Bug => "bug", _ => "note" };
+    internal static string Noun(string? kind) => kind is not null && NoteKinds.All.Contains(kind) ? kind : "note";
 
     /// <summary>One-shot acts: always a new event.</summary>
     internal static void Act(int itemId, string kind, int noteId, JsonObject fields, string say)

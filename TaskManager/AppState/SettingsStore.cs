@@ -28,8 +28,8 @@ public sealed record AppSettings(
     List<SavedPane>? PaneLayout = null,       // #wi255 1.2: the window's panes left to right (kind and width); null = one browser view
     Dictionary<string, string>? Shortcuts = null);   // #wi257 1.3: the keyboard shortcuts the user changed (Shortcuts.Defaults' id -> chord); null = every default
 
-/// <summary>A pane of the saved layout (#wi255 1.2): "browser" or "chat", and its width in px as dragged (null: an equal share).</summary>
-public sealed record SavedPane(string Kind, double? Width = null);
+/// <summary>A pane of the saved layout (#wi255 1.2): "browser" or "chat", its width in px as dragged (null: an equal share), and (#wi267) its own board options and the repository (Key) they are for.</summary>
+public sealed record SavedPane(string Kind, double? Width = null, BoardOptions? Options = null, string? Repo = null);
 
 /// <summary>The widths the user can drag the side menu and the right panel to (#wi239), in px.</summary>
 public static class PanelWidths
@@ -406,6 +406,18 @@ public sealed class SettingsStore
         return o with { ListGroupBy = o.ListGroupBy ?? (wasList ? o.GroupBy : BoardModel.NoSwimlane), ListSwimlane = o.ListSwimlane ?? (wasList ? o.Swimlane : BoardModel.NoSwimlane) };
     }
 
+    /// <summary>
+    /// #wi267: the options <paramref name="pane"/> shows for <paramref name="repo"/>: its own. A pane with none yet, or with the ones of another repository, starts from the repository's saved options
+    /// (the last used there): existing users keep what they had, and a pane that moves to another repository re-seeds, not keeping one set of options per (pane, repository).
+    /// </summary>
+    public BoardOptions Board(string repo, Pane pane)
+    {
+        string key = Key(repo);
+        if (pane.Options is null || pane.OptionsRepo is not null && pane.OptionsRepo != key) (pane.Options, pane.OptionsRepo) = (Board(repo), key);
+        pane.OptionsRepo ??= key;   // options a new browser view carried before it showed any repository
+        return pane.Options;
+    }
+
     // The saved arrangements follow the owner (#wi246): each is an arrangement-saved event in the project's log (openspec/changes/events.log), and the list is what that log folds to.
     // The Arrangements setting only holds what this computer saved before; MigrateToEvents writes those as events once and clears it.
 
@@ -413,23 +425,23 @@ public sealed class SettingsStore
     public IReadOnlyList<string> ArrangementNames(string repo) => [.. WorkItems.WorkItemsApi.Arrangements(repo).Keys.Order(StringComparer.CurrentCultureIgnoreCase)];
 
     /// <summary>Saves the project's arrangement as it is now under <paramref name="name"/> (spaces trimmed; a name already there, in any case, is the one updated). An empty name saves nothing.</summary>
-    public void SaveArrangement(string repo, string name)
+    public void SaveArrangement(string repo, string name, BoardOptions? options = null)
     {
         name = name.Trim();
         if (name.Length == 0) return;
         string existing = ArrangementNames(repo).FirstOrDefault(k => string.Equals(k, name, StringComparison.CurrentCultureIgnoreCase)) ?? name;
-        if (WorkItems.WorkItemsApi.ArrangementSaved(repo, existing, JsonSerializer.Serialize(Board(repo), Json)) is not null) Changed?.Invoke();
+        if (WorkItems.WorkItemsApi.ArrangementSaved(repo, existing, JsonSerializer.Serialize(options ?? Board(repo), Json)) is not null) Changed?.Invoke();
     }
 
     /// <summary>Makes the saved arrangement the project's arrangement on screen (replacing it whole); false when the project has none by that name.</summary>
-    public bool OpenArrangement(string repo, string name)
+    public bool OpenArrangement(string repo, string name, Panes? panes = null, Pane? pane = null)
     {
         if (!WorkItems.WorkItemsApi.Arrangements(repo).TryGetValue(name, out string? json)) return false;
         BoardOptions? saved;
         try { saved = JsonSerializer.Deserialize<BoardOptions>(json, Json); }
         catch (JsonException) { return false; }   // an arrangement a newer version wrote that this one cannot read
         if (saved is null) return false;
-        SaveBoard(repo, saved);
+        SaveBoard(repo, saved, panes, pane);
         return true;
     }
 
@@ -461,21 +473,28 @@ public sealed class SettingsStore
         }, log: false);
     }
 
-    public void SaveBoard(string repo, BoardOptions options) =>
-        Update(s => s with { Boards = new Dictionary<string, BoardOptions>(s.Boards ?? []) { [Key(repo)] = options } });
+    /// <summary>Saves the repository's options (the last used, the seed of a pane that has none) and, with a pane (#wi267), makes them that pane's own and saves the layout with them.</summary>
+    public void SaveBoard(string repo, BoardOptions options, Panes? panes = null, Pane? pane = null)
+    {
+        if (panes is not null && pane is not null) panes.SetOptions(pane, repo, options);
+        Update(s => s with { Boards = new Dictionary<string, BoardOptions>(s.Boards ?? []) { [Key(repo)] = options }, PaneLayout = panes is null ? s.PaneLayout : LayoutToSave(panes.Layout()) });
+    }
 
     /// <summary>
     /// <see cref="SaveBoard"/> for the page's own arranging (an arrow key, a drop): <see cref="Current"/> changes at once, the file follows on the thread pool once the user paused
     /// for <paramref name="pause"/> (every call moves the pause on), and <see cref="Changed"/> is raised only when something besides the card and column order changed.
     /// The app calls <see cref="Flush"/> when it closes, so a pause still running then loses nothing.
     /// </summary>
-    public void SaveBoardSoon(string repo, BoardOptions options, TimeProvider time, int pause = 250)
+    public void SaveBoardSoon(string repo, BoardOptions options, TimeProvider time, int pause = 250, Panes? panes = null, Pane? pane = null)
     {
         string key = Key(repo);
-        (AppSettings before, _) = Swap(s => s with { Boards = new Dictionary<string, BoardOptions>(s.Boards ?? []) { [key] = options } });
+        BoardOptions? prior = pane?.Options;
+        bool news = pane is not null && (prior is null || prior with { Order = options.Order } != options);   // #wi267: the pane's own options changed beyond the order
+        if (panes is not null && pane is not null) panes.SetOptions(pane, repo, options);
+        (AppSettings before, _) = Swap(s => s with { Boards = new Dictionary<string, BoardOptions>(s.Boards ?? []) { [key] = options }, PaneLayout = panes is null ? s.PaneLayout : LayoutToSave(panes.Layout()) });
         BoardOptions? was = before.Boards?.GetValueOrDefault(key);
         WriteSoon(time, TimeSpan.FromMilliseconds(pause));
-        if (was is null || was with { Order = options.Order } != options) Changed?.Invoke();
+        if (news || was is null || was with { Order = options.Order } != options) Changed?.Invoke();
     }
 
     /// <summary>
@@ -559,13 +578,14 @@ public sealed class SettingsStore
     public void ToggleProjectHidden(string repo) => Update(s => s with { HiddenProjects = Toggle(s.HiddenProjects, Key(repo)) });
     public bool MenuSectionOpen(string section) => Current.OpenMenuSections?.Contains(section) ?? false;
     public void ToggleMenuSection(string section) => Update(s => s with { OpenMenuSections = Toggle(s.OpenMenuSections, section) });
-    /// <summary>#wi255 1.2: the window's panes as they are now; one browser view is the default and saves nothing.</summary>
+    /// <summary>#wi255 1.2: the window's panes as they are now; one browser view that never read its board options is the default and saves nothing.</summary>
     public void SavePaneLayout(IReadOnlyList<SavedPane> panes)
     {
-        List<SavedPane>? layout = panes.Count == 1 && panes[0].Kind != Panes.ChatKind ? null : [.. panes];
+        List<SavedPane>? layout = LayoutToSave(panes);
         if ((Current.PaneLayout ?? []).SequenceEqual(layout ?? [])) return;
         Update(s => s with { PaneLayout = layout });
     }
+    private static List<SavedPane>? LayoutToSave(IReadOnlyList<SavedPane> panes) => panes.Count == 1 && panes[0].Kind != Panes.ChatKind && panes[0].Options is null ? null : [.. panes];
     /// <summary>#wi255 1.3: the section sits in the right menu (dragged there); otherwise in the left one.</summary>
     public bool MenuSectionOnRight(string section) => Current.RightMenuSections?.Contains(section) ?? false;
     /// <summary>Puts the section in the right menu or back in the left one (a drop on that menu); nothing changes when it is there already.</summary>

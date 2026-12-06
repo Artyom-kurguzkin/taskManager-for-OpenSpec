@@ -1,0 +1,13 @@
+schema: spec-driven
+skip_specs: true
+created: 2026-12-07
+x-rtm:
+  id: 276
+  title: LLM Routing
+  status: Research
+  contributors: [Artyom-kurguzkin]
+  features: [integration-with-agents]
+  label: feature
+  started: 2026-12-07
+  due: 2026-12-07
+  moved: 2026-12-07

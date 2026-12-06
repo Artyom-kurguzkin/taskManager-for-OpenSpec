@@ -5,6 +5,7 @@ x-rtm:
   id: 172
   title: MCP optimisation
   status: Backlog
+  priority: high
   contributors: [Artyom-kurguzkin]
   features: [integration-with-agents]
   label: enhancement

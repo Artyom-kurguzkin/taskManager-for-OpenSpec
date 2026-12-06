@@ -4,9 +4,9 @@ created: 2026-11-26
 x-rtm:
   id: 228
   title: app hosting
-  status: Research
+  status: Backlog
   priority: high
   contributors: [Artyom-kurguzkin]
   features: [multiplay]
   label: feature
-  moved: 2026-12-04
+  moved: 2026-12-06

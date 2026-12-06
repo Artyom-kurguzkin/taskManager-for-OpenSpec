@@ -36,6 +36,10 @@ public partial class BoardPage
     /// <summary>The pane this board sits in while the window is split (null with one pane): a work item opened from it goes to the neighbouring pane.</summary>
     [CascadingParameter] public Pane? Pane { get; set; }
     private string View => O.View;
+    /// <summary>#wi267: this page's pane (with one pane the window's only one); every board option is the pane's own, not the repository's.</summary>
+    private Pane Mine => Pane ?? Popups.Panes.Active;
+    /// <summary>This pane's options for the repository (a pane that has none yet starts from the repository's saved ones).</summary>
+    private BoardOptions Saved(string root) => Settings.Board(root, Mine);
     private List<Project> projects = [];   // the visible projects (open tabs not hidden), in tab order
     private readonly HashSet<(string Root, int Id)> selected = [];   // a number is only unique within its project
     private readonly HashSet<string> selectedProjects = [];          // project headings Shift-clicked, to move with the arrow keys
@@ -261,9 +265,10 @@ public partial class BoardPage
     {
         base.OnInitialized();
         Settings.Changed += OnSettings;
+        Popups.Panes.Changed += OnSettings;   // #wi267: another view chosen for this pane
         Popups.ExamineChanged += OnExamineChanged;
         Nav.LocationChanged += OnLocation;
-        if (Workspace.ViewRoot is string root) O = Settings.Board(root);
+        if (Workspace.ViewRoot is string root) O = Saved(root);
         projectState = ProjectState;
     }
 
@@ -274,7 +279,7 @@ public partial class BoardPage
 
     private void OnSettings() => InvokeAsync(() =>
     {
-        BoardOptions o = Workspace.ViewRoot is string root ? Settings.Board(root) : O;
+        BoardOptions o = Workspace.ViewRoot is string root ? Saved(root) : O;
         if (o == O && ProjectState == projectState) return;
         O = o;
         bool projectsChanged = ProjectState != projectState;
@@ -550,7 +555,7 @@ public partial class BoardPage
     private void Remember(BoardOptions options)
     {
         O = options;
-        if (Workspace.ViewRoot is string root) Settings.SaveBoardSoon(root, O, Time);
+        if (Workspace.ViewRoot is string root) Settings.SaveBoardSoon(root, O, Time, panes: Popups.Panes, pane: Mine);   // the repository keeps the last used; the pane keeps its own (#wi267)
     }
 
     // ── Calendar view: the Roadmap component draws the board's columns as groups, or the rows with the columns inside them ──
@@ -800,7 +805,7 @@ public partial class BoardPage
         ForgetVisibility(settings);
         gridSettings = settings;
         O = O with { ListSettings = System.Text.Json.JsonSerializer.Serialize(settings) };
-        if (Workspace.ViewRoot is string root) Settings.SaveBoard(root, O);   // no Load: nothing on the board changed
+        if (Workspace.ViewRoot is string root) Settings.SaveBoard(root, O, Popups.Panes, Mine);   // no Load: nothing on the board changed
     }
 
     /// <summary>The grid instance that was handed its saved settings at its first after-render (see <see cref="LoadGridSettings"/>); a new grid (the list drawn again after another view) is handed them again.</summary>
@@ -1525,6 +1530,7 @@ public partial class BoardPage
     {
         base.Dispose();
         Settings.Changed -= OnSettings;
+        Popups.Panes.Changed -= OnSettings;
         Popups.ExamineChanged -= OnExamineChanged;
         Nav.LocationChanged -= OnLocation;
     }

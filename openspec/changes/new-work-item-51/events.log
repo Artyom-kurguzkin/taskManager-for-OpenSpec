@@ -11,3 +11,4 @@
 2026-11-26T05:26:03 | Claude | verified | Integrated chunk C into the owner's index (app.css, 2 lines); worktree and branch removed.\nCause found was the item title field going dark on hover/focus; the description box itself measured readable. Owner to confirm which field was black.
 2026-11-26T05:45:08 | Claude | status | In Progress -> In Review
 2026-11-26T05:45:08 | Claude | subtask-added | 1.1 Owner: confirm the black text was the title field; if it was the description box, say what you were doing when it went black
+2026-12-06T11:32:24+10:30 | Artyom-kurguzkin | priority | {"id":"7849bd-cac77796a3","c":"2026-12-06T01:02:24.455Z/0000/7849bd","t":"wi:227","f":{"priority":"low"},"say":"high -> low","v":1}

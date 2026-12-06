@@ -168,7 +168,8 @@ if (scenario.startsWith("rm-")) {
     fire("pointerdown", title, { clientX: 100, ...m }); fire("pointermove", title, { clientX: 101, ...m }); fire("pointerup", title, { clientX: 101, ...m }); fire("click", title, { clientX: 101, ...m });
   }
   if (scenario === "rm-scroll") { scroller.scrollLeft = 4300; fire("scroll", scroller); }
-  if (scenario === "rm-wheel") {   // #n1022: Ctrl+wheel 500px in (the items column is 300 wide: 200px into the timeline, day 7 at 26px a day); then a plain wheel, the browser's
+  if (scenario === "rm-wheel") {   // #n1022: Ctrl+wheel with the timeline scrolled 1000px (its view is 700px wide: 1000px less the 300px items column); then a plain wheel, the browser's
+    scroller.scrollLeft = 1000;
     for (const init of [{ ctrlKey: true, deltaY: 100 }, { ctrlKey: true, deltaY: -100 }, { deltaY: 100 }]) calls.push(["prevented", fire("wheel", title, { clientX: 500, ...init }).defaultPrevented]);
   }
   setTimeout(() => { process.stdout.write(JSON.stringify({ calls, clicks, during, after: at() })); process.exit(0); }, 400);

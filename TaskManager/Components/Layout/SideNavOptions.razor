@@ -5,6 +5,7 @@
 @implements IDisposable
 @inject Workspace Workspace
 @inject SettingsStore Settings
+@inject UiService Popups
 @inject IServiceProvider Services
 @* The board's view options in the expanded side menu: Organise, Filters, the display switch and the Hidden list. They are drawn when what they show changed
    (the key below), never because the menu around them was; the lists they offer are built once per change, not per draw; a folded section draws nothing
@@ -57,6 +58,22 @@
                 @if (HasLegend) { <button type="button" class="ic nav-legend-btn @(showLegend ? "is-sel" : "")" aria-label="Colour legend" data-hint="@(showLegend ? "Hide the colour legend" : "Show the colour legend")" aria-pressed="@(showLegend ? "true" : "false")" @onclick="ToggleLegend">@Ui.Icon("swatch")</button> }
             </div>
         </div>
+        @if (ListView == "board")
+        {
+            @* the properties the expanded cards show: a menu like the filter by category's, a tick on each one shown; the ones the columns, rows or colour already say stay off the card whatever is picked *@
+            <div class="field card-fields" data-field="card-fields"><label>cards</label>
+                <Menu Label="Properties on the cards" Class="nav-cat-menu">
+                    <Activator><button type="button" class="nav-pill nav-cat-add @(o.CardFields is null ? "" : "is-sel")" aria-haspopup="menu">@(o.CardFields is null ? "all properties" : $"{o.CardFields.Count} of {BoardModel.CardFields.Count}")</button></Activator>
+                    <Items>
+                        @foreach ((string key, string label) in BoardModel.CardFields)
+                        {
+                            string k = key;
+                            <MenuItem Class="@(BoardModel.PicksOnCard(o, k) ? "cur" : "")" data-card-field="@k" OnClick="() => ToggleCardField(k)">@label</MenuItem>
+                        }
+                    </Items>
+                </Menu>
+            </div>
+        }
         @if (o.ChangedOn || (HasLegend && showLegend))
         {
             <div class="legend" aria-label="Colour legend">
@@ -237,7 +254,7 @@
     private Key MakeKey()
     {
         string? root = Workspace.ViewRoot;
-        BoardOptions options = root is null ? new() : Settings.Board(root);
+        BoardOptions options = root is null ? new() : Settings.Board(root, Popups.Panes.Active);
         List<string> hidden = Workspace.Projects.Where(Settings.ProjectHidden).ToList();
         // the Hidden counts add up no items while this project is folded to its heading among several (shown or not), as the column headers leave it out
         bool folded = root is not null && Settings.ProjectCollapsed(root) && Workspace.Projects.Count(p => !Settings.ProjectHidden(p)) > 1;
@@ -371,7 +388,7 @@
         @<button type="button" class="nav-pill @(on ? "is-sel" : "")" id="@id" data-opt="@opt" aria-pressed="@(on ? "true" : "false")" @onclick="() => set(!on)">@label</button>;
 
     /// <summary>The options as saved right now: a handler builds on these, not on the last draw (a pick made a moment ago may not have drawn yet).</summary>
-    private BoardOptions Saved => Workspace.ViewRoot is string root ? Settings.Board(root) : new();
+    private BoardOptions Saved => Workspace.ViewRoot is string root ? Settings.Board(root, Popups.Panes.Active) : new();   // #wi267: the tracked pane's
 
     /// <summary>There are colours to explain. The changed period's line and the count of what is shown stay under the dropdown whatever the icon says: they are about the filter, not the colours.</summary>
     private bool HasLegend => legend.Count > 0;
@@ -387,7 +404,7 @@
     private void OpenArrangement(string name)
     {
         arrMenu?.Close();   // the options on screen are the arrangement's now: the list gets out of the way
-        if (Workspace.ViewRoot is string root) Settings.OpenArrangement(root, name);
+        if (Workspace.ViewRoot is string root) Settings.OpenArrangement(root, name, Popups.Panes, Popups.Panes.Active);   // #wi267: an arrangement is the tracked pane's options
     }
 
     private void DeleteArrangement(string name)
@@ -398,7 +415,7 @@
     private void SaveArrangement()
     {
         if (Workspace.ViewRoot is not string root || arrName.Trim().Length == 0) return;
-        Settings.SaveArrangement(root, arrName);
+        Settings.SaveArrangement(root, arrName, Saved);
         arrName = "";
         saves++;
         StateHasChanged();
@@ -432,18 +449,28 @@
         Set(s with { Categories = new Dictionary<string, IReadOnlyList<string>>(s.Categories ?? new Dictionary<string, IReadOnlyList<string>>()) { [category] = picks } });
     }
 
+    /// <summary>Picks a property on or off the cards; every one picked is the same as never having chosen (null).</summary>
+    private void ToggleCardField(string field)
+    {
+        BoardOptions s = Saved;
+        List<string> picked = [.. s.CardFields ?? BoardModel.CardFields.Select(f => f.Key)];
+        if (!picked.Remove(field)) picked.Add(field);
+        Set(s with { CardFields = picked.Count == BoardModel.CardFields.Count ? null : picked });
+    }
+
     private void ClickPick(string category, string value) => SetPicks(category, BoardModel.ClickPick(catValues.GetValueOrDefault(category) ?? [], BoardModel.Picked(Saved, category), value));
 
     private void ShowEvery(string category) => SetPicks(category, []);
 
     private void Set(BoardOptions options)
     {
-        if (Workspace.ViewRoot is string root) Settings.SaveBoard(root, options);   // the board page picks this up from Settings.Changed
+        if (Workspace.ViewRoot is string root) Settings.SaveBoard(root, options, Popups.Panes, Popups.Panes.Active);   // the board page picks this up from Settings.Changed; the tracked pane's own (#wi267)
     }
 
     protected override void OnInitialized()
     {
         Settings.Changed += OnChanged;
+        Popups.Panes.Changed += OnChanged;   // #wi267: another pane tracked: its own options
         Workspace.Changed += OnWorkspaceChanged;
     }
 
@@ -486,6 +513,7 @@
     {
         disposed = true;
         Settings.Changed -= OnChanged;
+        Popups.Panes.Changed -= OnChanged;
         Workspace.Changed -= OnWorkspaceChanged;
     }
 }

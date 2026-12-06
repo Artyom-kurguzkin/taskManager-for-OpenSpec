@@ -66,6 +66,46 @@ public sealed class FoldingMenuSectionsTests : IDisposable
         Assert.All(nav.FindAll(".nav-sec-body"), b => Assert.True(b.HasAttribute("hidden")));
     }
 
+    // #wi265 1.5 (n1062): both menus start collapsed on a fresh settings file; the right one is drawn only when a section is dragged to it
+    [Fact(DisplayName = "On a fresh settings file both side menus start collapsed: the left one folded and the right one not drawn")]
+    public void BothMenusStartCollapsed()
+    {
+        repo.CreateItem("one");
+        using BunitContext ctx = NewContext();
+        IRenderedComponent<SideNav> left = ctx.Render<SideNav>();
+        IRenderedComponent<SideNav> right = RightMenu(ctx);
+
+        Assert.False(ctx.Services.GetRequiredService<UiService>().MenuExpanded);
+        Assert.Null(ctx.Services.GetRequiredService<UiService>().RightMenuShown);
+        Assert.Empty(left.FindAll("nav.side.expanded"));
+        Assert.Empty(right.FindAll("nav"));
+    }
+
+    // #wi265 1.5 (n1062): a right menu that holds a section still starts hidden; Ctrl+Shift+> shows it, and a drop on it shows it too
+    [Fact(DisplayName = "A right menu holding sections starts hidden, and Ctrl+Shift+> or a drop on it shows it")]
+    public async Task RightMenuHoldingSectionsStartsHidden()
+    {
+        repo.CreateItem("one");
+        using BunitContext ctx = NewContext();
+        ctx.Services.GetRequiredService<SettingsStore>().SetMenuSectionSide("days", true);
+        IRenderedComponent<SideNav> left = OnAnItem(ctx);
+        IRenderedComponent<SideNav> right = RightMenu(ctx);
+        left.WaitForAssertion(() => Assert.Equal(["outline"], Sections(left)), Wait);
+        Assert.Empty(right.FindAll("nav"));   // days is on the right, but the menu starts hidden
+
+        await right.InvokeAsync(() => ctx.Services.GetRequiredService<UiService>().ToggleRightMenu());   // Ctrl+Shift+>
+        right.WaitForAssertion(() => Assert.Equal(["days"], Sections(right)), Wait);
+        await right.InvokeAsync(() => ctx.Services.GetRequiredService<UiService>().ToggleRightMenu());   // hidden again
+        right.WaitForAssertion(() => Assert.Empty(right.FindAll("nav")), Wait);
+
+        // a section dragged onto the hidden right menu: shown while dragged, and still shown after the drop
+        await left.InvokeAsync(() => left.Find(".nav-sec-h[data-sec=outline]").DragStart());
+        right.WaitForAssertion(() => Assert.NotNull(right.Find("nav.side-right")), Wait);
+        await right.InvokeAsync(() => right.Find("nav.side-right").Drop());
+        right.WaitForAssertion(() => Assert.Contains("outline", Sections(right)), Wait);
+        Assert.NotNull(right.Find("nav.side-right"));
+    }
+
     [Fact(DisplayName = "On a work item the side menu's Days and Outline sections start folded")]
     public void ItemSectionsStartFolded()
     {
@@ -229,14 +269,16 @@ public sealed class FoldingMenuSectionsTests : IDisposable
         using BunitContext again = NewContext();
         IRenderedComponent<SideNav> left2 = OnAnItem(again);
         IRenderedComponent<SideNav> right2 = RightMenu(again);
+        Assert.Empty(right2.FindAll("nav"));   // starts hidden, though it holds days
+        await right2.InvokeAsync(() => again.Services.GetRequiredService<UiService>().SetRightMenuShown(true));   // Ctrl+Shift+> opens it
         right2.WaitForAssertion(() => Assert.Equal(["days"], Sections(right2)), Wait);
         Assert.Equal(["outline"], Sections(left2));
 
-        // and back: dropped on the left menu, the section leaves the right one, which hides with nothing left in it
+        // and back: dropped on the left menu, the section leaves the right one; the menu Ctrl+Shift+> opened stays, empty, as a drop target
         await right2.InvokeAsync(() => right2.Find(".nav-sec-h[data-sec=days]").DragStart());
         await left2.InvokeAsync(() => left2.Find("nav.side").Drop());
         left2.WaitForAssertion(() => Assert.Equal(["days", "outline"], Sections(left2)), Wait);
-        right2.WaitForAssertion(() => Assert.Empty(right2.FindAll("nav")), Wait);
+        right2.WaitForAssertion(() => Assert.Empty(Sections(right2)), Wait);
         Assert.False(again.Services.GetRequiredService<SettingsStore>().MenuSectionOnRight("days"));
     }
 

@@ -30,9 +30,11 @@
 - [x] 1.26 distinguish btween completed and still pending bugs and subtasks within the feed. for example, use empty square for pending ones and ticked ones for ones that are makred as completed #n1013
 - [x] 1.27 if i dont write title when creating subtask - it fills it as a note - this is not correct #n1014
 - [x] 1.28 when an item is marked as completed, update its due date to mark when it was completed on the calendar #n1015
-- [ ] 1.29 looks like feed post author has a whole separate collumn wasting a lot of real estate space on the screen. it should share space with note header, but that's it. this empty space i highlighted is a bu #n1020
+- [x] 1.29 looks like feed post author has a whole separate collumn wasting a lot of real estate space on the screen. it should share space with note header, but that's it. this empty space i highlighted is a bu #n1020
 - [x] 1.30 when editing a work item feed post, description, i should be able to remove attached pictures - can't do it in feed posts currently #n1023
 - [x] 1.31 its ok to replicate content and header if they are the same, but in UI i dont need double infomration -> only show the content #n1024
 - [x] 1.32 I should be able to promote bugs and subtasks into separate work items from within the feed view (add the option to the double-click menu. #n1032
 - [x] 1.33 Feed filter with only Bugs/Subtasks chosen must not show their related events; events show only when Events is also chosen #n1025 <!-- agent: Claude dec5 -->
 - [x] 1.34 Subtasks panel (Linked tasks) shows bugs resolved in the feed as unticked; the box must follow the bug's resolved state #n1026 <!-- agent: Claude dec5 -->
+- [x] 1.35 Add ore feed types: #n1052
+- [x] 1.36 same treatment as subtasks - dont write new note in the heading like that #n1060

@@ -5,7 +5,7 @@ x-rtm:
   id: 227
   title: 'work item details: work item description is unreadable wen editing'
   status: In Review
-  priority: high
+  priority: low
   contributors: [Artyom-kurguzkin]
   features: [general-ux]
   label: bug

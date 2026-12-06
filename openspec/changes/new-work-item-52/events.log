@@ -5,3 +5,4 @@
 2026-12-03T09:01:01+10:30 | Artyom-kurguzkin | label | {"id":"7849bd-67fc388916","c":"2026-12-02T22:31:01.009Z/0000/7849bd","t":"wi:228","f":{"label":"feature"},"say":"none -> feature","v":1}
 2026-12-03T09:03:46+10:30 | Artyom-kurguzkin | priority | {"id":"7849bd-5e3c1ba42e","c":"2026-12-02T22:33:46.329Z/0000/7849bd","t":"wi:228","f":{"priority":"high"},"say":"low -> high","v":1}
 2026-12-04T21:35:19+10:30 | Artyom-kurguzkin | status | {"id":"7849bd-acf40d484b","c":"2026-12-04T11:05:19.600Z/0000/7849bd","t":"wi:228","f":{"status":"Research","moved":"2026-12-04"},"say":"Backlog -> Research","v":1}
+2026-12-06T11:19:18+10:30 | Artyom-kurguzkin | status | {"id":"7849bd-6e8f5160b1","c":"2026-12-06T00:49:18.984Z/0000/7849bd","t":"wi:228","f":{"status":"Backlog","moved":"2026-12-06"},"say":"Research -> Backlog","v":1}

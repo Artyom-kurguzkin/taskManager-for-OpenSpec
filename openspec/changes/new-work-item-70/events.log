@@ -7,3 +7,4 @@
 2026-12-05T07:34:02+10:30 | Artyom-kurguzkin | label | {"id":"7849bd-10ae94a1df","c":"2026-12-04T21:04:02.346Z/0000/7849bd","t":"wi:264","f":{"label":"enhancement"},"say":"none -> enhancement","v":1}
 2026-12-05T07:34:08+10:30 | Artyom-kurguzkin | status | {"id":"7849bd-0afb988aa9","c":"2026-12-04T21:04:08.203Z/0000/7849bd","t":"wi:264","f":{"status":"Research","moved":"2026-12-05"},"say":"Planning -> Research","v":1}
 2026-12-05T07:39:14+10:30 | Artyom-kurguzkin | feature | {"id":"7849bd-92655476d6","c":"2026-12-04T21:09:14.724Z/0000/7849bd","t":"wi:264","f":{"features":["general-ux"],"unlinked":[]},"say":"none -> general-ux","v":1}
+2026-12-06T11:19:37+10:30 | Artyom-kurguzkin | priority | {"id":"7849bd-ded1d79d96","c":"2026-12-06T00:49:37.833Z/0000/7849bd","t":"wi:264","f":{"priority":"high"},"say":"low -> high","v":1}

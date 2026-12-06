@@ -1,0 +1,14 @@
+schema: spec-driven
+skip_specs: true
+created: 2026-12-06
+x-rtm:
+  id: 273
+  title: browser project collapsed
+  status: Blocked
+  contributors: [Artyom-kurguzkin]
+  features: [organise-work-items]
+  label: enhancement
+  started: 2026-12-06
+  due: 2026-12-06
+  moved: 2026-12-06
+  dependsOn: [274]

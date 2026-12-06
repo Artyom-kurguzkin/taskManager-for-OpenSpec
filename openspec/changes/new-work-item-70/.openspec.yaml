@@ -5,6 +5,7 @@ x-rtm:
   id: 264
   title: zoom  individual pane
   status: Research
+  priority: high
   contributors: [Artyom-kurguzkin]
   features: [general-ux]
   label: enhancement
