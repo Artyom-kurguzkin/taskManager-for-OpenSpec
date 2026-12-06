@@ -5,6 +5,7 @@
 @implements IDisposable
 @inject Workspace Workspace
 @inject SettingsStore Settings
+@inject UiService Popups
 @inject IServiceProvider Services
 @* The board's view options in the expanded side menu: Organise, Filters, the display switch and the Hidden list. They are drawn when what they show changed
    (the key below), never because the menu around them was; the lists they offer are built once per change, not per draw; a folded section draws nothing
@@ -387,7 +388,7 @@
     private void OpenArrangement(string name)
     {
         arrMenu?.Close();   // the options on screen are the arrangement's now: the list gets out of the way
-        if (Workspace.ViewRoot is string root) Settings.OpenArrangement(root, name);
+        if (Workspace.ViewRoot is string root && Settings.OpenArrangement(root, name)) Popups.Panes.SetView(Popups.Panes.Active, Settings.Board(root).View);   // #wi267: an arrangement's view is the tracked pane's
     }
 
     private void DeleteArrangement(string name)

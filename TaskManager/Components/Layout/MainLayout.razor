@@ -203,7 +203,7 @@ else
         Panes.Navigate(Panes.Active, CurrentPath);
         if (saved is { Count: > 0 })   // #wi255 1.2: the panes as they were left
         {
-            Panes.Restore([.. saved.Select(p => (p.Kind, p.Width))]);
+            Panes.Restore([.. saved.Select(p => (p.Kind, p.Width, p.View))]);
             if (Panes.Active.Path != CurrentPath) Nav.NavigateTo(Panes.Active.Path, replace: true);
         }
         Settings.Changed += OnSettings;
@@ -287,7 +287,7 @@ else
     }
 
     /// <summary>The window's panes as the user settings keep them (#wi255 1.2): kinds, order and widths.</summary>
-    private void SaveLayout() => Settings.SavePaneLayout([.. Panes.All.Select(p => new SavedPane(p.Kind, p.Width is > 0 ? p.Width : null))]);
+    private void SaveLayout() => Settings.SavePaneLayout([.. Panes.All.Select(p => new SavedPane(p.Kind, p.Width is > 0 ? p.Width : null, p.View))]);
 
     /// <summary>Ctrl+W: closes the active pane. The last one stays: this never closes the window.</summary>
     [JSInvokable]

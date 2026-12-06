@@ -392,7 +392,7 @@
         return base.ShouldRender();
     }
 
-    private BoardOptions ViewOptions() => Workspace.ViewRoot is string r ? Settings.Board(r) : new();
+    private BoardOptions ViewOptions() => Popups.Panes.Active.Seen(Workspace.ViewRoot is string r ? Settings.Board(r) : new());   // #wi267: the tracked pane's view
 
     /// <summary>
     /// What the menu itself shows. The option blocks under it have their own key (SideNavOptions), so a theme change, a filter pick or a change in the
@@ -491,7 +491,7 @@
 
     private void Show(string view)
     {
-        Set(ViewOptions() with { View = view });
+        Popups.Panes.SetView(Popups.Panes.Active, view);   // #wi267: this pane's; the others keep theirs
         if (!OnBoard) Nav.NavigateTo("");
     }
 

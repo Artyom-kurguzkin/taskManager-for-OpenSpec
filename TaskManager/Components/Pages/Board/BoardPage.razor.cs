@@ -36,6 +36,15 @@ public partial class BoardPage
     /// <summary>The pane this board sits in while the window is split (null with one pane): a work item opened from it goes to the neighbouring pane.</summary>
     [CascadingParameter] public Pane? Pane { get; set; }
     private string View => O.View;
+    /// <summary>#wi267: this page's pane (with one pane the window's only one); the board view is the pane's own, not the repository's.</summary>
+    private Pane Mine => Pane ?? Popups.Panes.Active;
+    /// <summary>The repository's saved options with this pane's view; a pane that has none yet takes the saved one.</summary>
+    private BoardOptions Saved(string root)
+    {
+        BoardOptions saved = Settings.Board(root);
+        Mine.View ??= saved.View;
+        return Mine.Seen(saved);
+    }
     private List<Project> projects = [];   // the visible projects (open tabs not hidden), in tab order
     private readonly HashSet<(string Root, int Id)> selected = [];   // a number is only unique within its project
     private readonly HashSet<string> selectedProjects = [];          // project headings Shift-clicked, to move with the arrow keys
@@ -261,9 +270,10 @@ public partial class BoardPage
     {
         base.OnInitialized();
         Settings.Changed += OnSettings;
+        Popups.Panes.Changed += OnSettings;   // #wi267: another view chosen for this pane
         Popups.ExamineChanged += OnExamineChanged;
         Nav.LocationChanged += OnLocation;
-        if (Workspace.ViewRoot is string root) O = Settings.Board(root);
+        if (Workspace.ViewRoot is string root) O = Saved(root);
         projectState = ProjectState;
     }
 
@@ -274,7 +284,7 @@ public partial class BoardPage
 
     private void OnSettings() => InvokeAsync(() =>
     {
-        BoardOptions o = Workspace.ViewRoot is string root ? Settings.Board(root) : O;
+        BoardOptions o = Workspace.ViewRoot is string root ? Saved(root) : O;
         if (o == O && ProjectState == projectState) return;
         O = o;
         bool projectsChanged = ProjectState != projectState;
@@ -1525,6 +1535,7 @@ public partial class BoardPage
     {
         base.Dispose();
         Settings.Changed -= OnSettings;
+        Popups.Panes.Changed -= OnSettings;
         Popups.ExamineChanged -= OnExamineChanged;
         Nav.LocationChanged -= OnLocation;
     }

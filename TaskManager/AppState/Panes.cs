@@ -13,6 +13,10 @@ public sealed class Pane
     public bool IsChat => Path == Panes.ChatPath;
     /// <summary>"chat" or "browser", as the layout is saved.</summary>
     public string Kind => IsChat ? Panes.ChatKind : Panes.BrowserKind;
+    /// <summary>#wi267: the board view the pane shows (board, list, calendar, analytics); the pane's own, so another pane on the same repository keeps its view. Null until chosen or until its board first draws (it takes the repository's saved view then).</summary>
+    public string? View { get; internal set; }
+    /// <summary>The repository's saved board options with this pane's view laid over them.</summary>
+    public TaskManager.Components.Pages.BoardOptions Seen(TaskManager.Components.Pages.BoardOptions saved) => View is { } v ? saved with { View = v } : saved;
     /// <summary>The width the user dragged it to, in px (its share of the panes' row); null: an equal share.</summary>
     public double? Width { get; internal set; }
     /// <summary>#wi259 n1007: the addresses the pane showed before, the last one last; its own way back (the window's one history cannot hold several panes').</summary>
@@ -46,13 +50,35 @@ public sealed class Panes
     public event Action? Changed;
 
     /// <summary>Adds a pane to the right of the active one, showing the same page, and makes it active.</summary>
-    public Pane Split() => Open(Active.Path);
+    public Pane Split()
+    {
+        string? view = Active.View;
+        Pane added = Open(Active.Path);
+        added.View = view;   // the same page: the same view
+        return added;
+    }
 
     /// <summary>The address a new browser view opens on: the board (#wi259 n1007: never the tracked pane's work item).</summary>
     public const string BrowserHome = "";
 
     /// <summary>The command palette's Browser view: a new pane on the board beside the tracked one (<see cref="Open"/>).</summary>
-    public Pane OpenBrowser() => Open(BrowserHome);
+    public Pane OpenBrowser()
+    {
+        Pane added = Open(BrowserHome);
+        added.View = BoardView;   // #wi267: whatever view the tracked pane shows
+        return added;
+    }
+
+    /// <summary>The view a new browser view opens on.</summary>
+    public const string BoardView = "board";
+
+    /// <summary>#wi267: the pane shows another board view (the side menu's Board / List / Calendar); the other panes keep theirs.</summary>
+    public void SetView(Pane pane, string view)
+    {
+        if (pane.View == view || !all.Contains(pane)) return;
+        pane.View = view;
+        Changed?.Invoke();
+    }
 
     /// <summary>A NEW pane right of the active (tracked) one, on <paramref name="path"/>, made active. The other panes keep their widths; the new one takes half of the tracked pane's (a window of equal shares stays equal).</summary>
     public Pane Open(string path)
@@ -112,16 +138,16 @@ public sealed class Panes
     /// The saved layout, at start: one pane per entry (a chat, or a browser view on the board), in order and with its width. The first browser view takes the active pane's address
     /// and is the active one (the window's address is its); with none, the first pane is.
     /// </summary>
-    public void Restore(IReadOnlyList<(string Kind, double? Width)> layout)
+    public void Restore(IReadOnlyList<(string Kind, double? Width, string? View)> layout)
     {
         if (layout.Count == 0) return;
         string start = Active.IsChat ? "" : Active.Path;
         List<Pane> panes = [];
         Pane? first = null;
-        foreach ((string kind, double? width) in layout)
+        foreach ((string kind, double? width, string? view) in layout)
         {
             bool chat = kind == ChatKind;
-            Pane pane = new(nextId++, chat ? ChatPath : first is null ? start : BrowserHome) { Width = width };
+            Pane pane = new(nextId++, chat ? ChatPath : first is null ? start : BrowserHome) { Width = width, View = chat ? null : view };
             if (!chat && first is null) { first = pane; pane.Trail.AddRange(Active.Trail); }   // it takes the active pane's address, and its way back
             panes.Add(pane);
         }
