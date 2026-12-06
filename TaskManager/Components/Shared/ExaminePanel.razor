@@ -49,7 +49,7 @@
     private sealed record View(string Root, WorkItem Item);
 
     /// <summary>The fields the board, list or calendar beside the panel already shows for every item: its columns, rows, colour and one-value filters.</summary>
-    private IReadOnlySet<string> Arranged => Workspace.ViewRoot is string r ? TaskManager.Components.Pages.BoardModel.ArrangedFields(Popups.Panes.Active.Seen(Settings.Board(r)), Popups.Panes.Active.View ?? Settings.Board(r).View, filters: true) : new HashSet<string>();
+    private IReadOnlySet<string> Arranged => Workspace.ViewRoot is string r ? TaskManager.Components.Pages.BoardModel.ArrangedFields(Settings.Board(r, Popups.Panes.Active), Settings.Board(r, Popups.Panes.Active).View, filters: true) : new HashSet<string>();
 
     private View? view;
     private bool showDone;
@@ -128,7 +128,7 @@
     /// <summary>The board's other unit: every work item's subtasks as cards. Filters offers the way back while it is on.</summary>
     private void ShowAllSubtasks()
     {
-        if (Workspace.ViewRoot is string root) Settings.SaveBoard(root, Settings.Board(root) with { Unit = "subtasks" });
+        if (Workspace.ViewRoot is string root) Settings.SaveBoard(root, Settings.Board(root, Popups.Panes.Active) with { Unit = "subtasks" }, Popups.Panes, Popups.Panes.Active);
     }
 
     public void Dispose()
