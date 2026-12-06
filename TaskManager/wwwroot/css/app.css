@@ -996,7 +996,7 @@ body.is-splitting { cursor: col-resize; user-select: none; }
   .wk-first.filling textarea.desc-in { flex: 1 1 auto; resize: none; }
   .wk-first.filling .wk-atts { flex: none; margin-top: 0; }   /* #wi258 n999: the pasted pictures, above the box, keep their size */
   /* every entry has the same 2px edge (transparent unless it is a card or hovered, see .hov) so times and markers line up */
-  .wk-e { --stroke: transparent; --fill: transparent; position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; gap: 2px 16px; padding: 5px 12px; border: 2px solid var(--stroke); border-radius: 10px; background: var(--fill); }
+  .wk-e { --stroke: transparent; --fill: transparent; position: relative; display: grid; grid-template-columns: minmax(0, 1fr); align-items: baseline; gap: 2px 16px; padding: 5px 12px; border: 2px solid var(--stroke); border-radius: 10px; background: var(--fill); }
   .wk-e.hov:hover { --stroke: transparent; --fill: transparent; color: inherit; }   /* an entry with a menu does not change when pointed at (the generic .hov:hover would fill it) */
   .wk-e.hov:focus-visible { --stroke: var(--line); --fill: var(--hover); color: var(--on-fill); outline: none; }   /* ...but the keyboard focus still shows: outlined and filled */
   .wk-e:focus-visible { outline-offset: 2px; }
@@ -1005,6 +1005,8 @@ body.is-splitting { cursor: col-resize; user-select: none; }
   .kind-notes { --kind: var(--sun); }
   .kind-decisions { --kind: color-mix(in srgb, var(--peach) 55%, var(--ink)); }
   .kind-bugs { --kind: color-mix(in srgb, var(--rose) 60%, var(--ink)); }
+  .kind-questions { --kind: color-mix(in srgb, var(--indigo) 60%, var(--ink)); }
+  .kind-pending { --kind: color-mix(in srgb, var(--sand) 60%, var(--ink)); }
   .kind-subtasks { --kind: color-mix(in srgb, var(--green) 60%, var(--ink)); }
   .kind-events { --kind: var(--sky); }
   .kind-links { --kind: var(--lilac); }
@@ -1012,15 +1014,14 @@ body.is-splitting { cursor: col-resize; user-select: none; }
   .wk-mark { position: absolute; left: -29px; top: 11px; width: 12px; height: 12px; border-radius: 50%; background: var(--kind, var(--stone)); border: 2px solid var(--paper); box-shadow: 0 0 0 1.5px var(--line-soft); }
   .wk-e[data-kind="note"] .wk-mark { top: 14px; box-shadow: 0 0 0 1.5px var(--line); }
   .wk-main { min-width: 0; }
-  /* #wi215 1.29: the author and time share the header line only, so the entry's text and pictures span both columns; an entry's parts are its own grid items (the editor keeps its box) */
-  .wk-e:not(.wk-edit) > .wk-main { display: contents; }
-  .wk-e > .wk-body, .wk-e > .wk-atts { grid-column: 1 / -1; min-width: 0; }
+  /* #wi215 1.29: the author and time are the right end of the header line (a wrapping flex row: tag, title, then .wk-meta pushed right); the text and pictures are plain blocks below, the whole width */
   .wk-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; min-width: 0; overflow-wrap: anywhere; }
   .wk-title { font-weight: 700; }
   .wk-from { font-size: var(--t-xs); }
   .wk-kind { font-size: var(--t-xs); font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--ink-2); }   /* an agent event's kind (started, tests green, done...) */
   .wk-etext { white-space: pre-line; }   /* the breaks of a multi-line event text show */
-  .wk-meta { grid-row: 1; grid-column: 2; display: flex; align-items: baseline; justify-content: flex-end; gap: 12px; white-space: nowrap; }
+  .wk-meta { margin-left: auto; display: flex; align-items: baseline; gap: 12px; white-space: nowrap; }
+  .wk-ev .wk-line > :first-child:not(.wk-tag) { flex: 1 1 14em; }   /* an event's text takes the line and wraps in it; the meta stays at the right end */
   .wk-by { font-size: var(--t-xs); }
   .wk-time { min-width: 3.2em; text-align: right; font-size: var(--t-xs); color: var(--ink-2); }
   .wk-note { --stroke: transparent; --fill: transparent; padding: 8px 12px; }   /* a note is not a card: it sits on the page like the events */
@@ -1062,10 +1063,6 @@ body.is-splitting { cursor: col-resize; user-select: none; }
   .wk-subtask .wk-tag { font-size: var(--t-xs); font-weight: 800; letter-spacing: .08em; text-transform: uppercase; color: var(--sub); }
   .wk-subtask .wk-title, .wk-subtask .wk-title-in { color: var(--sub); }
   .wk-e.wk-subtask .wk-mark { top: 14px; width: 14px; height: 14px; margin-left: -1px; border-radius: 3px; background: var(--sub); box-shadow: 0 0 0 1.5px var(--sub); }
-  @media (max-width: 640px) {
-    .wk-e { grid-template-columns: minmax(0, 1fr); }
-    .wk-meta { grid-row: auto; grid-column: 1; justify-content: flex-start; }
-  }
 }
 @layer overlays {
   .menu-item:disabled { opacity: .5; cursor: not-allowed; }

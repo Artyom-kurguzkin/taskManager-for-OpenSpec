@@ -5,20 +5,20 @@ namespace TaskManager.AppState;
 public enum ToastKind { Info, Success, Warning }
 
 /// <summary>What the open worklog shows: which kinds of entry (notes, decisions, created and status events, links, subtask events, edits) and whose. Set from the side menu.</summary>
-public sealed record WorklogFilters(bool Notes = true, bool Decisions = true, bool Events = true, bool Links = true, bool Subtasks = true, bool Edits = true, string Who = "all", bool Bugs = true)
+public sealed record WorklogFilters(bool Notes = true, bool Decisions = true, bool Events = true, bool Links = true, bool Subtasks = true, bool Edits = true, string Who = "all", bool Bugs = true, bool Questions = true, bool Pending = true)
 {
     /// <summary>The kinds the pills of the side menu switch, in their order.</summary>
-    public static readonly IReadOnlyList<string> Kinds = ["Notes", "Decisions", "Bugs", "Events", "Links", "Subtasks", "Edits"];
+    public static readonly IReadOnlyList<string> Kinds = ["Notes", "Decisions", "Bugs", "Questions", "Pending", "Events", "Links", "Subtasks", "Edits"];
 
     public bool Has(string kind) => kind switch
     {
-        "Notes" => Notes, "Decisions" => Decisions, "Bugs" => Bugs, "Events" => Events, "Links" => Links, "Subtasks" => Subtasks, "Edits" => Edits,
+        "Notes" => Notes, "Decisions" => Decisions, "Bugs" => Bugs, "Questions" => Questions, "Pending" => Pending, "Events" => Events, "Links" => Links, "Subtasks" => Subtasks, "Edits" => Edits,
         _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, null),
     };
 
     public WorklogFilters With(string kind, bool on) => kind switch
     {
-        "Notes" => this with { Notes = on }, "Decisions" => this with { Decisions = on }, "Bugs" => this with { Bugs = on }, "Events" => this with { Events = on },
+        "Notes" => this with { Notes = on }, "Decisions" => this with { Decisions = on }, "Bugs" => this with { Bugs = on }, "Questions" => this with { Questions = on }, "Pending" => this with { Pending = on }, "Events" => this with { Events = on },
         "Links" => this with { Links = on }, "Subtasks" => this with { Subtasks = on }, "Edits" => this with { Edits = on },
         _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, null),
     };
@@ -26,7 +26,7 @@ public sealed record WorklogFilters(bool Notes = true, bool Decisions = true, bo
     public bool AllKinds => Kinds.All(Has);
 
     /// <summary>Every kind on again; who stays.</summary>
-    public WorklogFilters ShowAllKinds() => this with { Notes = true, Decisions = true, Bugs = true, Events = true, Links = true, Subtasks = true, Edits = true };
+    public WorklogFilters ShowAllKinds() => this with { Notes = true, Decisions = true, Bugs = true, Questions = true, Pending = true, Events = true, Links = true, Subtasks = true, Edits = true };
 
     /// <summary>
     /// A click on one kind's pill. With every kind on it shows only that one (the quick filter); otherwise it adds the kind or takes it out.
@@ -40,7 +40,7 @@ public sealed record WorklogFilters(bool Notes = true, bool Decisions = true, bo
 }
 
 /// <summary>What the side menu can do for the open worklog: the entries of its day menu, for today.</summary>
-public sealed record WorklogActions(Action AddNote, Action AddDecision, Action LinkDocument, Action LinkTest, Action LinkCommit, Action AddSubtask, Func<bool>? CanLinkTest = null, Func<bool>? CanLinkCommit = null, Action<DateTime>? JumpTo = null, Action? AddBug = null, Action? JumpToDescription = null);
+public sealed record WorklogActions(Action AddNote, Action AddDecision, Action LinkDocument, Action LinkTest, Action LinkCommit, Action AddSubtask, Func<bool>? CanLinkTest = null, Func<bool>? CanLinkCommit = null, Action<DateTime>? JumpTo = null, Action? AddBug = null, Action? JumpToDescription = null, Action? AddQuestion = null, Action? AddPending = null);
 
 /// <summary>
 /// A day of the worklog feed as the side menu lists it: Date is DateTime.MinValue for the "Linked earlier" group; Count is the entries shown.

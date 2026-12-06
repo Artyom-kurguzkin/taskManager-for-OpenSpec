@@ -38,6 +38,8 @@
                     <MenuItem OnClick="() => AddNote(day.Date)">Add note</MenuItem>
                     <MenuItem OnClick="() => AddNote(day.Date, NoteKinds.Decision)">Add decision</MenuItem>
                     <MenuItem OnClick="() => AddNote(day.Date, NoteKinds.Bug)">Add bug</MenuItem>
+                    <MenuItem OnClick="() => AddNote(day.Date, NoteKinds.Question)">Add question</MenuItem>
+                    <MenuItem OnClick="() => AddNote(day.Date, NoteKinds.PendingDecision)">Add pending decision</MenuItem>
                     <MenuItem OnClick="LinkDocument">Link document</MenuItem>
                     @if (run.File is null) { <MenuItem Disabled data-hint="No test results file configured">Link test</MenuItem> }
                     else { <MenuItem OnClick="() => OpenPicker(day.Date, TestPicker)">Link test</MenuItem> }
@@ -190,7 +192,8 @@
             () => run.File is not null, () => IsRepository,
             day => Later(() => JumpTo(day)),
             AddBug: () => Later(() => AddNote(Today, NoteKinds.Bug)),
-            JumpToDescription: () => Later(JumpToDescription));
+            JumpToDescription: () => Later(JumpToDescription),
+            AddQuestion: () => Later(() => AddNote(Today, NoteKinds.Question)), AddPending: () => Later(() => AddNote(Today, NoteKinds.PendingDecision)));
         Popups.OpenWorklog(actions, Pane, Workspace.Me);   // "who" starts on the app's user (#wi215 1.12)
         Popups.WorklogChanged += OnFilters;
         Popups.FeedEntryAsked += OnFeedEntryAsked;
@@ -353,7 +356,7 @@
         r.Note is Note n ? NoteFilter(n) : r.Kind == "decision" ? "decisions" : WorkItemsApi.EventGroup(r.Kind);
 
     /// <summary>A note's kind in the feed: a subtask once promoted (or while Add entry's Subtask writes it, #wi215 n1003), else its own kind.</summary>
-    private string NoteFilter(Note n) => n.Id == subtaskDraft || promoted.Contains(n.Id) ? "subtasks" : n.IsDecision ? "decisions" : n.IsBug ? "bugs" : "notes";
+    private string NoteFilter(Note n) => n.Id == subtaskDraft || promoted.Contains(n.Id) ? "subtasks" : n.IsDecision ? "decisions" : n.IsBug ? "bugs" : n.Kind == NoteKinds.Question ? "questions" : n.Kind == NoteKinds.PendingDecision ? "pending" : "notes";
 
     /// <summary>The feed shows only the days picked in the side menu (none picked = all); today stays while it is picked or nothing is.</summary>
     private bool ShowsDay(Day d) => Popups.WorklogSelectedDaysOf(actions) is { Count: > 0 } picked ? (d.Date == Today && picked.Contains(Today)) || d.Rows.Any(Visible) : d.Date == Today || d.Rows.Any(Visible);
@@ -366,7 +369,7 @@
         if (r.Note is null && r.EventId is not null && r.EventId == flashEvent) return true;
         WorklogFilters f = Popups.WorklogFilterOf(actions);
         // a subtask event (added, ticked, moved...) is an event too: it needs Events as well as Subtasks (#wi215 1.33: Bugs and Subtasks alone showed the events between the notes)
-        bool kind = FilterOf(r) switch { "notes" => f.Notes, "decisions" => f.Decisions, "bugs" => f.Bugs, "events" => f.Events, "links" => f.Links, "subtasks" => f.Subtasks && (r.Note is not null || f.Events), _ => f.Edits };
+        bool kind = FilterOf(r) switch { "notes" => f.Notes, "decisions" => f.Decisions, "bugs" => f.Bugs, "questions" => f.Questions, "pending" => f.Pending, "events" => f.Events, "links" => f.Links, "subtasks" => f.Subtasks && (r.Note is not null || f.Events), _ => f.Edits };
         return kind && (f.Who == "all" || r.By == f.Who);
     }
 
@@ -522,25 +525,30 @@
                 string? state = StateOf(n) is bool isDone ? (isDone ? "done" : "pending") : null;
                 <div class="wk-line">
                     @if (promoted.Contains(n.Id)) { <span class="wk-tag" data-state="@state">Subtask</span> }
+                    else if (n.Kind == NoteKinds.Question) { <span class="wk-tag">Question</span> }
+                    else if (n.Kind == NoteKinds.PendingDecision) { <span class="wk-tag">Pending decision</span> }
                     else if (n.IsDecision) { <span class="wk-tag">Decision</span> }
                     else if (n.IsBug) { <span class="wk-tag" data-state="@state">Bug</span>@if (n.ResolvedAt is not null) { <span class="muted wk-from">resolved</span> } }
                     @if (!(n.IsDecision && n.Title == "Decision" && !promoted.Contains(n.Id)) && !(n.IsBug && n.Title == "Bug" && !promoted.Contains(n.Id))) { <b class="wk-title">@n.Title</b> }   @* the tag already says it: a decision or a bug keeps its default title unseen *@
                     @if (n.AgentUnreviewed) { <AgentChip By="@n.AgentBy" At="n.AgentAt" OnReview="() => Review(n)" /> }
                     @if (n.MergedFrom is int from) { <span class="muted wk-from">from #wi@(from)</span> }
+                    @Meta(r)
                 </div>
                 @if (r.Html is MarkupString body && !RepeatsTitle(n)) { <div class="desc wk-body">@body</div> }   @* #wi215 1.31: a text that only says the title again is not shown twice *@
                 @if (n.Attachments.Count > 0) { <div class="wk-atts">@Attachments(n)</div> }
             }
             else
             {
-                <div class="wk-line">@What(r) @if (r.From is int src) { <span class="muted wk-from">from #wi@(src)</span> }</div>
+                <div class="wk-line">@What(r) @if (r.From is int src) { <span class="muted wk-from">from #wi@(src)</span> } @Meta(r)</div>
             }
         </div>
-        <div class="wk-meta">
-            @if (r.By.Length > 0) { <span class="wk-by muted">@r.By</span> }
-            @if (r.At is DateTime at) { <time class="wk-time mono">@Ui.Time(at)</time> }
-        </div>
     </article>;
+
+    /// <summary>The author and time, the right end of an entry's header line (#wi215 1.29).</summary>
+    private RenderFragment Meta(Row r) => @<span class="wk-meta">
+        @if (r.By.Length > 0) { <span class="wk-by muted">@r.By</span> }
+        @if (r.At is DateTime at) { <time class="wk-time mono">@Ui.Time(at)</time> }
+    </span>;
 
     /// <summary>What an event line says, phrased for a person.</summary>
     private RenderFragment What(Row r) => @<text>
@@ -920,11 +928,11 @@
 
     // ── Menus and links ──
 
-    private const string EditChoice = "Edit", UnlinkChoice = "Unlink", ToDecision = "Make it a decision", ToNote = "Make it a note", ToBug = "Make it a bug", ToSubtask = "Make it a subtask", ReportChoice = "Report a bug from this", ResolveChoice = "Mark it resolved", ReopenChoice = "Reopen the bug";
+    private const string EditChoice = "Edit", UnlinkChoice = "Unlink", ToDecision = "Make it a decision", ToNote = "Make it a note", ToBug = "Make it a bug", ToQuestion = "Make it a question", ToPending = "Make it a pending decision", ToSubtask = "Make it a subtask", ReportChoice = "Report a bug from this", ResolveChoice = "Mark it resolved", ReopenChoice = "Reopen the bug";
     private const string PromoteChoice = "Promote to a work item", MoveChoice = "Move to another work item…";   // #wi215 1.32
 
     /// <summary>A note's look and data-kind follow <see cref="NoteFilter"/>: a promoted note is drawn as a subtask whatever its own kind (#wi215 n1003).</summary>
-    private string? NoteClass(Note n) => NoteFilter(n) switch { "subtasks" => "wk-subtask", "decisions" => "wk-decision", "bugs" => "wk-bug", _ => null };
+    private string? NoteClass(Note n) => NoteFilter(n) switch { "subtasks" => "wk-subtask", "decisions" or "questions" or "pending" => "wk-decision", "bugs" => "wk-bug", _ => null };   // a question and a pending decision are drawn like a decision, in their own colour
     /// <summary>The subtask a promoted note made: the line that ends in its <c>#nN</c>; null when none does (made before lines named their note).</summary>
     private Subtask? SubtaskOf(Note n) => promoted.Contains(n.Id) ? item.Subtasks.FirstOrDefault(s => NotesApi.SubtaskReference(s.Text).Note == n.Id) : null;
 
@@ -940,8 +948,8 @@
         if (ok) await OnChanged.InvokeAsync();
     }
 
-    private string NoteName(Note n) => NoteFilter(n) switch { "subtasks" => "subtask", "decisions" => "decision", "bugs" => "bug", _ => "note" };
-    private static string? KindOfChoice(string choice) => choice == ToDecision ? NoteKinds.Decision : choice == ToBug ? NoteKinds.Bug : null;
+    private string NoteName(Note n) => NoteFilter(n) switch { "subtasks" => "subtask", "decisions" => "decision", "bugs" => "bug", "questions" => NoteKinds.Question, "pending" => NoteKinds.PendingDecision, _ => "note" };
+    private static string? KindOfChoice(string choice) => choice == ToDecision ? NoteKinds.Decision : choice == ToBug ? NoteKinds.Bug : choice == ToQuestion ? NoteKinds.Question : choice == ToPending ? NoteKinds.PendingDecision : null;
 
     /// <summary>
     /// What the entry's menu (double-click, right-click, Shift+Enter) offers, in order: a note Edit, its other kinds and a subtask (once); a subtask still open its kinds; any other
@@ -952,9 +960,11 @@
         if (r.Note is Note n)
         {
             List<string> choices = [EditChoice];
-            if (n.IsDecision || n.IsBug) choices.Add(ToNote);
+            if (n.Kind is not null) choices.Add(ToNote);
             if (!n.IsDecision) choices.Add(ToDecision);
             if (!n.IsBug) choices.Add(ToBug);
+            if (n.Kind != NoteKinds.Question) choices.Add(ToQuestion);
+            if (n.Kind != NoteKinds.PendingDecision) choices.Add(ToPending);
             if (n.IsBug) choices.Add(n.ResolvedAt is null ? ResolveChoice : ReopenChoice);
             if (!promoted.Contains(n.Id)) choices.Add(ToSubtask);
             if (n.IsBug || promoted.Contains(n.Id)) choices.Add(PromoteChoice);   // #wi215 1.32: a bug or a subtask becomes a work item of its own
