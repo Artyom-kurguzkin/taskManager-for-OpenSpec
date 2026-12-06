@@ -529,7 +529,7 @@
                     else if (n.Kind == NoteKinds.PendingDecision) { <span class="wk-tag">Pending decision</span> }
                     else if (n.IsDecision) { <span class="wk-tag">Decision</span> }
                     else if (n.IsBug) { <span class="wk-tag" data-state="@state">Bug</span>@if (n.ResolvedAt is not null) { <span class="muted wk-from">resolved</span> } }
-                    @if (!(n.IsDecision && n.Title == "Decision" && !promoted.Contains(n.Id)) && !(n.IsBug && n.Title == "Bug" && !promoted.Contains(n.Id))) { <b class="wk-title">@n.Title</b> }   @* the tag already says it: a decision or a bug keeps its default title unseen *@
+                    @if (!(n.IsDecision && n.Title == "Decision" && !promoted.Contains(n.Id)) && !(n.IsBug && n.Title == "Bug" && !promoted.Contains(n.Id)) && !(!n.IsDecision && !n.IsBug && n.Title == "New note" && !promoted.Contains(n.Id))) { <b class="wk-title">@n.Title</b> }   @* the tag already says it: a decision or a bug keeps its default title unseen; a plain note saved with the default "New note" title shows no heading (#wi215 1.36) *@
                     @if (n.AgentUnreviewed) { <AgentChip By="@n.AgentBy" At="n.AgentAt" OnReview="() => Review(n)" /> }
                     @if (n.MergedFrom is int from) { <span class="muted wk-from">from #wi@(from)</span> }
                     @Meta(r)
