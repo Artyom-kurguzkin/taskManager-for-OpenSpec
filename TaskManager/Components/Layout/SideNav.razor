@@ -218,17 +218,18 @@
     /// <summary>The right menu shows a section now (a section's side is saved; it shows where its content is: Days on a work item, the board's on the board).</summary>
     private bool RightChat => TrackedChat is not null && ChatSecs.Any(Settings.MenuSectionOnRight);
     private bool RightShown => RightDays || RightOutline || RightBoard || RightChat;
-    /// <summary>The right menu is drawn: while a section is dragged; else as Ctrl+Shift+&gt; last set it (#wi255 1.16), and without that while it shows a section.</summary>
-    private bool RightVisible => dragging || (Popups.RightMenuShown ?? RightShown);
+    /// <summary>The right menu starts hidden, even when it holds sections (#wi265 1.5): it is drawn while a section is dragged, else as Ctrl+Shift+&gt; last set it (#wi255 1.16).</summary>
+    private bool RightVisible => dragging || (Popups.RightMenuShown ?? false);
 
     /// <summary>Ctrl+Shift+&gt;: the right menu hides when drawn, shows (empty, a drop target, when it holds nothing) when not.</summary>
     private void OnRightMenuToggled() { if (Right) Popups.SetRightMenuShown(!RightVisible); }
 
-    /// <summary>A section header was dropped on this menu: the section moves here (saved), and the drag ends.</summary>
+    /// <summary>A section header was dropped on this menu: the section moves here (saved), the menu shows it, and the drag ends. The right menu starts hidden (#wi265 1.5), so a drop is what shows it.</summary>
     private void Drop(bool right)
     {
         if (Popups.DraggedSection is string sec) Settings.SetMenuSectionSide(sec, right);
-        if (right && Popups.RightMenuShown == false) Popups.SetRightMenuShown(null);   // dropped on a right menu Ctrl+Shift+> had hidden: it shows what it holds again
+        if (right) Popups.SetRightMenuShown(true);
+        Popups.DragSection(null);
         Popups.DragSection(null);
     }
 
