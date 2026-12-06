@@ -424,12 +424,13 @@ public sealed class SelectingARangeWithShiftTests : IDisposable
         Assert.False(page.Find(".rm-corner .rm-fold").GetAttribute("aria-expanded") == "false");
         Assert.True(settings.Board(repo.Path).CalendarItemsOpen);
 
-        // a saved choice wins over the default
-        settings.SaveBoard(repo.Path, settings.Board(repo.Path) with { CalendarItemsOpen = false });
+        // a saved choice wins over the default (#wi267: saved in the pane, whose options the page reads, not only in the repository's)
+        Panes panes = ctx.Services.GetRequiredService<UiService>().Panes;
+        settings.SaveBoard(repo.Path, settings.Board(repo.Path, panes.Active) with { CalendarItemsOpen = false }, panes, panes.Active);
         IRenderedComponent<BoardPage> shut = ctx.Render<BoardPage>();
         shut.WaitForElement(".rm-grid", Wait);
         Assert.Contains("items-shut", shut.Find(".rm-grid").ClassList);
-        settings.SaveBoard(repo.Path, settings.Board(repo.Path) with { CalendarItemsOpen = true });
+        settings.SaveBoard(repo.Path, settings.Board(repo.Path, panes.Active) with { CalendarItemsOpen = true }, panes, panes.Active);
         IRenderedComponent<BoardPage> open = ctx.Render<BoardPage>();
         open.WaitForElement(".rm-grid", Wait);
         Assert.DoesNotContain("items-shut", open.Find(".rm-grid").ClassList);

@@ -7,6 +7,7 @@ using Radzen;
 using TaskManager.Agents;
 using TaskManager.AppState;
 using TaskManager.Components.Layout;
+using TaskManager.Components.Pages;
 using TaskManager.Tests.Fakes;
 
 namespace TaskManager.Tests;
@@ -234,7 +235,7 @@ public sealed class OpeningPanesTests : IDisposable
         await layout.InvokeAsync(() => layout.FindAll("[role=menu] [role=menuitem]").First(i => i.TextContent.Trim() == view).Click());
     }
 
-    private static string?[] Views(BunitContext ctx) => [.. PanesOf(ctx).All.Select(p => p.View)];
+    private static string?[] Views(BunitContext ctx) => [.. PanesOf(ctx).All.Select(p => p.Options?.View)];
 
     /// <summary>The window on the board with the layout's menu: one pane, then a second one opened from the palette (the tracked one).</summary>
     private static async Task<IRenderedComponent<MainLayout>> OnTheBoard(BunitContext ctx)
@@ -279,7 +280,7 @@ public sealed class OpeningPanesTests : IDisposable
 
         await ChooseView(layout, "Calendar");
         await Pick(layout, "Browser view");
-        Assert.Equal("board", PanesOf(ctx).Active.View);
+        Assert.Equal("board", PanesOf(ctx).Active.Options?.View);
         Assert.Equal("Board", layout.Find("button[aria-label=Layout] .nav-l").TextContent.Trim());
     }
 
@@ -295,7 +296,7 @@ public sealed class OpeningPanesTests : IDisposable
             await Pick(layout, "Browser view");
             await ChooseView(layout, "List");
             SettingsStore settings = ctx.Services.GetRequiredService<SettingsStore>();
-            Assert.Equal(["calendar", "list"], settings.Current.PaneLayout!.Select(p => p.View));
+            Assert.Equal(["calendar", "list"], settings.Current.PaneLayout!.Select(p => p.Options?.View));
             settings.Flush();
         }
 
@@ -303,6 +304,103 @@ public sealed class OpeningPanesTests : IDisposable
         await using BunitContext next = NewContext(agent, again);
         Layout(next);
         Assert.Equal(["calendar", "list"], Views(next));
+    }
+
+    // ── #wi267 1.2: every board option belongs to the pane, not only the view ──
+
+    /// <summary>The layout menu's Organise and Filters sections drawn open, then a dropdown's pick (columns, rows, ...) in the tracked pane.</summary>
+    private static async Task PickOption(IRenderedComponent<MainLayout> layout, string dropdown, string option)
+    {
+        await layout.InvokeAsync(() => layout.Find($"[aria-label='{dropdown}']").Click());
+        string list = layout.Find($"[aria-label='{dropdown}']").GetAttribute("aria-controls")!;   // the list this dropdown opened
+        await layout.InvokeAsync(() => layout.Find($"[id='{list}'] li[aria-label='{option}']").Click());
+    }
+
+    /// <summary>The "filter by category" menu's pick of a category, in the tracked pane.</summary>
+    private static async Task AddCategoryFilter(IRenderedComponent<MainLayout> layout, string category)
+    {
+        await layout.InvokeAsync(() => layout.Find("[data-filter=category] .menu-activator").Click());
+        await layout.InvokeAsync(() => layout.FindAll("[role=menu] [role=menuitem]").First(i => i.TextContent.Trim() == category).Click());
+    }
+
+    private static async Task<IRenderedComponent<MainLayout>> WithOptionsOpen(BunitContext ctx)
+    {
+        SettingsStore settings = ctx.Services.GetRequiredService<SettingsStore>();
+        settings.ToggleMenuSection("organise");   // the sections start folded
+        settings.ToggleMenuSection("filters");
+        ctx.Services.GetRequiredService<UiService>().SetMenuExpanded(true);   // the options are in the expanded menu
+        return await OnTheBoard(ctx);
+    }
+
+    [Fact(DisplayName = "Each pane keeps its own board options: a grouping and a filter changed in one leave the other as it was")]
+    public async Task EachPaneKeepsItsOwnOptions()
+    {
+        await using FakeAcpAgent agent = new("reply");
+        await using ChatSession chat = new(agent, store: store);
+        await using BunitContext ctx = NewContext(agent, chat);
+        IRenderedComponent<MainLayout> layout = await WithOptionsOpen(ctx);
+        await Pick(layout, "Browser view");   // a second pane, tracked, that starts as a copy of the first
+
+        await PickOption(layout, "columns", "feature");
+        await AddCategoryFilter(layout, "status");
+        IReadOnlyList<Pane> panes = PanesOf(ctx).All;
+        Assert.Equal("feature", panes[1].Options!.GroupBy);
+        Assert.True(panes[1].Options!.Categories?.ContainsKey("status"));
+        Assert.Equal("status", panes[0].Options!.GroupBy);   // the first pane stays as it was
+        Assert.Null(panes[0].Options!.Categories);
+
+        SettingsStore settings = ctx.Services.GetRequiredService<SettingsStore>();
+        Assert.Equal("feature", settings.Board(ctx.Services.GetRequiredService<Workspace>().Root!).GroupBy);   // the repository keeps the last used, the seed of a new pane
+        await layout.InvokeAsync(() => layout.Instance.TrackPane(-1));
+        Assert.Contains("status", layout.Find("[aria-label=columns]").TextContent);   // the menu shows the tracked pane's own
+        Assert.Empty(layout.FindAll("[data-cat=status]"));
+    }
+
+    [Fact(DisplayName = "The options of each pane are saved with the pane layout and restored at start")]
+    public async Task EachPanesOptionsSurviveARestart()
+    {
+        await using FakeAcpAgent agent = new("reply");
+        await using (ChatSession chat = new(agent, store: store))
+        await using (BunitContext ctx = NewContext(agent, chat))
+        {
+            IRenderedComponent<MainLayout> layout = await WithOptionsOpen(ctx);
+            await PickOption(layout, "columns", "label");
+            await Pick(layout, "Browser view");
+            await PickOption(layout, "columns", "priority");
+            await AddCategoryFilter(layout, "status");
+            ctx.Services.GetRequiredService<SettingsStore>().Flush();
+        }
+
+        await using ChatSession again = new(agent, store: store);
+        await using BunitContext next = NewContext(agent, again);
+        Layout(next);
+        IReadOnlyList<Pane> panes = PanesOf(next).All;
+        Assert.Equal(["label", "priority"], panes.Select(p => p.Options!.GroupBy));
+        Assert.Null(panes[0].Options!.Categories);
+        Assert.True(panes[1].Options!.Categories?.ContainsKey("status"));
+    }
+
+    [Fact(DisplayName = "A split pane copies the tracked pane's options; a new browser view copies them but opens on the board")]
+    public async Task SplitAndBrowserViewCopyTheOptions()
+    {
+        await using FakeAcpAgent agent = new("reply");
+        await using ChatSession chat = new(agent, store: store);
+        await using BunitContext ctx = NewContext(agent, chat);
+        IRenderedComponent<MainLayout> layout = await WithOptionsOpen(ctx);
+        await ChooseView(layout, "Calendar");
+        await PickOption(layout, "columns", "label");
+        BoardOptions first = PanesOf(ctx).Active.Options!;
+        Assert.Equal(("label", "calendar"), (first.GroupBy, first.View));
+
+        Pane split = await layout.InvokeAsync(() => PanesOf(ctx).Split());
+        Assert.Equal(("label", "calendar"), (split.Options!.GroupBy, split.Options.View));   // the same page: the same options, the calendar included
+        Assert.Equal(first, split.Options);
+
+        await layout.InvokeAsync(() => layout.Instance.TrackPane(-1));
+        await Pick(layout, "Browser view");
+        Pane browser = PanesOf(ctx).Active;
+        Assert.Equal(("label", "board"), (browser.Options!.GroupBy, browser.Options.View));   // grouped by label as the tracked pane, but on the board
+        Assert.Equal("calendar", PanesOf(ctx).All[0].Options!.View);
     }
 
     /// <summary>The widths the panes hold now, left to right (0: an equal share), as the layout is saved.</summary>

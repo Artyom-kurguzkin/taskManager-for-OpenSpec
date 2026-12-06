@@ -1,3 +1,5 @@
+using TaskManager.Components.Pages;
+
 namespace TaskManager.AppState;
 
 /// <summary>
@@ -13,10 +15,13 @@ public sealed class Pane
     public bool IsChat => Path == Panes.ChatPath;
     /// <summary>"chat" or "browser", as the layout is saved.</summary>
     public string Kind => IsChat ? Panes.ChatKind : Panes.BrowserKind;
-    /// <summary>#wi267: the board view the pane shows (board, list, calendar, analytics); the pane's own, so another pane on the same repository keeps its view. Null until chosen or until its board first draws (it takes the repository's saved view then).</summary>
-    public string? View { get; internal set; }
-    /// <summary>The repository's saved board options with this pane's view laid over them.</summary>
-    public TaskManager.Components.Pages.BoardOptions Seen(TaskManager.Components.Pages.BoardOptions saved) => View is { } v ? saved with { View = v } : saved;
+    /// <summary>
+    /// #wi267: the pane's own board options (view, columns, rows, colour, sort, filters, hidden, card properties, calendar spot ...), so another pane on the same repository keeps its own. Null until the pane first
+    /// reads them: it then starts from the repository's saved options (<see cref="SettingsStore.Board(string, Pane)"/>).
+    /// </summary>
+    public BoardOptions? Options { get; internal set; }
+    /// <summary>The repository (<see cref="SettingsStore.Key"/>) <see cref="Options"/> are for; a pane that shows another repository starts again from that one's saved options. Null: the next repository read takes them.</summary>
+    public string? OptionsRepo { get; internal set; }
     /// <summary>The width the user dragged it to, in px (its share of the panes' row); null: an equal share.</summary>
     public double? Width { get; internal set; }
     /// <summary>#wi259 n1007: the addresses the pane showed before, the last one last; its own way back (the window's one history cannot hold several panes').</summary>
@@ -49,36 +54,35 @@ public sealed class Panes
     /// <summary>Something changed: the panes, which one is active, or an address.</summary>
     public event Action? Changed;
 
-    /// <summary>Adds a pane to the right of the active one, showing the same page, and makes it active.</summary>
+    /// <summary>Adds a pane to the right of the active one, showing the same page, and makes it active; it copies the active pane's board options (#wi267).</summary>
     public Pane Split()
     {
-        string? view = Active.View;
+        (BoardOptions? options, string? repo) = (Active.Options, Active.OptionsRepo);
         Pane added = Open(Active.Path);
-        added.View = view;   // the same page: the same view
+        (added.Options, added.OptionsRepo) = (options, repo);   // the same page: the same options
         return added;
     }
 
     /// <summary>The address a new browser view opens on: the board (#wi259 n1007: never the tracked pane's work item).</summary>
     public const string BrowserHome = "";
 
-    /// <summary>The command palette's Browser view: a new pane on the board beside the tracked one (<see cref="Open"/>).</summary>
+    /// <summary>The command palette's Browser view: a new pane on the board beside the tracked one (<see cref="Open"/>), with the tracked pane's options but the board view (#wi267).</summary>
     public Pane OpenBrowser()
     {
+        (BoardOptions? options, string? repo) = (Active.Options, Active.OptionsRepo);
         Pane added = Open(BrowserHome);
-        added.View = BoardView;   // #wi267: whatever view the tracked pane shows
+        (added.Options, added.OptionsRepo) = (options is null ? null : options with { View = BoardView }, repo);   // ponytail: a tracked pane that never read its options leaves the new one to start from the repository's saved ones, view included
         return added;
     }
 
     /// <summary>The view a new browser view opens on.</summary>
     public const string BoardView = "board";
 
-    /// <summary>#wi267: the pane shows another board view (the side menu's Board / List / Calendar); the other panes keep theirs.</summary>
-    public void SetView(Pane pane, string view)
-    {
-        if (pane.View == view || !all.Contains(pane)) return;
-        pane.View = view;
-        Changed?.Invoke();
-    }
+    /// <summary>#wi267: the pane's options as they are now (a write by the page or the side menu); the other panes keep theirs. Silent: whoever writes saves the layout with it (<see cref="Layout"/>).</summary>
+    public void SetOptions(Pane pane, string repo, BoardOptions options) => (pane.Options, pane.OptionsRepo) = (options, SettingsStore.Key(repo));
+
+    /// <summary>The panes as they are saved: kind, width and board options of each, left to right.</summary>
+    public List<SavedPane> Layout() => [.. all.Select(p => new SavedPane(p.Kind, p.Width is > 0 ? p.Width : null, p.Options, p.OptionsRepo))];
 
     /// <summary>A NEW pane right of the active (tracked) one, on <paramref name="path"/>, made active. The other panes keep their widths; the new one takes half of the tracked pane's (a window of equal shares stays equal).</summary>
     public Pane Open(string path)
@@ -138,16 +142,16 @@ public sealed class Panes
     /// The saved layout, at start: one pane per entry (a chat, or a browser view on the board), in order and with its width. The first browser view takes the active pane's address
     /// and is the active one (the window's address is its); with none, the first pane is.
     /// </summary>
-    public void Restore(IReadOnlyList<(string Kind, double? Width, string? View)> layout)
+    public void Restore(IReadOnlyList<SavedPane> layout)
     {
         if (layout.Count == 0) return;
         string start = Active.IsChat ? "" : Active.Path;
         List<Pane> panes = [];
         Pane? first = null;
-        foreach ((string kind, double? width, string? view) in layout)
+        foreach ((string kind, double? width, BoardOptions? options, string? optionsRepo) in layout)
         {
             bool chat = kind == ChatKind;
-            Pane pane = new(nextId++, chat ? ChatPath : first is null ? start : BrowserHome) { Width = width, View = chat ? null : view };
+            Pane pane = new(nextId++, chat ? ChatPath : first is null ? start : BrowserHome) { Width = width, Options = chat ? null : options, OptionsRepo = chat ? null : optionsRepo };
             if (!chat && first is null) { first = pane; pane.Trail.AddRange(Active.Trail); }   // it takes the active pane's address, and its way back
             panes.Add(pane);
         }

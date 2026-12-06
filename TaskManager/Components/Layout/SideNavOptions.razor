@@ -254,7 +254,7 @@
     private Key MakeKey()
     {
         string? root = Workspace.ViewRoot;
-        BoardOptions options = root is null ? new() : Settings.Board(root);
+        BoardOptions options = root is null ? new() : Settings.Board(root, Popups.Panes.Active);
         List<string> hidden = Workspace.Projects.Where(Settings.ProjectHidden).ToList();
         // the Hidden counts add up no items while this project is folded to its heading among several (shown or not), as the column headers leave it out
         bool folded = root is not null && Settings.ProjectCollapsed(root) && Workspace.Projects.Count(p => !Settings.ProjectHidden(p)) > 1;
@@ -388,7 +388,7 @@
         @<button type="button" class="nav-pill @(on ? "is-sel" : "")" id="@id" data-opt="@opt" aria-pressed="@(on ? "true" : "false")" @onclick="() => set(!on)">@label</button>;
 
     /// <summary>The options as saved right now: a handler builds on these, not on the last draw (a pick made a moment ago may not have drawn yet).</summary>
-    private BoardOptions Saved => Workspace.ViewRoot is string root ? Settings.Board(root) : new();
+    private BoardOptions Saved => Workspace.ViewRoot is string root ? Settings.Board(root, Popups.Panes.Active) : new();   // #wi267: the tracked pane's
 
     /// <summary>There are colours to explain. The changed period's line and the count of what is shown stay under the dropdown whatever the icon says: they are about the filter, not the colours.</summary>
     private bool HasLegend => legend.Count > 0;
@@ -404,7 +404,7 @@
     private void OpenArrangement(string name)
     {
         arrMenu?.Close();   // the options on screen are the arrangement's now: the list gets out of the way
-        if (Workspace.ViewRoot is string root && Settings.OpenArrangement(root, name)) Popups.Panes.SetView(Popups.Panes.Active, Settings.Board(root).View);   // #wi267: an arrangement's view is the tracked pane's
+        if (Workspace.ViewRoot is string root) Settings.OpenArrangement(root, name, Popups.Panes, Popups.Panes.Active);   // #wi267: an arrangement is the tracked pane's options
     }
 
     private void DeleteArrangement(string name)
@@ -415,7 +415,7 @@
     private void SaveArrangement()
     {
         if (Workspace.ViewRoot is not string root || arrName.Trim().Length == 0) return;
-        Settings.SaveArrangement(root, arrName);
+        Settings.SaveArrangement(root, arrName, Saved);
         arrName = "";
         saves++;
         StateHasChanged();
@@ -464,12 +464,13 @@
 
     private void Set(BoardOptions options)
     {
-        if (Workspace.ViewRoot is string root) Settings.SaveBoard(root, options);   // the board page picks this up from Settings.Changed
+        if (Workspace.ViewRoot is string root) Settings.SaveBoard(root, options, Popups.Panes, Popups.Panes.Active);   // the board page picks this up from Settings.Changed; the tracked pane's own (#wi267)
     }
 
     protected override void OnInitialized()
     {
         Settings.Changed += OnChanged;
+        Popups.Panes.Changed += OnChanged;   // #wi267: another pane tracked: its own options
         Workspace.Changed += OnWorkspaceChanged;
     }
 
@@ -512,6 +513,7 @@
     {
         disposed = true;
         Settings.Changed -= OnChanged;
+        Popups.Panes.Changed -= OnChanged;
         Workspace.Changed -= OnWorkspaceChanged;
     }
 }
