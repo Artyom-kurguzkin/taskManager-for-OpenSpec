@@ -324,9 +324,9 @@ public sealed class SelectingARangeWithShiftTests : IDisposable
     [Fact(DisplayName = "Resolution and fold kept")]
     public async Task ResolutionAndFoldKept()
     {
-        // the script (#n1022): Ctrl+wheel over the timeline is the calendar's, not the browser's zoom: it asks .NET for a coarser (wheel down) or finer (wheel up) resolution with the day under the pointer; a plain wheel scrolls
+        // the script (#n1022): Ctrl+wheel over the timeline is the calendar's, not the browser's zoom: it asks .NET for a coarser (wheel down) or finer (wheel up) resolution, saying where the view is (its scroll and width); a plain wheel scrolls
         JsonElement js = Harness("rm-wheel");
-        Assert.Equal("""[["WheelScale",-1,7,200],["prevented",true],["WheelScale",1,7,200],["prevented",true],["prevented",false]]""", js.GetProperty("calls").GetRawText());
+        Assert.Equal("""[["WheelScale",-1,1000,700],["prevented",true],["WheelScale",1,1000,700],["prevented",true],["prevented",false]]""", js.GetProperty("calls").GetRawText());
 
         await using BunitContext ctx = new();
         IRenderedComponent<BoardPage> page = await CalendarPage(ctx, o => o with { CalendarAt = D });
@@ -334,15 +334,15 @@ public sealed class SelectingARangeWithShiftTests : IDisposable
         Assert.Empty(page.FindAll(".rm-zoom"));   // no Day | Week | ... buttons: Ctrl+wheel changes the resolution
         Assert.Equal("Day", page.Find(".rm-scale").TextContent);
         IRenderedComponent<Roadmap> rm = page.FindComponent<Roadmap>();
-        await rm.InvokeAsync(() => rm.Instance.WheelScale(-1, 0, 0));   // wheel down: coarser
+        await rm.InvokeAsync(() => rm.Instance.WheelScale(-1, 0, 700));   // wheel down: coarser
         Assert.Equal("Week", page.Find(".rm-scale").TextContent);
         Assert.Equal(DayOfWeek.Monday, StartOf(page).DayOfWeek);
         Assert.Equal("week", settings.Board(repo.Path).CalendarScale);
-        await rm.InvokeAsync(() => rm.Instance.WheelScale(1, 0, 0));    // wheel up: finer
+        await rm.InvokeAsync(() => rm.Instance.WheelScale(1, 0, 700));    // wheel up: finer
         Assert.Equal("Day", page.Find(".rm-scale").TextContent);
-        await rm.InvokeAsync(() => rm.Instance.WheelScale(1, 0, 0));    // no finer than a day
+        await rm.InvokeAsync(() => rm.Instance.WheelScale(1, 0, 700));    // no finer than a day
         Assert.Equal("Day", page.Find(".rm-scale").TextContent);
-        await rm.InvokeAsync(() => rm.Instance.WheelScale(-1, 0, 0));
+        await rm.InvokeAsync(() => rm.Instance.WheelScale(-1, 0, 700));
         Assert.Contains("items-shut", page.Find(".rm-grid").ClassList);   // it starts folded
         page.Find(".rm-corner .rm-fold").Click();
         Assert.DoesNotContain("items-shut", page.Find(".rm-grid").ClassList);
@@ -360,19 +360,37 @@ public sealed class SelectingARangeWithShiftTests : IDisposable
         again.WaitForAssertion(() => Assert.Equal(px, Convert.ToDouble(ctx.JSInterop.Invocations.Last(i => i.Identifier == "rtm.rmWatch").Arguments[2], CultureInfo.InvariantCulture)), Wait);
     }
 
-    [Fact(DisplayName = "Ctrl+wheel keeps the day under the pointer in place")]
-    public async Task WheelKeepsTheDayUnderThePointer()
+    [Fact(DisplayName = "Ctrl+wheel keeps the today line where it was on screen")]
+    public async Task WheelKeepsTheTodayLine()
     {
         await using BunitContext ctx = new();
-        IRenderedComponent<BoardPage> page = await CalendarPage(ctx, o => o with { CalendarAt = D });
+        DateOnly today = Ui.Today();
+        IRenderedComponent<BoardPage> page = await CalendarPage(ctx, o => o with { CalendarAt = today.AddDays(-3) });
         IRenderedComponent<Roadmap> rm = page.FindComponent<Roadmap>();
-        DateOnly under = StartOf(page).AddDays(40);
-        await rm.InvokeAsync(() => rm.Instance.WheelScale(-1, 40, 400));   // the day 40 columns in sits 400px into the timeline
-        double pd = PdOf(page);
-        DateOnly first = under.AddDays(-(int)(400 / pd));   // so the first day in view is 400px before it at the new resolution ...
-        double px = (first.DayNumber - StartOf(page).DayNumber) * pd;
-        page.WaitForAssertion(() => Assert.Contains(ctx.JSInterop.Invocations, i => i.Identifier == "rtm.rmScrollTo" && Convert.ToDouble(i.Arguments[1], CultureInfo.InvariantCulture) == px), Wait);   // ... and the timeline is scrolled there
+        double line = (today.DayNumber - StartOf(page).DayNumber + 0.5) * PdOf(page);   // today's line, drawn mid-day
+        double left = line - 300;   // the view is 700px wide, scrolled so that the line is 300px into it
+        await rm.InvokeAsync(() => rm.Instance.WheelScale(-1, left, 700));   // coarser
+        double px = (today.DayNumber - StartOf(page).DayNumber + 0.5) * PdOf(page) - 300;   // the line is 300px into the view again, at the new resolution
+        page.WaitForAssertion(() => Assert.Equal(px, ScrolledTo(ctx), 3), Wait);
     }
+
+    [Fact(DisplayName = "Ctrl+wheel keeps the centre of the view when today is out of view")]
+    public async Task WheelKeepsTheCentre()
+    {
+        await using BunitContext ctx = new();
+        DateOnly at = Ui.Today().AddDays(50);   // the view starts 50 days after today, which is drawn but off screen
+        IRenderedComponent<BoardPage> page = await CalendarPage(ctx, o => o with { CalendarAt = at });
+        IRenderedComponent<Roadmap> rm = page.FindComponent<Roadmap>();
+        double left = (at.DayNumber - StartOf(page).DayNumber) * PdOf(page);
+        double centre = (left + 350) / PdOf(page);   // the day at the centre of the view (in days from the window's start, with its fraction)
+        DateOnly mid = StartOf(page).AddDays((int)centre);
+        double part = centre - (int)centre;
+        await rm.InvokeAsync(() => rm.Instance.WheelScale(-1, left, 700));
+        double px = (mid.DayNumber - StartOf(page).DayNumber + part) * PdOf(page) - 350;   // still at the centre, 350px into the view
+        page.WaitForAssertion(() => Assert.Equal(px, ScrolledTo(ctx), 3), Wait);
+    }
+
+    private static double ScrolledTo(BunitContext ctx) => ctx.JSInterop.Invocations.Where(i => i.Identifier == "rtm.rmScrollTo").Select(i => Convert.ToDouble(i.Arguments[1], CultureInfo.InvariantCulture)).DefaultIfEmpty(double.NaN).Last();
 
     [Fact(DisplayName = "The items column starts folded and its fold control sits on the ITEMS row")]
     public async Task ItemsColumnStartsFolded()
