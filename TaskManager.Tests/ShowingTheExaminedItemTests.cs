@@ -30,7 +30,7 @@ public sealed class ShowingTheExaminedItemTests : IDisposable
     private static readonly BoardOptions Nothing = new(GroupBy: BoardModel.NoSwimlane, Swimlane: BoardModel.NoSwimlane, ColorBy: BoardModel.NoSwimlane);
 
     /// <summary>An item with every field set, examined on the board with these options.</summary>
-    private IRenderedComponent<ExaminePanel> Examine(BunitContext ctx, BoardOptions options)
+    private IRenderedComponent<ExaminePanel> Examine(BunitContext ctx, BoardOptions options, Action<int>? link = null)
     {
         int id = repo.CreateItem("examined");
         using (OpenSpecStoreApi.InRepo(repo.Path))
@@ -41,6 +41,7 @@ public sealed class ShowingTheExaminedItemTests : IDisposable
             (bool made, string why, Features.PublicDTOs.Feature? exports) = Features.FeaturesApi.CreateFeature(Features.FeaturesApi.Ungrouped, "Exports");
             Assert.True(made, why);
             Assert.True(WorkItemsApi.MoveFeature(id, exports!.Path).Success);
+            link?.Invoke(id);
         }
         ctx.JSInterop.Mode = JSRuntimeMode.Loose;
         ctx.Services.AddSingleton<UiService>();
@@ -81,7 +82,7 @@ public sealed class ShowingTheExaminedItemTests : IDisposable
 
         foreach (string field in new[] { "feature", "contributors", "status", "priority", "label", "dates" })
             Assert.Contains(panel.FindAll(".examine .item-details .kv > label"), l => l.TextContent.Trim() == field);
-        Assert.Contains("Exports", panel.Find(".examine .item-details .kv[data-line=feature]").TextContent);
+        panel.WaitForAssertion(() => Assert.Contains("Exports", panel.Find(".examine .item-details .kv[data-line=feature]").TextContent), Wait);   // the feature's name comes with the pool read's choices
         Assert.Single(panel.FindAll(".examine .item-details .status-field"));
         Assert.Equal(["Summary", "Subtasks"], panel.FindAll(".examine .ex-sec").Select(h => h.TextContent.Trim()));   // the sections after the fields, each behind a divider
     }
@@ -123,6 +124,38 @@ public sealed class ShowingTheExaminedItemTests : IDisposable
 
         Assert.Equal(["contributor", "priority"], BoardModel.ArrangedFields(o, "board", filters: true).Order());
         Assert.Empty(BoardModel.ArrangedFields(o, "board"));   // the list and the cards keep their columns and chips: only the details read the filters
+    }
+
+    // #wi265 1.2 (n1049): opening is a double click on the item, so the panel offers no Open or Done links
+    [Fact(DisplayName = "The examined item's panel offers no Open or Done links, only All subtasks on the board")]
+    public void NoOpenOrDoneLinks()
+    {
+        using BunitContext ctx = new();
+        IRenderedComponent<ExaminePanel> panel = Examine(ctx, Nothing);
+
+        Assert.Empty(panel.FindAll(".ex-acts"));
+        Assert.DoesNotContain(panel.FindAll("button"), b => b.TextContent.Trim() is "Open" or "Done");
+        Assert.Single(panel.FindAll("button.ex-all-subtasks"));
+    }
+
+    // #wi265 1.4 (n1056): the waiting rows link to the work items, as #wi links do everywhere else, with their titles
+    [Fact(DisplayName = "The waiting rows link to the work items that wait on the examined item and that it waits on, with their titles")]
+    public void WaitingRowsLinkToTheItems()
+    {
+        int waiter = repo.CreateItem("waiting item"), needed = repo.CreateItem("needed item");
+        using BunitContext ctx = new();
+        IRenderedComponent<ExaminePanel> panel = Examine(ctx, Nothing, examined =>
+        {
+            Assert.True(WorkItemsApi.AddDependency(waiter, examined).Success);
+            Assert.True(WorkItemsApi.AddDependency(examined, needed).Success);
+        });
+
+        panel.WaitForAssertion(() => Assert.Single(panel.FindAll(".ex-line[data-line=waiting] a")), Wait);
+        Assert.Equal($"#wi{waiter} waiting item", panel.Find(".ex-line[data-line=waiting] a").TextContent.Trim());
+        Assert.Equal($"item/{waiter}", panel.Find(".ex-line[data-line=waiting] a").GetAttribute("href"));
+        Assert.Equal($"#wi{needed} needed item", panel.Find(".ex-line[data-line=needs] a").TextContent.Trim());
+        Assert.Equal($"item/{needed}", panel.Find(".ex-line[data-line=needs] a").GetAttribute("href"));
+        Assert.Equal(["waiting on it", "it waits on"], panel.FindAll(".ex-line[data-line=waiting] span, .ex-line[data-line=needs] span").Select(s => s.TextContent.Trim()));
     }
 
     [Fact(DisplayName = "The examined item shows a 14-day sparkline of its feed entries per day in place of the subtask count")]

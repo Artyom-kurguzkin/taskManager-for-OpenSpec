@@ -50,8 +50,8 @@
             <polyline points="@Velocity.Points(velocity)" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round" />
         </svg>
     </div>
-    @Line("waiting", waiting.ToString(), "waiting on it")
-    @Line("needs", (shown.DependsOn?.Count ?? 0).ToString(), "it waits on")
+    @Refs("waiting", waitingOn, "waiting on it")
+    @Refs("needs", needs, "it waits on")
 </div>
 
 @code {
@@ -65,7 +65,8 @@
     private WorkItem? read;              // the Item parameter the pool read was for
     private bool dirty;
     private CommitInfo? lastCommit;
-    private int notes, bugs, waiting;
+    private int notes, bugs;
+    private IReadOnlyList<WorkItem> waitingOn = [], needs = [];   // the items that wait on this one, and the ones it waits on (#wi265 1.4)
     private int[] velocity = new int[14];
     private IReadOnlyList<(string, string)> featureChoices = [("", "no feature")];
     private (IReadOnlyList<string> Names, IReadOnlyDictionary<string, string> Canonical) people = ([], new Dictionary<string, string>());
@@ -76,6 +77,12 @@
 
     private RenderFragment Line(string key, string value, string? label = null) =>
         @<div class="ex-line" data-line="@key"><span>@(label ?? key)</span><b>@value</b></div>;
+
+    /// <summary>A row of work items as links to them (the #wi links of the notes); none when there are none.</summary>
+    private RenderFragment Refs(string key, IReadOnlyList<WorkItem> items, string label) =>
+        @<div class="ex-line" data-line="@key"><span>@label</span>
+            <b>@if (items.Count == 0) { <text>none</text> }
+               else { foreach (WorkItem w in items) { <a class="wl" href="item/@w.Id">#wi@(w.Id) @w.Title</a><text> </text> } }</b></div>;
 
     /// <summary>Known people not yet contributors (from the pool read: opening the picker asks git nothing, #wi247 1.41).</summary>
     private IEnumerable<string> PeopleChoices => people.Names.Except(shown.Contributors.Select(c => people.Canonical.GetValueOrDefault(c, c))).Order(StringComparer.OrdinalIgnoreCase);
@@ -101,13 +108,15 @@
                 {
                     IReadOnlyList<Notes.PublicDTOs.Note> all = NotesCache.ForWorkItem(item.Id);
                     (bool uncommitted, CommitInfo? last) = BoardModel.LastCommit(item);
-                    return (uncommitted, last, all.Count, all.Count(n => n.IsBug), WorkItemsApi.GetBlocking(item.Id).Count(w => !w.Archived),
+                    IReadOnlyList<WorkItem> waits = [.. WorkItemsApi.GetBlocking(item.Id).Where(w => !w.Archived)];
+                    IReadOnlyList<WorkItem> wanted = [.. (item.DependsOn ?? []).Select(d => ItemsCache.Get(d)).OfType<WorkItem>()];
+                    return (uncommitted, last, all.Count, all.Count(n => n.IsBug), waits, wanted,
                         Velocity.PerDay(WorkItemsApi.GetEvents(item.Id).Select(e => e.At).Concat(all.Select(n => n.Created)), Ui.Today()), FeatureChoices(), KnownPeople(me));
                 });
                 _ = InvokeAsync(() =>
                 {
                     if (disposed || mine != reads) return;
-                    (dirty, lastCommit, notes, bugs, waiting, velocity, featureChoices, people) = r;
+                    (dirty, lastCommit, notes, bugs, waitingOn, needs, velocity, featureChoices, people) = r;
                     StateHasChanged();
                 });
             }

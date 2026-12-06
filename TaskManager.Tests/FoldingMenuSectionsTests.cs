@@ -66,6 +66,21 @@ public sealed class FoldingMenuSectionsTests : IDisposable
         Assert.All(nav.FindAll(".nav-sec-body"), b => Assert.True(b.HasAttribute("hidden")));
     }
 
+    // #wi265 1.5 (n1062): both menus start collapsed on a fresh settings file; the right one is drawn only when a section is dragged to it
+    [Fact(DisplayName = "On a fresh settings file both side menus start collapsed: the left one folded and the right one not drawn")]
+    public void BothMenusStartCollapsed()
+    {
+        repo.CreateItem("one");
+        using BunitContext ctx = NewContext();
+        IRenderedComponent<SideNav> left = ctx.Render<SideNav>();
+        IRenderedComponent<SideNav> right = RightMenu(ctx);
+
+        Assert.False(ctx.Services.GetRequiredService<UiService>().MenuExpanded);
+        Assert.Null(ctx.Services.GetRequiredService<UiService>().RightMenuShown);
+        Assert.Empty(left.FindAll("nav.side.expanded"));
+        Assert.Empty(right.FindAll("nav"));
+    }
+
     [Fact(DisplayName = "On a work item the side menu's Days and Outline sections start folded")]
     public void ItemSectionsStartFolded()
     {
