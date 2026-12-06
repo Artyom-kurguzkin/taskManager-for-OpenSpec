@@ -57,6 +57,22 @@
                 @if (HasLegend) { <button type="button" class="ic nav-legend-btn @(showLegend ? "is-sel" : "")" aria-label="Colour legend" data-hint="@(showLegend ? "Hide the colour legend" : "Show the colour legend")" aria-pressed="@(showLegend ? "true" : "false")" @onclick="ToggleLegend">@Ui.Icon("swatch")</button> }
             </div>
         </div>
+        @if (ListView == "board")
+        {
+            @* the properties the expanded cards show: a menu like the filter by category's, a tick on each one shown; the ones the columns, rows or colour already say stay off the card whatever is picked *@
+            <div class="field card-fields" data-field="card-fields"><label>cards</label>
+                <Menu Label="Properties on the cards" Class="nav-cat-menu">
+                    <Activator><button type="button" class="nav-pill nav-cat-add @(o.CardFields is null ? "" : "is-sel")" aria-haspopup="menu">@(o.CardFields is null ? "all properties" : $"{o.CardFields.Count} of {BoardModel.CardFields.Count}")</button></Activator>
+                    <Items>
+                        @foreach ((string key, string label) in BoardModel.CardFields)
+                        {
+                            string k = key;
+                            <MenuItem Class="@(BoardModel.PicksOnCard(o, k) ? "cur" : "")" data-card-field="@k" OnClick="() => ToggleCardField(k)">@label</MenuItem>
+                        }
+                    </Items>
+                </Menu>
+            </div>
+        }
         @if (o.ChangedOn || (HasLegend && showLegend))
         {
             <div class="legend" aria-label="Colour legend">
@@ -430,6 +446,15 @@
     {
         BoardOptions s = Saved;
         Set(s with { Categories = new Dictionary<string, IReadOnlyList<string>>(s.Categories ?? new Dictionary<string, IReadOnlyList<string>>()) { [category] = picks } });
+    }
+
+    /// <summary>Picks a property on or off the cards; every one picked is the same as never having chosen (null).</summary>
+    private void ToggleCardField(string field)
+    {
+        BoardOptions s = Saved;
+        List<string> picked = [.. s.CardFields ?? BoardModel.CardFields.Select(f => f.Key)];
+        if (!picked.Remove(field)) picked.Add(field);
+        Set(s with { CardFields = picked.Count == BoardModel.CardFields.Count ? null : picked });
     }
 
     private void ClickPick(string category, string value) => SetPicks(category, BoardModel.ClickPick(catValues.GetValueOrDefault(category) ?? [], BoardModel.Picked(Saved, category), value));

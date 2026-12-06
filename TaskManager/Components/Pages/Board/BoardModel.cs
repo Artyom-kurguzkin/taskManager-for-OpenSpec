@@ -40,7 +40,8 @@ public sealed record BoardOptions(
     bool MergesInLogs = false,   // the merges are events in the projects' logs (#wi244), and Merges is what replaying them left: false = Merges is still what an older version saved here, and is written to the logs once
     string CalendarScale = "day",           // the calendar's column (#wi259): day | week | fortnight | month | year
     DateOnly? CalendarAt = null,            // the first day the calendar showed (its scroll spot); null = just before today
-    bool? CalendarItemsOpen = null)         // the calendar's items column: null = never chosen, folded to a narrow rail (#wi259 n1021); only a click on its fold control sets it (the old CalendarItemsShut key, saved on every scroll, is no longer read)
+    bool? CalendarItemsOpen = null,         // the calendar's items column: null = never chosen, folded to a narrow rail (#wi259 n1021); only a click on its fold control sets it (the old CalendarItemsShut key, saved on every scroll, is no longer read)
+    IReadOnlyList<string>? CardFields = null)   // the properties the board's expanded cards show (BoardModel.CardFields keys), less the ones the view arranges by; null = all of them (#wi265 1.3)
 {
     /// <summary>The options as the list view reads them: its groups and subgroups in place of the board's columns and rows (none until chosen).</summary>
     public BoardOptions ForList() => this with { GroupBy = ListGroupBy ?? BoardModel.NoSwimlane, Swimlane = ListSwimlane ?? BoardModel.NoSwimlane };
@@ -515,6 +516,13 @@ public static class BoardModel
             fields = fields.Append(o.Who != "all" ? "contributor" : null).Concat((o.Categories ?? new Dictionary<string, IReadOnlyList<string>>()).Where(c => c.Value.Count == 1).Select(c => c.Key));
         return new HashSet<string>(fields.Where(f => !string.IsNullOrEmpty(f) && f != NoSwimlane)!);
     }
+
+    /// <summary>The properties an expanded card can show beyond its title: key (the field's name where the view can arrange by it) and the menu's label.</summary>
+    public static readonly IReadOnlyList<(string Key, string Label)> CardFields =
+        [("feature", "feature"), ("contributor", "contributors"), ("updated", "updated"), ("subtasks", "subtasks"), ("label", "label"), ("dates", "dates")];
+
+    /// <summary>The property is picked for the cards (all are until the user picks); a card still leaves out the ones the view arranges by.</summary>
+    public static bool PicksOnCard(BoardOptions o, string field) => o.CardFields?.Contains(field) ?? true;
 
     /// <summary>The list column that repeats the columns' grouping, or null.</summary>
     public static string? GroupedColumn(BoardOptions o) => FieldColumn(o.GroupBy);
