@@ -66,12 +66,16 @@ public sealed class Panes
     /// <summary>The address a new browser view opens on: the board (#wi259 n1007: never the tracked pane's work item).</summary>
     public const string BrowserHome = "";
 
-    /// <summary>The command palette's Browser view: a new pane on the board beside the tracked one (<see cref="Open"/>), with the tracked pane's options but the board view (#wi267).</summary>
-    public Pane OpenBrowser()
+    /// <summary>
+    /// The command palette's Browser view: a new pane on the board beside the tracked one (<see cref="Open"/>), with the tracked pane's options but the board view (#wi267).
+    /// <paramref name="saved"/> and <paramref name="repo"/> are the repository's saved options, for when the tracked pane has none yet.
+    /// </summary>
+    public Pane OpenBrowser(BoardOptions? saved, string? repo)
     {
-        (BoardOptions? options, string? repo) = (Active.Options, Active.OptionsRepo);
+        (BoardOptions? options, string? tracked) = (Active.Options, Active.OptionsRepo);
         Pane added = Open(BrowserHome);
-        (added.Options, added.OptionsRepo) = (options is null ? null : options with { View = BoardView }, repo);   // ponytail: a tracked pane that never read its options leaves the new one to start from the repository's saved ones, view included
+        (BoardOptions? seed, string? seedRepo) = options is null ? (saved, repo is null ? null : SettingsStore.Key(repo)) : (options, tracked);
+        (added.Options, added.OptionsRepo) = (seed is null ? null : seed with { View = BoardView }, seedRepo);
         return added;
     }
 

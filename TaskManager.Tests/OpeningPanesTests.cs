@@ -284,6 +284,21 @@ public sealed class OpeningPanesTests : IDisposable
         Assert.Equal("Board", layout.Find("button[aria-label=Layout] .nav-l").TextContent.Trim());
     }
 
+    [Fact(DisplayName = "A new browser view opens on the board even when the tracked pane has no options of its own yet")]
+    public void ANewBrowserViewOpensOnTheBoardWithoutTrackedOptions()
+    {
+        string root = repo.Path;
+        SettingsStore settings = new(SettingsFile);
+        settings.SaveBoard(root, new BoardOptions { View = "calendar" });   // the repository's saved view
+        Panes panes = new();
+        Assert.Null(panes.Active.Options);   // the tracked pane has read no options yet (a restart while it shows a work item)
+
+        Pane added = panes.OpenBrowser(settings.Board(root), root);
+
+        Assert.Equal("calendar", settings.Board(root).View);   // the repository keeps its view
+        Assert.Equal("board", settings.Board(root, added).View);
+    }
+
     [Fact(DisplayName = "The view of each pane is saved with the pane layout and restored at start")]
     public async Task EachPanesViewSurvivesARestart()
     {

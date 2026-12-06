@@ -246,7 +246,7 @@ else
     private void OpenPane(string kind)
     {
         paletteOpen = false;
-        if (kind == Panes.ChatKind) Panes.Open(Panes.ChatPath); else Panes.OpenBrowser();   // a browser view opens on the board (#wi259 n1007)
+        if (kind == Panes.ChatKind) Panes.Open(Panes.ChatPath); else Panes.OpenBrowser(Workspace.ViewRoot is string root ? Settings.Board(root) : null, Workspace.ViewRoot);   // a browser view opens on the board (#wi259 n1007)
     }
 
     /// <summary>Esc (#wi259 n1007): the tracked pane goes back where it was (<see cref="Panes.Back"/>); false when it has nowhere to go, and the script uses the browser history.</summary>
