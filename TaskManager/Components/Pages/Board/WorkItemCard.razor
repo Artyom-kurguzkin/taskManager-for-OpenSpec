@@ -13,18 +13,21 @@
     @if (!Options.Compact)
     {
         @* features as chips (when the view arranges by feature the status goes there; when it arranges by both, the line is empty). A field the view arranges by is left out: the column, row or colour already says it. *@
+        @if (Picks("feature"))
+        {
         <span class="card-features">
             @if (Arranged.Contains("feature")) { @if (!Arranged.Contains("status")) { <span class="muted">@Item.Status</span> } }
             else if (Item.Features.Count == 0) { <span class="muted">no feature</span> }
             else { @foreach (string name in FeatureNames) { <span class="feat">@name</span> } }
         </span>
+        }
         <span class="meta-row">
-            <span class="stamp-line" data-hint="Last changed @Ui.Time(Item.Modified), @Ui.DayWithYear(DateOnly.FromDateTime(Item.Modified))"><span class="cap">updated</span> <span class="stamp">@Ui.Stamp(Item.Modified)</span></span>
-            @if (!Arranged.Contains("contributor") && Item.Contributors.Count > 0) { <span class="who-list">@string.Join(", ", Item.Contributors)</span> }
-            @if (SubtaskTally.Of(Item, OpenBugs) is (var done, > 0 and var total)) { @if (!Arranged.Contains("contributor") && Item.Contributors.Count > 0) { <text> · </text> }<span class="subs" data-hint="@done of @total subtasks done">@done/@total <span class="cap">subtasks</span></span> }
+            @if (Shows("updated")) { <span class="stamp-line" data-hint="Last changed @Ui.Time(Item.Modified), @Ui.DayWithYear(DateOnly.FromDateTime(Item.Modified))"><span class="cap">updated</span> <span class="stamp">@Ui.Stamp(Item.Modified)</span></span> }
+            @if (Shows("contributor") && Item.Contributors.Count > 0) { <span class="who-list">@string.Join(", ", Item.Contributors)</span> }
+            @if (Shows("subtasks") && SubtaskTally.Of(Item, OpenBugs) is (var done, > 0 and var total)) { @if (Shows("contributor") && Item.Contributors.Count > 0) { <text> · </text> }<span class="subs" data-hint="@done of @total subtasks done">@done/@total <span class="cap">subtasks</span></span> }
         </span>
         <span class="tags">
-            @if (Item.Label is not null && !Arranged.Contains("label")) { <span class="tag lbl" style="--fill:var(@Ui.LabelColor(Item.Label))">@Item.Label</span> }
+            @if (Item.Label is not null && Shows("label")) { <span class="tag lbl" style="--fill:var(@Ui.LabelColor(Item.Label))">@Item.Label</span> }
             @if (ShownStart is not null || ShownDue is not null)
             {
                 @* started and due as one period (the one the view arranges by is left out); it wears the due colour once the due day is past *@
@@ -52,8 +55,12 @@
 
     /// <summary>The fields the board's columns, rows and colour already say: the card leaves them out.</summary>
     private IReadOnlySet<string> Arranged => BoardModel.ArrangedFields(Options, "board");
-    private DateOnly? ShownStart => Arranged.Contains("started") ? null : Item.Started;
-    private DateOnly? ShownDue => Arranged.Contains("due") ? null : Item.Due;
+    private DateOnly? ShownStart => !Picks("dates") || Arranged.Contains("started") ? null : Item.Started;
+    private DateOnly? ShownDue => !Picks("dates") || Arranged.Contains("due") ? null : Item.Due;
+
+    /// <summary>The property is one the user picked for the cards (all are, until they pick); <see cref="Shows"/> leaves out the ones the view arranges by too.</summary>
+    private bool Picks(string field) => BoardModel.PicksOnCard(Options, field);
+    private bool Shows(string field) => Picks(field) && !Arranged.Contains(field);
 
     [Parameter, EditorRequired] public WorkItem Item { get; set; } = default!;
     [Parameter, EditorRequired] public BoardOptions Options { get; set; } = default!;

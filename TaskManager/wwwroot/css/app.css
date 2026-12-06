@@ -1277,6 +1277,7 @@ body.is-splitting { cursor: col-resize; user-select: none; }
   .nav-cat-head { display: flex; align-items: center; gap: 6px; align-self: stretch; }
   .nav-cat-l { font-weight: 500; font-size: 14px; }
   .nav-cat-head .nav-pill { margin-left: -2px; }
+  .card-fields .nav-pill { margin-left: -6px; justify-self: start; }   /* the cards field: its menu button is a pill in the dropdowns' column */
   .nav-cat { display: flex; flex-direction: column; gap: 2px; align-self: stretch; }
   .nav-cat .grp-row .ic { font-size: 18px; line-height: 1; }
   /* the feed's day filter: Shift-clicked days are yellow pills; "Show all days" clears them */
