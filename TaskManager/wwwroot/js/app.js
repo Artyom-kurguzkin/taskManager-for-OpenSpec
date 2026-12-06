@@ -1228,7 +1228,8 @@ rtm.rmWatch = function (el, dotnet, px) {
       el._rm.invokeMethodAsync("Seen", Math.floor(el.scrollLeft / pd), Math.floor((el.scrollLeft + el.clientWidth - lw - 1) / pd))?.catch?.(() => { });
     }, 150);
   }, { passive: true });
-  // #n1022: Ctrl+wheel is the calendar's resolution, not the browser's zoom (only Ctrl +/- zooms): up is finer, down coarser; the day under the pointer and its offset into the timeline keep it in place
+  // #n1022: Ctrl+wheel is the calendar's resolution, not the browser's zoom (only Ctrl +/- zooms): up is finer, down coarser. It says where the view is (its scroll, its width
+  // right of the items column); .NET keeps the today line where it is on screen, or the view's centre when today is out of view (#n1048)
   let acc = 0;
   el.addEventListener("wheel", (e) => {
     if (!e.ctrlKey) return;
@@ -1237,9 +1238,8 @@ rtm.rmWatch = function (el, dotnet, px) {
     if (Math.abs(acc) < 50) return;
     const dir = acc < 0 ? 1 : -1;
     acc = 0;
-    const pd = parseFloat(el.querySelector(".rm-grid")?.dataset.pd) || 1, lw = el.querySelector(".rm-left")?.offsetWidth ?? 0;
-    const offset = Math.max(0, el.scrollLeft + e.clientX - el.getBoundingClientRect().left - lw);
-    el._rm.invokeMethodAsync("WheelScale", dir, Math.floor(offset / pd), offset)?.catch?.(() => { });
+    const lw = el.querySelector(".rm-left")?.offsetWidth ?? 0;
+    el._rm.invokeMethodAsync("WheelScale", dir, el.scrollLeft, el.clientWidth - lw)?.catch?.(() => { });
   }, { passive: false });
 };
 // #n1022: the owner zooms the UI with Ctrl +/- (and Ctrl+0) only; Ctrl+wheel anywhere is not the browser's zoom

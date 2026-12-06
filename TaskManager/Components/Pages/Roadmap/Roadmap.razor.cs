@@ -104,7 +104,9 @@ public partial class Roadmap : IDisposable
     {
         RoadmapWindow before = Window;
         window = RoadmapModel.Extend(before, dir);
-        if (dir < 0) shift += (before.Start.DayNumber - Window.Start.DayNumber) * Window.Pd;
+        double by = dir < 0 ? (before.Start.DayNumber - Window.Start.DayNumber) * Window.Pd : 0;
+        if (scrollTo is double to) scrollTo = to + by;   // a spot waiting for the next draw (a resolution change) moves with the columns added before it
+        else shift += by;
         StateHasChanged();
     }
 
@@ -132,17 +134,21 @@ public partial class Roadmap : IDisposable
     private Task Saved() => OnView.InvokeAsync((scale, seen.First, itemsOpen));
 
     /// <summary>
-    /// The script (#n1022): Ctrl+wheel over the timeline, <paramref name="dir"/> above 0 for finer (wheel up: year, month, fortnight, week, day), below for coarser. <paramref name="day"/> is the day under the pointer
-    /// (from the window's start) and <paramref name="offset"/> its pixels from the timeline's left edge: the view is placed so that day stays under the pointer at the new resolution.
+    /// The script (#n1022): Ctrl+wheel over the timeline, <paramref name="dir"/> above 0 for finer (wheel up: year, month, fortnight, week, day), below for coarser. The view is <paramref name="left"/>
+    /// pixels from the window's start and <paramref name="width"/> wide. It is placed so that the today line stays where it is on screen, or the view's centre when today is out of view (#n1048).
     /// </summary>
     [JSInvokable]
-    public async Task WheelScale(int dir, int day, double offset)
+    public async Task WheelScale(int dir, double left, double width)
     {
         int i = RoadmapModel.Scales.ToList().FindIndex(s => s.Key == scale) - Math.Sign(dir);
         if (i < 0 || i >= RoadmapModel.Scales.Count) return;
-        DateOnly under = Window.Start.AddDays(day);
+        double x = (Window.DayOf(Today) + 0.5) * Window.Pd;   // the anchor, in pixels from the window's start: the today line ...
+        if (x < left || x > left + width) x = left + width / 2;   // ... or the centre
+        double days = x / Window.Pd, at = x - left;
+        DateOnly anchor = Window.Start.AddDays((int)Math.Floor(days));
         scale = RoadmapModel.Scales[i].Key;
-        Place(under.AddDays(-(int)(offset / RoadmapModel.PxPerDay(scale))));
+        Place(anchor.AddDays(-(int)(at / RoadmapModel.PxPerDay(scale))));
+        scrollTo = (Window.DayOf(anchor) + days - Math.Floor(days)) * Window.Pd - at;   // the anchor, as far into the view as it was
         StateHasChanged();
         await Saved();
     }
