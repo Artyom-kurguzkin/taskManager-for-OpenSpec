@@ -667,6 +667,28 @@ public sealed class EditingTheFeedByDoubleClickTests : IDisposable
         Assert.Contains("my note", feed.Find($".wk-e[data-note='{mine}'] .wk-body").TextContent);
     }
 
+    // #wi215 1.36 (n1060, owner 6 Dec): a plain note saved with the default title "New note" shows no bold heading, as a decision or bug with its default title does; its text stays.
+    [Fact(DisplayName = "A note saved without a title shows no New note heading, only its text")]
+    public async Task UntitledNoteShowsNoNewNoteHeading()
+    {
+        (int item, int mine, _) = Item();
+        int untitled;
+        using (OpenSpecStoreApi.InRepo(repo.Path))
+        {
+            (bool ok, string why, int id) = NotesApi.Create(item, Me);
+            Assert.True(ok, why);
+            untitled = id;
+            Assert.True(NotesApi.SaveBody(untitled, "a note with no title").Success);
+        }
+        await using BunitContext ctx = NewContext();
+        IRenderedComponent<Worklog> feed = Feed(ctx, item);
+        feed.WaitForElement($".wk-e[data-note='{untitled}']", Wait);
+
+        Assert.Empty(feed.FindAll($".wk-e[data-note='{untitled}'] .wk-title"));
+        Assert.DoesNotContain("New note", feed.Find($".wk-e[data-note='{untitled}']").TextContent);
+        Assert.Contains("a note with no title", feed.Find($".wk-e[data-note='{untitled}'] .wk-body").TextContent);
+    }
+
     // #wi215 1.33 (n1025, owner 5 Dec): with Bugs and Subtasks chosen alone, the subtask events (added, ticked...) still showed; they are events, shown with Events.
     [Fact(DisplayName = "With only Bugs and Subtasks chosen the feed shows the bug and subtask notes but not their events; the events come back once Events is chosen too")]
     public async Task SubtaskEventsNeedTheEventsChip()
