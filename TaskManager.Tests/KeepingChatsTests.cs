@@ -13,7 +13,7 @@ using WorkItems;
 
 namespace TaskManager.Tests;
 
-/// <summary>#wi247 C5: the chat store (one jsonl file per chat), its redactor, loading with association, pruning, and the sync of chats/ as whole files. Everything in temporary folders.</summary>
+/// <summary>#wi247 C5: the chat store (one jsonl file per chat), its redactor, loading with association, pruning, and that the sync leaves chats alone. Everything in temporary folders.</summary>
 public sealed class KeepingChatsTests : IDisposable
 {
     private const string BoardToken = "board-token-VALUE-0123456789";
@@ -293,8 +293,8 @@ public sealed class KeepingChatsTests : IDisposable
         Assert.Equal(["chat", "prompt", "reply", "tool", "event", "perm", "end"], Kinds(file));
     }
 
-    [Fact(DisplayName = "A chat made on A is listed read-only on B after both sync")]
-    public async Task AChatMadeOnAIsListedReadOnlyOnB()
+    [Fact(DisplayName = "A chat stays on the computer that ran it: a sync sends none to the storage")]
+    public async Task AChatStaysOnTheComputerThatRanIt()
     {
         string storage = Path.Combine(temp, "storage");
         Directory.CreateDirectory(storage);
@@ -303,30 +303,17 @@ public sealed class KeepingChatsTests : IDisposable
         await using FakeAcpAgent agent = new("reply");
         await using ChatSession session = new(agent, store: a.Store);
         await session.SendAsync("hello from A", a.Root).WaitAsync(Wait);
-        Assert.Empty(b.Store.List(b.Root));
 
         await syncA.SyncNow(a.Root);
         await syncB.SyncNow(b.Root);
 
-        ChatSummary onB = Assert.Single(b.Store.List(b.Root));
-        Assert.True(onB.ReadOnly);                                   // B did not run it
-        Assert.Equal("hello from A", onB.FirstPrompt);
-        Assert.Equal(1, onB.Prompts);
+        Assert.Empty(b.Store.List(b.Root));                          // B never hears of it
         ChatSummary onA = Assert.Single(a.Store.List(a.Root));
         Assert.False(onA.ReadOnly);
-        Assert.Equal(onA.Id, onB.Id);
-        Assert.Equal(File.ReadAllBytes(Assert.Single(a.Files)), File.ReadAllBytes(Assert.Single(b.Files)));   // the whole file, byte for byte
-        Assert.True(Directory.Exists(Path.Combine(storage, "chats")));                                         // under <storage>/chats/
-
-        // A goes on in the same chat: the later version reaches B whole
-        await session.SendAsync("second", a.Root).WaitAsync(Wait);
-        await syncA.SyncNow(a.Root);
-        await syncB.SyncNow(b.Root);
-        Assert.Equal(2, Assert.Single(b.Store.List(b.Root)).Prompts);
-        Assert.Equal(File.ReadAllBytes(Assert.Single(a.Files)), File.ReadAllBytes(Assert.Single(b.Files)));
+        Assert.False(Directory.Exists(Path.Combine(storage, "chats")));   // nothing was sent to the storage
     }
 
-    /// <summary>A computer connected to the folder storage, its sync service running the real engine for the chats folder only (the board and attachments passes have nothing to do here).</summary>
+    /// <summary>A computer connected to the folder storage, its sync service running the real engine for a whole-files sync of the chats folder only, should one ever be asked for (the board and attachments passes have nothing to do here).</summary>
     private (Computer, BoardSyncService) Connected(string name, string storage)
     {
         Computer c = NewComputer(name);
@@ -463,7 +450,24 @@ public sealed class KeepingChatsTests : IDisposable
         Assert.Equal(2, moved);
         Assert.Equal([onOpen, recent], a.Store.List(a.Root).Select(c => c.Id).Order(StringComparer.Ordinal));
         string[] trashed = [.. Directory.GetFiles(Path.Combine(a.Settings.ProjectFolder(a.Root), "state-chats", "trash"), "*.jsonl", SearchOption.AllDirectories).Select(Path.GetFileNameWithoutExtension).Order(StringComparer.Ordinal)!];
-        Assert.Equal([plain, onArchived], trashed);            // where the sync keeps what it removed (it empties it after 30 days)
+        Assert.Equal([plain, onArchived], trashed);            // the chats' own trash (the next prune empties it after 30 days)
+    }
+
+    [Fact(DisplayName = "A prune deletes the chats' trash folders older than 30 days and keeps the newer ones")]
+    public void PruneEmptiesTheChatsTrashAfterThirtyDays()
+    {
+        DateTime now = new(2026, 12, 11, 12, 0, 0, DateTimeKind.Local);
+        Computer a = NewComputer("a", () => now);
+        a.Store.Start(a.Root, "Fake", null, "s").End("end_turn", null);   // a folder for the chats exists
+        string trash = Path.Combine(a.Settings.ChatsStateFolder(a.Root), "trash");
+        string old = Path.Combine(trash, now.AddDays(-31).ToString("yyyyMMdd-HHmmss")), recent = Path.Combine(trash, now.AddDays(-29).ToString("yyyyMMdd-HHmmss")), unnamed = Path.Combine(trash, "keep-me");
+        foreach (string dir in new[] { old, recent, unnamed }) { Directory.CreateDirectory(dir); File.WriteAllText(Path.Combine(dir, "c.jsonl"), "{}"); }
+
+        a.Store.Prune(a.Root);
+
+        Assert.False(Directory.Exists(old));
+        Assert.True(Directory.Exists(recent));
+        Assert.True(Directory.Exists(unnamed));
     }
 
     [Fact(DisplayName = "A prompt is in its chat file when it is sent, before the agent has started; a file with only a prompt reads back and shows as a turn with no reply")]

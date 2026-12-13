@@ -7,14 +7,14 @@
 @inject SettingsStore Settings
 @* The side menu while a work item is examined (a click on a card or row with the menu expanded): its metadata and a count of what hangs on it, in
    plain lines, in place of the Organise, Filters and Hidden blocks. Opening the item is a double click on it, so the panel has no Open or Done links (#wi265 1.2).
-   A field the view already shows by its columns, rows, colour or a one-value filter is left out (the list's rule, BoardModel.ArrangedFields; #wi215). *@
+   Its fields are the item page's Details, every one of them, even those the view already shows by its columns, rows, colour or a filter (#wi277). *@
 @if (view is { } v)
 {
     <div class="examine" role="group" aria-label="Examined work item" @onclick:stopPropagation="true">
         <div class="nav-h"><span>Examining</span></div>
         <div class="ex-title"><span class="muted">#wi@(v.Item.Id)</span> @v.Item.Title</div>
-        @* the fields and the summary: the item page's Details (ItemDetails), so they are edited from here too (#wi265 1.1); the view's arranged fields are left out *@
-        <ItemDetails Item="v.Item" Root="@v.Root" Hide="Arranged" />
+        @* the fields and the summary: the item page's Details (ItemDetails), the same fields, edited from here too (#wi265 1.1, #wi277) *@
+        <ItemDetails Item="v.Item" Root="@v.Root" />
         @* the item decomposed: its groups and open subtasks as rows (done ones folded behind a count); a click or a drag on one asks what it becomes *@
         <div class="nav-h ex-sec">Subtasks</div>
         @if (v.Item.Subtasks.Count == 0)
@@ -48,9 +48,6 @@
 @code {
     private sealed record View(string Root, WorkItem Item);
 
-    /// <summary>The fields the board, list or calendar beside the panel already shows for every item: its columns, rows, colour and one-value filters.</summary>
-    private IReadOnlySet<string> Arranged => Workspace.ViewRoot is string r ? TaskManager.Components.Pages.BoardModel.ArrangedFields(Settings.Board(r, Popups.Panes.Active), Settings.Board(r, Popups.Panes.Active).View, filters: true) : new HashSet<string>();
-
     private View? view;
     private bool showDone;
     private (string, int)? shown;   // the item the folded count belongs to: another item starts folded again
@@ -59,14 +56,10 @@
     {
         Popups.ExamineChanged += OnExamined;
         Workspace.Changed += OnExamined;
-        Settings.Changed += OnSettings;
         Read();
     }
 
     private void OnExamined() => InvokeAsync(() => { Read(); StateHasChanged(); });
-
-    /// <summary>The view's arrangement may have changed: the fields shown follow it (nothing is read again).</summary>
-    private void OnSettings() { if (view is not null) _ = InvokeAsync(StateHasChanged); }
 
     private long reads;   // the newest read: an older one that lands after it is dropped
     private bool disposed;
@@ -136,6 +129,5 @@
         disposed = true;
         Popups.ExamineChanged -= OnExamined;
         Workspace.Changed -= OnExamined;
-        Settings.Changed -= OnSettings;
     }
 }

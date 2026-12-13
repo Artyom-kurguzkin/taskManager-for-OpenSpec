@@ -17,7 +17,7 @@ using WorkItems;
 namespace TaskManager.Tests;
 
 /// <summary>
-/// #wi255 1.18: no tooltips. A control's hint is its <c>data-hint</c> attribute, which app.js writes into the window bar's hint slot on hover and keyboard focus (one delegated
+/// #wi255 1.18: no tooltips. A control's hint is its <c>data-hint</c> attribute, which app.js writes into the hints footer (#wi266; the window bar's slot before) on hover and keyboard focus (one delegated
 /// listener; that part is JS and not unit-testable). Every page the panes can show is drawn here with a demo repo and must carry no <c>title</c> attribute at all.
 /// </summary>
 public sealed class ShowingHintsInTheWindowBarTests : IDisposable
@@ -95,97 +95,7 @@ public sealed class ShowingHintsInTheWindowBarTests : IDisposable
         }
     }
 
-    [Fact(DisplayName = "The window bar has one empty hint slot, also in a separate window")]
-    public async Task TheBarHasTheHintSlot()
-    {
-        await using FakeAcpAgent agent = new("reply");
-        await using ChatSession chat = new(agent, store: store);
-        await using BunitContext ctx = NewContext(chat);
-        IRenderedComponent<MainLayout> layout = ctx.Render<MainLayout>(p => p.Add(c => c.Body, b => b.AddContent(0, "page")));
-        IElement slot = layout.Find(".win-bar .win-hint");
-        Assert.Single(layout.FindAll(".win-hint"));
-        Assert.Equal("", slot.TextContent);   // app.js fills it on hover or focus and clears it on leave; Blazor never draws into it
-
-        await using BunitContext detached = NewContext(chat, detached: true);
-        IRenderedComponent<MainLayout> window = detached.Render<MainLayout>(p => p.Add(c => c.Body, b => b.AddContent(0, "page")));
-        Assert.Single(window.FindAll(".win-bar .win-hint"));
-    }
-
-    private static string[] Buttons(IRenderedComponent<MainLayout> layout) => layout.FindAll(".win-bar .win-btn").Select(b => b.GetAttribute("data-hint") ?? "").ToArray();
-
-    [Fact(DisplayName = "The window bar is the window's own title bar: icon and title on the left, the hint slot, then minimise, maximise and close, which call the window; in a separate window too")]
-    public async Task TheBarIsTheTitleBar()
-    {
-        await using FakeAcpAgent agent = new("reply");
-        await using ChatSession chat = new(agent, store: store);
-        FakeWindowChrome window = new();
-        await using BunitContext ctx = NewContext(chat, window: window);
-        IRenderedComponent<MainLayout> layout = ctx.Render<MainLayout>(p => p.Add(c => c.Body, b => b.AddContent(0, "page")));
-
-        Assert.Equal(["win-icon", "win-title", "win-hint", "win-buttons"], layout.Find(".win-bar").Children.Where(e => !e.ClassList.Contains("win-edge")).Select(e => e.ClassList[0]).ToArray());
-        Assert.Equal("Repo tasks", layout.Find(".win-bar .win-title").TextContent);
-        Assert.Equal(["Minimise", "Maximise", "Close"], Buttons(layout));
-
-        layout.Find(".win-btn.win-min").Click();
-        layout.Find(".win-btn.win-max").Click();
-        Assert.Equal(["Restore", "Close"], Buttons(layout).Skip(1).ToArray());   // maximised: the middle button restores
-        layout.Find(".win-btn.win-max").Click();
-        Assert.Equal("Maximise", Buttons(layout)[1]);
-        layout.Find(".win-btn.win-close").Click();
-        Assert.Equal(["minimize", "toggle-maximize", "toggle-maximize", "close"], window.Calls);
-
-        FakeWindowChrome second = new("A hinted item");
-        await using BunitContext detached = NewContext(chat, detached: true, window: second);
-        IRenderedComponent<MainLayout> other = detached.Render<MainLayout>(p => p.Add(c => c.Body, b => b.AddContent(0, "page")));
-        Assert.Equal("A hinted item", other.Find(".win-bar .win-title").TextContent);
-        Assert.Equal(["Minimise", "Maximise", "Close"], Buttons(other));
-        other.Find(".win-btn.win-close").Click();
-        Assert.Equal(["close"], second.Calls);
-    }
-
-    [Fact(DisplayName = "Pressing on the window bar drags the window, a double-click maximises or restores it, and its top edge resizes it except when maximised")]
-    public async Task TheBarDragsAndResizes()
-    {
-        await using FakeAcpAgent agent = new("reply");
-        await using ChatSession chat = new(agent, store: store);
-        FakeWindowChrome window = new();
-        await using BunitContext ctx = NewContext(chat, window: window);
-        IRenderedComponent<MainLayout> layout = ctx.Render<MainLayout>(p => p.Add(c => c.Body, b => b.AddContent(0, "page")));
-        Assert.Equal(["top-left", "top", "top-right"], layout.FindAll(".win-bar .win-edge").Select(e => e.GetAttribute("data-edge") ?? "").ToArray());
-
-        await layout.InvokeAsync(() => layout.Instance.WindowDrag());              // app.js: a press on the bar, not on a button
-        await layout.InvokeAsync(() => layout.Instance.WindowResize("top-left"));  // app.js: a press on a .win-edge
-        await layout.InvokeAsync(() => layout.Instance.WindowResize("top"));
-        await layout.InvokeAsync(() => layout.Instance.WindowDoubleClicked());     // app.js: two presses on the bar in a double-click's time
-        Assert.Equal(["drag", "resize TopLeft", "resize Top", "toggle-maximize"], window.Calls);
-        layout.WaitForAssertion(() => Assert.Empty(layout.FindAll(".win-edge")));   // a maximised window has no edge to pull
-
-        window.Maximized = false;   // Win+Down or a drag off the top restored it: the page's resize asks again
-        await layout.InvokeAsync(() => layout.Instance.WindowResized());
-        layout.WaitForAssertion(() => Assert.Equal(3, layout.FindAll(".win-edge").Count));
-        Assert.Equal("Maximise", Buttons(layout)[1]);
-    }
-
-    [Fact(DisplayName = "The window bar takes the theme's title-bar colours and icon: light, dark and the plum Novita bar")]
-    public async Task TheBarFollowsTheTheme()
-    {
-        await using FakeAcpAgent agent = new("reply");
-        await using ChatSession chat = new(agent, store: store);
-        await using BunitContext ctx = NewContext(chat, window: new FakeWindowChrome());
-        IRenderedComponent<MainLayout> layout = ctx.Render<MainLayout>(p => p.Add(c => c.Body, b => b.AddContent(0, "page")));
-        SettingsStore settings = ctx.Services.GetRequiredService<SettingsStore>();
-        foreach (Theme theme in new[] { Themes.Light, Themes.Dark, Themes.Novita })
-        {
-            settings.Update(s => s with { Theme = theme.Id });
-            layout.WaitForAssertion(() =>
-            {
-                string style = layout.Find(".win-bar").GetAttribute("style") ?? "";
-                Assert.Contains($"--cap: {theme.Frame.Caption}", style);
-                Assert.Contains($"--cap-ink: {theme.Frame.Text}", style);
-                Assert.Equal(theme.DarkCaption ? "icon-dark.svg" : "icon.svg", layout.Find(".win-icon").GetAttribute("src"));
-            }, Wait);
-        }
-    }
+    // #wi266: the bar itself is gone (HidingTheWindowBarTests): the window buttons float in the corner, the hints are in a footer.
 
     [Fact(DisplayName = "The bar reports its window buttons' rectangles to the window in device pixels, once per layout, so the window can answer the system's hit test over them")]
     public async Task TheBarReportsTheButtonRectangles()

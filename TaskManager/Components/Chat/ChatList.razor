@@ -64,7 +64,7 @@
     /// <summary>The chat raises Changed for every chunk and status line: nothing is read or drawn unless what the list shows changed (#wi255 1.19).</summary>
     private void OnChange() => _ = InvokeAsync(() => { List(); StateHasChanged(); });
 
-    /// <summary>The chat index took in a chat of this project (a turn ended, the sync brought a file): the list is read again.</summary>
+    /// <summary>The chat index took in a chat of this project (a turn ended, the prune moved a chat): the list is read again.</summary>
     private void OnLanded(string root)
     {
         if (ChatPanel.RootOf(Chat, Workspace) is not { } shown || (root.Length > 0 && SettingsStore.Key(root) != SettingsStore.Key(shown))) return;

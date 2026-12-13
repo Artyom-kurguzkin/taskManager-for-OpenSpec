@@ -4,9 +4,12 @@ created: 2026-11-26
 x-rtm:
   id: 228
   title: app hosting
-  status: Backlog
+  status: Planning
   priority: high
   contributors: [Artyom-kurguzkin]
   features: [multiplay]
   label: feature
-  moved: 2026-12-06
+  moved: 2026-12-11
+  plan: DevResources/plans/web-edition-2026-12-11.md
+  agentBy: Claude web-edition-plan
+  agentAt: 2026-12-11T11:39:37

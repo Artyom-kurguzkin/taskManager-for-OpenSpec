@@ -34,7 +34,7 @@ public sealed record ChatSettings
 
     public const int DefaultRetentionDays = 90;
 
-    /// <summary>Chats older than this many days move to the sync's trash (<see cref="ChatStore.Retention"/>).</summary>
+    /// <summary>Chats older than this many days move to the chats' trash (<see cref="ChatStore.Retention"/>).</summary>
     public int RetentionDays { get; init; } = DefaultRetentionDays;
 
     public const int DefaultContextBudget = 8000;

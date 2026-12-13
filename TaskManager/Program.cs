@@ -265,6 +265,7 @@ internal static class Program
         builder.RootComponents.Add<App>("#app");
         self = builder.Build();
         PhotinoBlazorApp window = self;
+        window.MainWindow.SetZoom(100);   // #wi264: the web view's own zoom stays at 100% (Ctrl +/- zoom one pane or menu, MainLayout.Zoom); a window left at another zoom starts at 100% again, so the two never stack
         window.MainWindow.SetLogVerbosity(0);   // Photino prints every message it sends to the page (base64 render batches) to stdout: the terminal the app now attaches to is for the app's own log lines
         lock (focused) focused.Add(window);   // a new window has focus
         window.MainWindow.WindowFocusIn += (_, _) => { lock (focused) focused.Add(window); RecheckSandbox(window); };

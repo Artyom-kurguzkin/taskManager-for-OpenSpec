@@ -14,8 +14,33 @@ internal static class Feed
         IReadOnlyList<WorkItemEvent> events = WorkItemsApi.GetEvents(id);
         // a note's own add and edits are events for the replay; the worklog shows the note itself, once
         List<WorklogEntry> feed = [.. events.Select((e, i) => new WorklogEntry(e.At, e.By, e.Kind, e.Text, null, i, 0)).Where(e => e.Kind is not ("note-added" or "note-edited"))];
-        feed.AddRange(NotesApi.GetForWorkItem(id).OrderBy(n => n.Id).Select(n => new WorklogEntry(n.Created, n.By, "note", n.Title, n, -1, 0)));
+        // #wi215 1.37: a note whose text or title was edited on a later day than it was written shows at its last such edit; its writing stays on its own day as its note-added event
+        Dictionary<int, DateTime> edited = [];
+        Dictionary<int, int> added = [];
+        for (int i = 0; i < events.Count; i++)
+        {
+            WorkItemEvent e = events[i];
+            if (e.Kind is not ("note-added" or "note-edited") || NoteOf(e.Text) is not (int note, string what)) continue;
+            if (e.Kind == "note-added") added[note] = i;
+            else if ((what is "text edited" or "edited" || what.StartsWith("titled ", StringComparison.Ordinal)) && (!edited.TryGetValue(note, out DateTime last) || e.At > last)) edited[note] = e.At;
+        }
+        foreach (Note n in NotesApi.GetForWorkItem(id).OrderBy(n => n.Id))
+        {
+            if (edited.TryGetValue(n.Id, out DateTime at) && at.Date > n.Created.Date)
+            {
+                if (added.TryGetValue(n.Id, out int i)) feed.Add(new WorklogEntry(n.Created, events[i].By, "note-added", $"n{n.Id}: {n.Title}", null, i, 0));   // named by its title now
+                feed.Add(new WorklogEntry(at, n.By, "note", n.Title, n, -1, 0));
+            }
+            else feed.Add(new WorklogEntry(n.Created, n.By, "note", n.Title, n, -1, 0));
+        }
         return [.. feed.Select((f, i) => f with { Order = i }).OrderByDescending(f => f.At).ThenByDescending(f => f.Order)];
+    }
+
+    /// <summary>A note event's text, <c>n7: text edited</c>, as the note and what it says (<c>text edited</c>, <c>titled "…"</c>, <c>edited</c> for a file edited elsewhere, a link, a stamp...).</summary>
+    private static (int Note, string What)? NoteOf(string say)
+    {
+        int colon = say.IndexOf(": ", StringComparison.Ordinal);
+        return colon > 1 && say[0] == 'n' && int.TryParse(say.AsSpan(1, colon - 1), out int note) ? (note, say[(colon + 2)..]) : null;
     }
 
     /// <summary>The items that changed in the period: by their own files, their creation, or an event or note of their worklog.</summary>

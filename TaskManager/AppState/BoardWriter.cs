@@ -77,8 +77,8 @@ public sealed class BoardWriter : IDisposable
     private bool chatsAll;
 
     /// <summary>
-    /// Queues the one command that brings the chat index up to date (#wi263), coalesced like a repair: <paramref name="changed"/> chat ids are read from where the last read stopped (a turn ended here, the sync
-    /// brought a file), <paramref name="replaced"/> ones whole again, <paramref name="removed"/> ones lose their rows (the sync deleted them, the prune moved them); with nothing named the chats folder is listed and
+    /// Queues the one command that brings the chat index up to date (#wi263), coalesced like a repair: <paramref name="changed"/> chat ids are read from where the last read stopped (a turn ended here),
+    /// <paramref name="replaced"/> ones whole again (a file rewritten, not appended to), <paramref name="removed"/> ones lose their rows (the prune moved them); with nothing named the chats folder is listed and
     /// compared with the stamps (the open and each reconcile). Quiet, on the writer's thread, never the window's; the pages are told (<see cref="Caches.LandedIn"/>) when rows changed. Nothing is queued where no
     /// index or no chat store is kept.
     /// </summary>

@@ -16,7 +16,7 @@
 - [x] 1.12 by default, show only my (user who is useing the app) entries in the feed #n986
 - [x] 1.13 remove shift click #n987
 - [x] 1.14 Owner (4 Dec): a just-created work item focuses its title (good); pressing Tab from that title must go straight into description editing (edit mode open, caret in the description) - only right after creation, not for existing items <!-- agent: Claude -->
-- [ ] 1.15 Verify in the running app (4 Dec): Ctrl+Tab / Ctrl+Shift+Tab reach the page under WebView2 and cycle the item page's and Settings' tabs; Ctrl+N on the board and on an item; Tab from a new item's title opens the description editor; double-click edits a note <!-- agent: Claude -->
+- [x] 1.15 Verify in the running app (4 Dec): Ctrl+Tab / Ctrl+Shift+Tab reach the page under WebView2 and cycle the item page's and Settings' tabs; Ctrl+N on the board and on an item; Tab from a new item's title opens the description editor; double-click edits a note <!-- agent: Claude -->
 - [x] 1.16 ?
 - [x] 1.17 Double-click on a feed entry opens its menu (Edit, make it a subtask/bug/decision), not the editor #n993 <!-- agent: Claude wi215d -->
 - [x] 1.18 Add entry > Subtask works like Note: new entry at the top of the feed, green, with a description, promoted to a subtask on save #n995 <!-- agent: Claude wi215d -->
@@ -38,3 +38,8 @@
 - [x] 1.34 Subtasks panel (Linked tasks) shows bugs resolved in the feed as unticked; the box must follow the bug's resolved state #n1026 <!-- agent: Claude dec5 -->
 - [x] 1.35 Add ore feed types: #n1052
 - [x] 1.36 same treatment as subtasks - dont write new note in the heading like that #n1060
+- [x] 1.37 edited feed item should change its date #n1081
+- [x] 1.38 Drop the small square in a bug's or subtask's tag in the feed; the rail's tick box is the only checkbox (owner, 8 Dec) #n1093 <!-- agent: Claude wi215k -->
+- [x] 1.39 modify the new item menu. it should have context shortcuts with labels like in the attached screenshot. these shortcuts only valid when the menu is open #n1101
+- [x] 1.40 Give the day menu (Shift-click on a date) the Add entry letters (n d b q p s l t c); the entry menus stay without letters: their choices all start 'Make it a', first letters would clash <!-- agent: Claude dec8 -->
+- [ ] 1.41 Similarly to how you added letter promts to the new item in the feed menu (new item), add similar promots to ALL popup menus. If menu is not a reusable element by now, it should be. #n1115

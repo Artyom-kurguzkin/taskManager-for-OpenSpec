@@ -153,7 +153,6 @@
     @if (!analytics) { <div class="nav-sep" role="separator"></div> }
     @if (ListView == "list") { @Pill("show subtasks", o.ShowSubtasks, v => Set(Saved with { ShowSubtasks = v }), opt: "subtasks") }
     else if (!analytics) { @Pill("compact cards", o.Compact, v => Set(Saved with { Compact = v }), opt: "compact") }
-    @if (!analytics) { @Pill("show empty", o.ShowEmpty, v => Set(Saved with { ShowEmpty = v }), opt: "empty") }
     }
 </div>
 @* hide from a column header (or a project header) on the board; hidden ones are listed here, to bring back, under the switch that shows them all.

@@ -98,6 +98,48 @@ public sealed class EditingTheFeedByDoubleClickTests : IDisposable
         feed.WaitForAssertion(() => Assert.Equal("my note", feed.Find(".wk-edit textarea").GetAttribute("value")), Wait);
     }
 
+    // #wi215 1.35 (n1052): these events were drawn as their raw kind ("note-deleted") in the feed
+    [Fact(DisplayName = "A deleted note, a resolved bug and a reopened bug read as sentences in the feed, not as raw event kinds")]
+    public async Task EventsReadAsSentences()
+    {
+        (int item, int mine, int agents) = Item();
+        using (OpenSpecStoreApi.InRepo(repo.Path))
+        {
+            Assert.True(NotesApi.ConvertKind(agents, NoteKinds.Bug).Success);
+            Assert.True(NotesApi.SetResolved(agents, true).Success);
+            Assert.True(NotesApi.SetResolved(agents, false).Success);
+            Assert.True(NotesApi.Delete(mine).Success);
+        }
+        await using BunitContext ctx = NewContext();
+        UiService ui = ctx.Services.GetRequiredService<UiService>();
+        IRenderedComponent<Worklog> feed = Feed(ctx, item);
+        await feed.InvokeAsync(() => ui.FilterWorklog(ui.WorklogFilter with { Who = "all" }));
+        feed.WaitForElement(".wk-e[data-kind='note-deleted']", Wait);
+        string Text(string kind) => feed.Find($".wk-e[data-kind='{kind}']").TextContent;
+        Assert.Contains("deleted", Text("note-deleted"));
+        Assert.Contains("resolved bug", Text("bug-resolved"));
+        Assert.Contains("reopened bug", Text("bug-reopened"));
+        foreach (string kind in new[] { "note-deleted", "bug-resolved", "bug-reopened" }) Assert.DoesNotContain(kind, Text(kind));
+    }
+
+    // #wi215 1.40: the day menu (Shift-click on a date) picks by the same letters as Add entry
+    [Fact(DisplayName = "The day menu shows Add entry's letters and a letter picks its entry")]
+    public async Task DayMenuHasAddEntrysLetters()
+    {
+        (int item, _, _) = Item();
+        await using BunitContext ctx = NewContext();
+        IRenderedComponent<Worklog> feed = Feed(ctx, item);
+
+        await feed.InvokeAsync(() => feed.Find(".wk-date").Click(new MouseEventArgs { ShiftKey = true }));
+        feed.WaitForElement(".wk-day-menu [role=menuitem]", Wait);
+        var keys = feed.FindAll(".wk-day-menu [role=menuitem]").ToDictionary(i => i.TextContent.Trim(), i => i.GetAttribute("data-key"));
+        Assert.Equal(["n", "d", "b", "q", "p", "s", "l", "t", "c"],
+            new[] { "Add note", "Add decision", "Add bug", "Add question", "Add pending decision", "Add subtask", "Link document", "Link test", "Link commit" }.Select(t => keys[t]));
+
+        await feed.InvokeAsync(() => feed.Find(".wk-day-menu [role=menuitem][tabindex='0']").KeyDown(new KeyboardEventArgs { Key = "s" }));
+        feed.WaitForElement(".wk-edit.wk-subtask-new", Wait);
+    }
+
     // #wi215 n995 (owner, 4 Dec): Add entry > Subtask is written like a note, at the top of the feed with a description, marked as a subtask, and promoted on save in one step.
     [Fact(DisplayName = "Add entry's Subtask opens a green note editor at the top of the feed; on save its title becomes a subtask and its text stays in the note")]
     public async Task AddEntrySubtaskIsWrittenLikeANote()
@@ -232,7 +274,8 @@ public sealed class EditingTheFeedByDoubleClickTests : IDisposable
         return (item, pending, done, bug, fixedBug);
     }
 
-    [Fact(DisplayName = "A subtask or bug in the feed shows an empty square while pending and a ticked square once done, on its mark and on its tag")]
+    // #wi215 (owner, 8 Dec): the tick box on the rail is the entry's only checkbox; the tag no longer carries a small square of its own.
+    [Fact(DisplayName = "A subtask or bug in the feed shows an empty square while pending and a ticked square once done, on its mark only; its tag has no square")]
     public async Task PendingAndDoneMarksDiffer()
     {
         (int item, int pending, int done, int bug, int fixedBug) = ItemWithStates();
@@ -246,7 +289,7 @@ public sealed class EditingTheFeedByDoubleClickTests : IDisposable
             IElement tick = row.QuerySelector(".wk-mark.wk-tick") ?? throw new Xunit.Sdk.XunitException($"#n{note} has no tick box");
             Assert.Equal("checkbox", tick.GetAttribute("role"));
             Assert.Equal(state == "done" ? "true" : "false", tick.GetAttribute("aria-checked"));
-            Assert.Equal(state, row.QuerySelector(".wk-tag")?.GetAttribute("data-state"));
+            Assert.Null(row.QuerySelector(".wk-tag")!.GetAttribute("data-state"));   // the tag is a plain word: no second box
         }
         Is(pending, "pending");
         Is(done, "done");
@@ -256,8 +299,7 @@ public sealed class EditingTheFeedByDoubleClickTests : IDisposable
         string css = AppCss();
         Assert.Matches(@"\.wk-tick::before\s*\{[^}]*border:\s*2px solid var\(--kind\)", css);                     // pending: an empty square in the kind's colour
         Assert.Matches(@"\.wk-tick\[aria-checked=""true""\]::before\s*\{[^}]*content:\s*""✓""[^}]*background:\s*var\(--kind\)", css);   // done: the square filled and ticked
-        Assert.Matches(@"\.wk-tag\[data-state\]::before\s*\{[^}]*border:\s*[^;]*currentColor", css);                // the tag carries the same square
-        Assert.Matches(@"\.wk-tag\[data-state=""done""\]::before\s*\{[^}]*content:\s*""✓""", css);
+        Assert.DoesNotMatch(@"\.wk-tag\[data-state", css);                                                         // and no square drawn on the tag
     }
 
     [Fact(DisplayName = "A subtask's or bug's tick box in the feed is at least 18 px with a 28 px hit area, and a click ticks the subtask or resolves the bug")]
@@ -599,25 +641,106 @@ public sealed class EditingTheFeedByDoubleClickTests : IDisposable
 
     // #wi215 1.29 (n1020, reopened n1047): the author and time share the header line (a flex row, the author and time pushed right), the text and pictures are plain blocks below it; the grid that
     // gave the time a column of its own let a wide picture squeeze the header column to a letter.
-    [Fact(DisplayName = "A feed entry's author and time sit on its header line only: the entry's text and pictures span the whole width below")]
+    // #wi215 1.29 / bug n1047 (owner, 5 and 8 Dec, reopened twice): the author and time share the header line with the title, never a column or a row of their own; the title, text and
+    // pictures reflow at any width. The meta floats at the right end of the first line (first in the line's markup, so it is on the first line), the title and text wrap around it.
+    [Fact(DisplayName = "A feed entry's author and time float at the right of its first line, the title and text wrap around them; no column or row of their own")]
     public async Task AuthorAndTimeShareTheHeaderLine()
     {
         (int item, int mine, _) = Item();
         using (OpenSpecStoreApi.InRepo(repo.Path)) Assert.True(NotesApi.AttachBytes(mine, "shot.png", [0x89, 0x50, 0x4E, 0x47, 1, 2, 3]).Success);
         await using BunitContext ctx = NewContext();
         IRenderedComponent<Worklog> feed = Feed(ctx, item);
+        UiService ui = ctx.Services.GetRequiredService<UiService>();
+        await feed.InvokeAsync(() => ui.FilterWorklog(ui.WorklogFilter.ShowAllKinds() with { Who = "all" }));   // the events too
+        feed.WaitForElement(".wk-list .wk-ev", Wait);
         feed.WaitForElement($".wk-e[data-note='{mine}'] .wk-atts img", Wait);
         var entry = feed.Find($".wk-e[data-note='{mine}']");
-        Assert.NotNull(entry.QuerySelector(".wk-line > .wk-meta"));                      // the author and time are in the header line...
+        Assert.NotNull(entry.QuerySelector(".wk-line > .wk-meta:first-child"));         // the author and time open the header line, so they float on its first line...
         Assert.Single(entry.QuerySelectorAll(".wk-meta"));
-        Assert.Null(entry.QuerySelector(".wk-atts")!.Closest(".wk-line"));               // ...and the pictures are not
+        Assert.Null(entry.QuerySelector(".wk-atts")!.Closest(".wk-line"));               // ...and the pictures are not in it
         Assert.Null(entry.QuerySelector(".wk-body")?.Closest(".wk-line"));
-        foreach (var e in feed.FindAll(".wk-list .wk-e")) Assert.NotNull(e.QuerySelector(".wk-line > .wk-meta"));   // an event's too
+        foreach (var e in feed.FindAll(".wk-list .wk-e")) Assert.NotNull(e.QuerySelector(".wk-line > .wk-meta:first-child"));   // an event's too
 
         string css = AppCss();
-        Assert.Matches(@"\.wk-meta\s*\{[^}]*margin-left:\s*auto", css);                 // pushed to the right end of the line
-        Assert.Matches(@"\.wk-line\s*\{[^}]*flex-wrap:\s*wrap", css);                   // and wrapping, never squeezed
+        Assert.Matches(@"\.wk-meta\s*\{[^}]*float:\s*right", css);                          // at the right end of the first line; the title and text flow around it
+        Assert.DoesNotMatch(@"\.wk-line\s*\{[^}]*display:\s*flex", css);                     // not a flex row, whose wrap put the meta on a row of its own under a long title
+        Assert.Matches(@"\.wk-main\s*\{[^}]*display:\s*flow-root", css);                    // the float stays inside its entry
         Assert.DoesNotMatch(@"\.wk-main\s*\{[^}]*display:\s*contents", css);            // no shared grid for a picture to distort
+    }
+
+    // #wi215 1.37 (n1081, owner 8 Dec): an entry edited today shows under today, not under the day it was written; its writing stays as an event on that day.
+    [Fact(DisplayName = "A note written on an earlier day and edited today shows under today, and its writing stays as an event on the day it was written")]
+    public async Task EditedNoteMovesToTheDayOfItsEdit()
+    {
+        int item = repo.CreateItem("Feed item");
+        DateTime then = DateTime.Today.AddDays(-3).AddHours(9);
+        int edited, untouched;
+        using (OpenSpecStoreApi.InRepo(repo.Path))
+        {
+            (bool ok, string why, edited) = NotesApi.Create(item, Me, then);
+            Assert.True(ok, why);
+            (ok, why, untouched) = NotesApi.Create(item, Me, then);
+            Assert.True(ok, why);
+            Assert.True(NotesApi.SaveBody(edited, "the big description, edited today").Success);
+        }
+        await using BunitContext ctx = NewContext();
+        UiService ui = ctx.Services.GetRequiredService<UiService>();
+        IRenderedComponent<Worklog> feed = Feed(ctx, item);
+        await feed.InvokeAsync(() => ui.FilterWorklog(ui.WorklogFilter.ShowAllKinds() with { Who = "all" }));
+        string today = $".wk-day[data-day='{DateTime.Today:yyyy-MM-dd}']", earlier = $".wk-day[data-day='{then:yyyy-MM-dd}']";
+        feed.WaitForElement($"{today} .wk-e[data-note='{edited}']", Wait);                  // edited today: under today
+        Assert.Empty(feed.FindAll($"{earlier} .wk-e[data-note='{edited}']"));
+        Assert.NotNull(feed.Find($"{earlier} .wk-e[data-note='{untouched}']"));            // never edited since: where it was written
+        var written = feed.FindAll($"{earlier} .wk-e[data-kind='note-added']");             // the writing of the edited one, an event on its own day
+        Assert.Contains(written, e => e.TextContent.Contains($"#n{edited}"));
+        Assert.DoesNotContain(written, e => e.TextContent.Contains($"#n{untouched}"));     // a note still on its day needs no second line
+    }
+
+    // #wi215 1.37 (n1100, owner 8 Dec): the edit must re-place the entry at once, not only on the next load of the page. Editing in place showed the saved text in the row
+    // where it stood (its own echo of the write is skipped), so the entry stayed under its old day until the item was closed and opened again.
+    [Fact(DisplayName = "A note or subtask entry edited in place jumps to the top of today's feed at once, without reopening the item")]
+    public async Task EditedEntryJumpsToTodayWithoutReopening()
+    {
+        int item = repo.CreateItem("Feed item");
+        DateTime then = DateTime.Today.AddDays(-3).AddHours(9);
+        int plain, subtask;
+        using (OpenSpecStoreApi.InRepo(repo.Path))
+        {
+            (bool ok, string why, plain) = NotesApi.Create(item, Me, then);
+            Assert.True(ok, why);
+            (ok, why, subtask) = NotesApi.Create(item, Me, then);
+            Assert.True(ok, why);
+            using (Events.Quiet())   // written long ago: no edit event of today
+            {
+                Assert.True(NotesApi.SaveBody(plain, "an old note").Success);
+                Assert.True(NotesApi.SaveBody(subtask, "an old subtask").Success);
+                Assert.True(NotesApi.SaveAsSubtask(subtask, null, "Old subtask").Success);
+            }
+        }
+        await using BunitContext ctx = NewContext();
+        UiService ui = ctx.Services.GetRequiredService<UiService>();
+        IRenderedComponent<Worklog> feed = Feed(ctx, item);
+        await feed.InvokeAsync(() => ui.FilterWorklog(ui.WorklogFilter.ShowAllKinds() with { Who = "all" }));
+        string today = $".wk-day[data-day='{DateTime.Today:yyyy-MM-dd}']", earlier = $".wk-day[data-day='{then:yyyy-MM-dd}']";
+        feed.WaitForElement($"{earlier} .wk-e[data-note='{subtask}']", Wait);
+        Assert.Empty(feed.FindAll($"{today} .wk-e[data-note='{subtask}']"));
+
+        foreach ((int id, string text) in new[] { (subtask, "the subtask, edited just now"), (plain, "the note, edited just now") })
+        {
+            await Task.Delay(1100);   // events are stamped to the second: the second edit is later than the first
+            await feed.InvokeAsync(() => feed.Find($".wk-e[data-note='{id}']").DoubleClick());
+            feed.WaitForElement("[role=menu]", Wait);
+            await feed.InvokeAsync(() => feed.FindAll("[role=menu] [role=menuitem]").First(i => i.TextContent.Trim() == "Edit").Click());
+            feed.WaitForElement(".wk-edit textarea", Wait);
+            await feed.InvokeAsync(() => feed.Find(".wk-edit textarea").Input(text));
+            await feed.InvokeAsync(() => feed.Find(".wk-edit").FocusOut());
+            // under today, in this very page: nothing closed, nothing reopened
+            feed.WaitForAssertion(() => Assert.NotNull(feed.Find($"{today} .wk-e[data-note='{id}']")), Wait);
+            Assert.Empty(feed.FindAll($"{earlier} .wk-e[data-note='{id}']"));
+        }
+        // the last one edited is on top of the day
+        string[] order = [.. feed.FindAll($"{today} .wk-e[data-note]").Select(e => e.GetAttribute("data-note")!)];
+        Assert.Equal([plain.ToString(), subtask.ToString()], order.Take(2));
     }
 
     // #wi215 1.35 (n1052, owner 6 Dec): two more kinds of entry next to the decision and the bug: a question and a pending decision.

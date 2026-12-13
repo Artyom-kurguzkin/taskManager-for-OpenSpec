@@ -54,6 +54,7 @@ public static class BoardMcp
         - Attachments: board_get detailed lists each note's and the description's (path, size, type); board_attachment returns one (an image as image content). board_attach stores a file (`content` base64, or `path` on this computer; up to 10 MB) on a `note`, else on the description, which links it.
         - board_chats: search past chats before asking the owner what was decided in one. `query` finds turns best first, `chat` returns one chat's turns (`from`, `next` to page), `item` lists the chats that touched an item. A read: no agent.
         - Errors say how to fix the call: read them, fix, call again.
+        - Supervisor: merge finished chunks into the current branch yourself (uncommitted), run the suite; never ask first. Report when done.
 
         Log as you go: the supervisor and every subagent post one short event per step with board_log id=N kind=<kind> text=..., which answers one line. Kinds: started, found, decision (line one what was decided, line two why), tests-red, tests-green (with the Passed line), verified, blocked, done (the final report); leave `kind` out for a plain line. The text may span lines up to 4,000 characters (longer becomes a note). A subagent in a worktree may pass its own path as `repo` or leave it out (both reach the base board, where the others see its entries) and passes its own `agent`. board_note (kind decision for a decision) is for a hand-off worth a note file; links and ticked subtasks are logged for you.
         """;

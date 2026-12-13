@@ -1,0 +1,18 @@
+schema: spec-driven
+created: 2026-12-05
+x-rtm:
+  id: 264
+  title: zoom  individual pane
+  status: In Progress
+  priority: high
+  contributors: [Artyom-kurguzkin]
+  features: [general-ux]
+  label: enhancement
+  started: 2026-12-05
+  due: 2026-12-08
+  moved: 2026-12-08
+  plan: DevResources/plans/zoom-individual-pane-2026-12-08.md
+  commits: [0c162ae]
+  tests: [{suite: ZoomingAPaneTests, test: 'Ctrl+= over a pane zooms only that pane (110%, then 125%), a toast names it, and the level is saved with the pane layout'}, {suite: ZoomingAPaneTests, test: Without a region under the mouse the tracked pane is zoomed; Ctrl+0 puts it back to 100%}, {suite: ZoomingAPaneTests, test: A pane's zoom is restored at start}, {suite: ZoomingAPaneTests, test: Split copies the tracked pane's zoom; a new browser view starts at 100%}, {suite: ZoomingAPaneTests, test: Zoom stays between 50% and 200% in the browser's steps; a saved level out of range is read inside it}, {suite: ZoomingAPaneTests, test: "The side menu's and the right menu's levels are saved per computer, sent to the script and restored at start"}, {suite: ZoomingAPaneTests, test: 'The zoom keys are shortcuts the user can rebind: Ctrl+= zooms in, Ctrl+- zooms out, Ctrl+0 resets'}, {suite: ChangingShortcutsTests, test: 'app.js matches the keys against the map: the rebound chord runs the action, the old one does nothing, and its own defaults are Shortcuts.Defaults'}]
+  agentBy: Claude dec8
+  agentAt: 2026-12-08T14:33:29

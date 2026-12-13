@@ -11,7 +11,7 @@
    column per day, week, fortnight, month or year; everything on it is placed by its day (--x days from the start, --d days long, --pd pixels a day).
    A bar's grips (its edges) and its middle drag its dates (app.js); the items column folds to a narrow rail (folded until its control is clicked, #n1021).
    #n1022: Ctrl+wheel over the timeline changes the resolution (app.js, WheelScale) in place of resolution buttons; the header only names it. *@
-<div class="rm" data-sk @onclick="() => OnBackground.InvokeAsync()">
+<div class="rm" data-sk @onclick="() => OnBackground.InvokeAsync()" @onkeydown="OnKey">
     <header class="rm-h">
         <h2 class="rm-range">@RangeLabel</h2>
         <span class="rm-spacer"></span>
@@ -19,7 +19,7 @@
         <button type="button" class="rm-today-btn" @onclick="GoToday" @onclick:stopPropagation="true">Today</button>
     </header>
     <div class="rm-scroll" @ref="scroller">
-        <div class="rm-grid @(itemsShut ? "items-shut" : "")" style="--days:@Window.Days; --pd:@(Num(Window.Pd))px" data-start="@Window.Start.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)" data-days="@Window.Days" data-pd="@Num(Window.Pd)">
+        <div class="rm-grid @(itemsShut ? "items-shut" : "")" style="--days:@Window.Days; --pd:@(Num(Window.Pd))px@(itemsShut || itemsPx is null ? "" : $"; --lw:{itemsPx}px")" data-start="@Window.Start.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)" data-days="@Window.Days" data-pd="@Num(Window.Pd)">
             <div class="rm-left">
                 <div class="rm-corner">
                     <span class="rm-label">Items</span>
@@ -28,10 +28,10 @@
                 @{ rowNo = 0; }
                 @foreach (RoadmapGroup g in Groups)
                 {
-                    bool shut = collapsed.Contains(g.Key);
+                    bool shut = Shut(g.Key, g.Subgroups is null ? g.Column : null);
                     <div class="rm-lgroup">
                         <div class="rm-lrow rm-group">
-                            <button type="button" class="rm-chev @(shut ? "shut" : "")" aria-expanded="@(shut ? "false" : "true")" aria-label="@ToggleLabel(g.Name, shut)" @onclick="() => Toggle(g.Key)" @onclick:stopPropagation="true">▾</button>
+                            <button type="button" class="rm-chev @(shut ? "shut" : "")" aria-expanded="@(shut ? "false" : "true")" aria-label="@ToggleLabel(g.Name, shut)" @onclick="() => Toggle(g.Key, g.Subgroups is null ? g.Column : null)" @onclick:stopPropagation="true">▾</button>
                             @if (GroupMenu is not null && g.Root is not null && g.Column is not null)
                             {
                                 <Menu Label="Group options" IgnoreModifiedClick="true" Class="rm-gmenu">
@@ -49,9 +49,9 @@
                             {
                                 @foreach (RoadmapSubgroup sg in g.Subgroups)
                                 {
-                                    bool sshut = collapsed.Contains(sg.Key);
+                                    bool sshut = Shut(sg.Key, sg.Column);
                                     <div class="rm-lrow rm-subgroup">
-                                        <button type="button" class="rm-chev @(sshut ? "shut" : "")" aria-expanded="@(sshut ? "false" : "true")" aria-label="@ToggleLabel(sg.Name, sshut)" @onclick="() => Toggle(sg.Key)" @onclick:stopPropagation="true">▾</button>
+                                        <button type="button" class="rm-chev @(sshut ? "shut" : "")" aria-expanded="@(sshut ? "false" : "true")" aria-label="@ToggleLabel(sg.Name, sshut)" @onclick="() => Toggle(sg.Key, sg.Column)" @onclick:stopPropagation="true">▾</button>
                                         @if (GroupMenu is not null && sg.Root is not null && sg.Column is not null)
                                         {
                                             <Menu Label="Group options" IgnoreModifiedClick="true" Class="rm-gmenu">
@@ -67,6 +67,11 @@
                             }
                         }
                     </div>
+                }
+                @if (!itemsShut)
+                {
+                    @* #wi256 1.1: drag it (app.js, rtm.rmWatch) to widen the column and read a whole title; Left / Right move it 32px, a double click puts the default back *@
+                    <div class="rm-split" data-rm-split role="separator" aria-orientation="vertical" aria-label="Items column width" tabindex="0" @onclick="() => { }" @onclick:stopPropagation="true" aria-valuenow="@RoadmapModel.ItemsWidthOf(itemsPx)" aria-valuemin="@RoadmapModel.MinItemsWidth" aria-valuemax="@RoadmapModel.MaxItemsWidth" data-hint="Drag to resize the items column; double-click to reset"></div>
                 }
             </div>
             <div class="rm-right">

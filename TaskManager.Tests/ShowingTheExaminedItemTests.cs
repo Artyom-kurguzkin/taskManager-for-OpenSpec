@@ -12,8 +12,8 @@ using WorkItems;
 namespace TaskManager.Tests;
 
 /// <summary>
-/// #wi215 1.4: the examined item's details (the side menu beside the board, list or calendar) leave out the fields the view already shows by its columns, rows,
-/// colour or a one-value filter (the list's own rule, BoardModel.ArrangedFields), and a sparkline of its feed per day takes the place of the subtask count.
+/// The examined item's details (the side menu beside the board, list or calendar): the item page's Details, every field of it even when the view already shows it
+/// by its columns, rows, colour or a filter (#wi277, which drops #wi215 1.4's leaving out), and a sparkline of its feed per day takes the place of the subtask count.
 /// </summary>
 public sealed class ShowingTheExaminedItemTests : IDisposable
 {
@@ -88,13 +88,16 @@ public sealed class ShowingTheExaminedItemTests : IDisposable
     }
 
     [Fact(DisplayName = "A field changed in the examined item's details is written to the work item")]
-    public async Task EditingTheExaminedItemWrites()
+    public void EditingTheExaminedItemWrites()
     {
         using BunitContext ctx = new();
         IRenderedComponent<ExaminePanel> panel = Examine(ctx, Nothing);
         int id = int.Parse(panel.Find(".ex-title .muted").TextContent.Trim()[3..]);
 
-        await panel.InvokeAsync(() => panel.Find(".examine .contributors span.chip.x").Click());
+        // the details' pool read re-renders the panel on its own, and a click on a handler that render replaced fails the test (bUnit keeps the error):
+        // click only once the read has landed (its feature choices bring "+ New feature…")
+        panel.WaitForAssertion(() => Assert.Contains("New feature", panel.Markup), Wait);
+        panel.InvokeAsync(() => panel.Find(".examine .contributors span.chip.x").Click()).GetAwaiter().GetResult();
 
         panel.WaitForAssertion(() =>
         {
@@ -104,17 +107,22 @@ public sealed class ShowingTheExaminedItemTests : IDisposable
         panel.WaitForAssertion(() => Assert.Empty(panel.FindAll(".examine .contributors span.chip.x")), Wait);
     }
 
-    [Fact(DisplayName = "Fields the board's columns, colour and a contributor filter already show are left out of the examined item")]
-    public void ArrangedFieldsLeftOut()
+    // #wi277 (n1078, now #wi278 2.2): the browser view shows literally the item page's Details, the same fields, even those its columns, colour or a filter already show
+    [Fact(DisplayName = "On a board grouped by status, coloured by feature and filtered to one contributor the examined item still shows every field of the item page's Details, editable")]
+    public void ArrangedFieldsStayShown()
     {
         using BunitContext ctx = new();
-        IRenderedComponent<ExaminePanel> panel = Examine(ctx, Nothing with { GroupBy = "status", ColorBy = "feature", Who = "alice" });
+        IRenderedComponent<ExaminePanel> panel = Examine(ctx, Nothing with { GroupBy = "status", Swimlane = "priority", ColorBy = "feature", Who = "alice" });
+        int id = int.Parse(panel.Find(".ex-title .muted").TextContent.Trim()[3..]);
+        WorkItems.PublicDTOs.WorkItem item;
+        using (OpenSpecStoreApi.InRepo(repo.Path)) item = WorkItemsApi.Get(id)!;
+        IRenderedComponent<ItemDetails> page = ctx.Render<ItemDetails>(p => p.Add(d => d.Item, item).Add(d => d.Root, ctx.Services.GetRequiredService<Workspace>().Root!));   // as WorkItemPage draws it
 
         List<string?> lines = Lines(panel);
-        Assert.DoesNotContain("status", lines);
-        Assert.DoesNotContain("feature", lines);
-        Assert.DoesNotContain("who", lines);
-        foreach (string field in new[] { "priority", "label", "dates", "updated" }) Assert.Contains(field, lines);
+        foreach (string field in new[] { "feature", "who", "status", "priority", "label", "dates", "since", "updated" }) Assert.Contains(field, lines);
+        Assert.Equal(page.FindAll(".item-details .kv > label").Select(l => l.TextContent.Trim()), panel.FindAll(".item-details .kv > label").Select(l => l.TextContent.Trim()));
+        Assert.Single(panel.FindAll(".item-details .status-field"));
+        Assert.Contains("alice", panel.Find("[data-line=who]").TextContent);
     }
 
     [Fact(DisplayName = "A person filter or a one-value category filter identifies its field; a filter of several values does not")]

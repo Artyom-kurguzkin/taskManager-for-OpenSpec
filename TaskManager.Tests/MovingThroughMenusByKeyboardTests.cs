@@ -73,6 +73,79 @@ public sealed class MovingThroughMenusByKeyboardTests : IDisposable
         await nav.InvokeAsync(() => nav.FindAll(".nav-add-menu [role=menuitem]").Single(i => i.TextContent.Trim() == "Decision").Click());
         Assert.Equal(["commit", "decision"], picked);   // the mouse still picks
     }
+    // #wi215 1.39 (n1101, owner 8 Dec): Add entry's entries wear a letter, shown at the right of the row like a keyboard hint; the letter picks the entry while the list is open.
+    private IRenderedComponent<SideNav> AddEntryNav(BunitContext ctx, List<string> picked)
+    {
+        repo.CreateItem("one");
+        ctx.JSInterop.Mode = JSRuntimeMode.Loose;
+        ctx.Services.AddSingleton<UiService>();
+        ctx.Services.AddRadzenComponents();
+        ctx.Services.AddSingleton(new SettingsStore(settingsFile));
+        ctx.Services.AddSingleton<Workspace>();
+        Assert.True(ctx.Services.GetRequiredService<Workspace>().Open(repo.Path).Success);
+        UiService ui = ctx.Services.GetRequiredService<UiService>();
+        ctx.Services.GetRequiredService<NavigationManager>().NavigateTo("item/1");
+        ui.OpenWorklog(new WorklogActions(() => picked.Add("note"), () => picked.Add("decision"), () => picked.Add("document"), () => picked.Add("test"), () => picked.Add("commit"),
+                                          () => picked.Add("subtask"), AddBug: () => picked.Add("bug"), AddQuestion: () => picked.Add("question"), AddPending: () => picked.Add("pending")));
+        ui.SetMenuExpanded(true);
+        return ctx.Render<SideNav>();
+    }
+
+    [Fact(DisplayName = "Each Add entry entry shows its letter as a key label at the right of its row: n, d, b, q, p, s, l, t, c")]
+    public async Task AddEntryShowsItsLetters()
+    {
+        using BunitContext ctx = new();
+        IRenderedComponent<SideNav> nav = AddEntryNav(ctx, []);
+        await nav.InvokeAsync(() => nav.Find(".nav-add").Click());
+        var keys = nav.FindAll(".nav-add-menu [role=menuitem]").Select(i => (Text: i.TextContent.Trim(), Key: i.GetAttribute("data-key"))).ToList();
+        Assert.Equal(
+            [("Note", "n"), ("Decision", "d"), ("Bug", "b"), ("Question", "q"), ("Pending decision", "p"), ("Subtask", "s"), ("Link document", "l"), ("Link test", "t"), ("Link commit", "c")],
+            keys);   // the hint is drawn by the stylesheet from data-key, so the entry's own text stays its label
+        Assert.All(nav.FindAll(".nav-add-menu [role=menuitem]"), i => Assert.Equal(i.GetAttribute("data-key"), i.GetAttribute("aria-keyshortcuts")));
+        string css = File.ReadAllText(Path.Combine(RepoDir(), "TaskManager", "wwwroot", "css", "app.css"));
+        Assert.Matches(@"\.menu-item\[data-key\]::after\s*\{[^}]*content:\s*""\[""\s*attr\(data-key\)\s*""\]""[^}]*margin-left:\s*auto", css);   // at the right of the row
+        Assert.Matches(@"\.menu-item\[data-key\]::after\s*\{[^}]*color:\s*var\(--ink-2", css);                                                          // muted
+    }
+
+    private static string RepoDir()
+    {
+        string? dir = AppContext.BaseDirectory;
+        while (dir is not null && !File.Exists(Path.Combine(dir, "TaskManager", "wwwroot", "css", "app.css"))) dir = Path.GetDirectoryName(dir);
+        return dir!;
+    }
+
+    [Fact(DisplayName = "While the Add entry list is open its letters pick the entry (any case, not with Ctrl); with the list closed the letters do nothing")]
+    public async Task AddEntryLettersPickWhileOpen()
+    {
+        using BunitContext ctx = new();
+        List<string> picked = [];
+        IRenderedComponent<SideNav> nav = AddEntryNav(ctx, picked);
+        async Task Press(string key, bool ctrl = false) =>
+            await nav.InvokeAsync(() => nav.Find(".nav-add-menu [role=menuitem][tabindex='0']").KeyDown(new KeyboardEventArgs { Key = key, CtrlKey = ctrl }));
+
+        // closed: nothing listens. The letters belong to the open list's own key handler; the activator button has none, so a letter pressed there reaches no entry
+        Assert.Empty(nav.FindAll(".nav-add-menu [role=menuitem]"));
+        Assert.Throws<MissingEventHandlerException>(() => nav.Find(".nav-add").KeyDown(new KeyboardEventArgs { Key = "n" }));
+        Assert.Empty(picked);
+
+        foreach ((string key, string entry) in new[] { ("n", "note"), ("d", "decision"), ("b", "bug"), ("q", "question"), ("p", "pending"), ("s", "subtask"), ("l", "document"), ("t", "test"), ("c", "commit") })
+        {
+            await nav.InvokeAsync(() => nav.Find(".nav-add").Click());
+            await Press(key);
+            Assert.Equal(entry, picked[^1]);
+            Assert.Empty(nav.FindAll(".nav-add-menu [role=menuitem]"));   // a pick closes the list
+        }
+        await nav.InvokeAsync(() => nav.Find(".nav-add").Click());
+        await Press("N");
+        Assert.Equal("note", picked[^1]);                                  // Caps Lock or Shift
+        int count = picked.Count;
+        await nav.InvokeAsync(() => nav.Find(".nav-add").Click());
+        await Press("n", ctrl: true);
+        await Press("x");
+        Assert.Equal(count, picked.Count);                         // Ctrl+N is the chord, and a letter no entry has does nothing
+        Assert.NotEmpty(nav.FindAll(".nav-add-menu [role=menuitem]"));     // the list is still open
+    }
+
     /// <summary>
     /// #wi255 #n982: presses ArrowDown on one element of a fake page under wwwroot/js/app.js (node, Js/keys-harness.js) and answers the keys the settings page's menu list got and
     /// the keys re-sent to the board's wrapper (BoardPage.KeyDown, which moves the selected item). The scenarios are the harness's.

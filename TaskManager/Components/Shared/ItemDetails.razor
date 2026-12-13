@@ -8,32 +8,26 @@
 @inject UiService Popups
 @* A work item's Details (#wi252, #wi265 1.1): its fields with the editors, then a Summary of what hangs on it (notes, bugs, a sparkline of its feed per day, dependencies). One
    component for the item page's Details section and for the examine panel beside the board, so the fields are edited from either; every edit is one write in the item's board writer.
-   Hide names the fields the view beside it already shows (BoardModel.ArrangedFields; #wi215): they are left out. *@
+   Both show every field, even one the view beside the panel already shows by its columns, rows, colour or a filter (#wi277). *@
 <div class="head kvs item-details">
-    @if (Show("feature"))
-    {
-        <div class="kv" data-line="feature"><label>feature</label>
-            <Dropdown @key="featureKey" Label="feature" Class="mini" Placeholder="no feature" Options="featureChoices" Value="@(shown.Features.FirstOrDefault()?.Path ?? "")" ValueChanged="SetFeature" />
-        </div>
-    }
-    @if (Show("contributor"))
-    {
-        <div class="kv contributors" data-line="who"><label>contributors</label>
-            @* saved persons only: the item's agent is not a contributor (#wi217) *@
-            @foreach (string p in shown.Contributors)
-            {
-                <span class="chip x" data-hint="Remove" @onclick="() => SetContributors([.. shown.Contributors.Where(x => x != p)])">@p</span>
-            }
-            @* known people, or any name typed in the filter *@
-            <PickerMenu TItem="string" Label="Add a contributor" ButtonClass="box dd mini" Boxed Placeholder="Type a name…" Items="PeopleChoices" Text="p => [p]"
-                        OnPick="p => SetContributors([.. shown.Contributors.Append(p)])" OnTyped="p => SetContributors([.. shown.Contributors.Append(p)])"><ItemTemplate Context="p">@p</ItemTemplate></PickerMenu>
-        </div>
-    }
-    @if (Show("status")) { <div class="kv status-field" data-line="status"><label>status</label><Pill Kind="status" Value="@shown.Status" ReadOnly="shown.Archived" ValueChanged="SetStatus" /></div> }
-    @if (Show("priority")) { <div class="kv" data-line="priority"><label>priority</label><Pill Kind="priority" Value="@shown.Priority" ValueChanged="SetPriority" /></div> }
-    @if (Show("label")) { <div class="kv" data-line="label"><label>label</label><Pill Kind="label" Value="@(shown.Label ?? "")" ValueChanged="SetLabel" /></div> }
-    @* start and due as one range; left out only when the view shows both *@
-    @if (Show("started") || Show("due")) { <div class="kv" data-line="dates"><label>dates</label><DateRange Start="shown.Started" End="shown.Due" Changed="SetDates" /></div> }
+    <div class="kv" data-line="feature"><label>feature</label>
+        <Dropdown @key="featureKey" Label="feature" Class="mini" Placeholder="no feature" Options="featureChoices" Value="@(shown.Features.FirstOrDefault()?.Path ?? "")" ValueChanged="SetFeature" />
+    </div>
+    <div class="kv contributors" data-line="who"><label>contributors</label>
+        @* saved persons only: the item's agent is not a contributor (#wi217) *@
+        @foreach (string p in shown.Contributors)
+        {
+            <span class="chip x" data-hint="Remove" @onclick="() => SetContributors([.. shown.Contributors.Where(x => x != p)])">@p</span>
+        }
+        @* known people, or any name typed in the filter *@
+        <PickerMenu TItem="string" Label="Add a contributor" ButtonClass="box dd mini" Boxed Placeholder="Type a name…" Items="PeopleChoices" Text="p => [p]"
+                    OnPick="p => SetContributors([.. shown.Contributors.Append(p)])" OnTyped="p => SetContributors([.. shown.Contributors.Append(p)])"><ItemTemplate Context="p">@p</ItemTemplate></PickerMenu>
+    </div>
+    <div class="kv status-field" data-line="status"><label>status</label><Pill Kind="status" Value="@shown.Status" ReadOnly="shown.Archived" ValueChanged="SetStatus" /></div>
+    <div class="kv" data-line="priority"><label>priority</label><Pill Kind="priority" Value="@shown.Priority" ValueChanged="SetPriority" /></div>
+    <div class="kv" data-line="label"><label>label</label><Pill Kind="label" Value="@(shown.Label ?? "")" ValueChanged="SetLabel" /></div>
+    @* start and due as one range *@
+    <div class="kv" data-line="dates"><label>dates</label><DateRange Start="shown.Started" End="shown.Due" Changed="SetDates" /></div>
     <div class="kv moved-field" data-line="since"><label>in @shown.Status since</label><span class="chip">@Ui.Day(shown.Moved ?? DateOnly.FromDateTime(shown.Created))</span></div>
     <div class="kv" data-line="updated"><label>updated</label><span class="chip">@Ui.Day(DateOnly.FromDateTime(shown.Modified))</span></div>
     @* the newest commit that touched the item's folder, or "uncommitted" while its files are changed or new *@
@@ -58,8 +52,6 @@
     [Parameter, EditorRequired] public WorkItem Item { get; set; } = default!;
     /// <summary>The item's repository: its board writer takes the edits, its caches answer the reads.</summary>
     [Parameter, EditorRequired] public string Root { get; set; } = default!;
-    /// <summary>Fields left out (the view beside the panel already shows them): feature, status, priority, label, contributor, started, due.</summary>
-    [Parameter] public IReadOnlySet<string>? Hide { get; set; }
 
     private WorkItem shown = default!;   // the item as drawn: an edit's expected value goes in ahead of its write (the write's echo brings the read one)
     private WorkItem? read;              // the Item parameter the pool read was for
@@ -72,8 +64,6 @@
     private (IReadOnlyList<string> Names, IReadOnlyDictionary<string, string> Canonical) people = ([], new Dictionary<string, string>());
     private bool disposed;
     private long reads;
-
-    private bool Show(string field) => Hide is null || !Hide.Contains(field);
 
     private RenderFragment Line(string key, string value, string? label = null) =>
         @<div class="ex-line" data-line="@key"><span>@(label ?? key)</span><b>@value</b></div>;

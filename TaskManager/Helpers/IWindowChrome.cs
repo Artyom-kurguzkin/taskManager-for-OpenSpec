@@ -71,7 +71,7 @@ public sealed class ButtonPress
 }
 
 /// <summary>
-/// #wi255 1.20: the window behind the app's own title bar (MainLayout's <c>header.win-bar</c>). The desktop host's <see cref="WindowFrame"/> implements it on the native window;
+/// #wi255 1.20: the window behind the app's own window buttons (MainLayout's <c>.win-buttons</c>; #wi266: no title bar, a grip moves it). The desktop host's <see cref="WindowFrame"/> implements it on the native window;
 /// tests use a fake. Absent (no desktop window), the bar draws no window buttons.
 /// </summary>
 public interface IWindowChrome

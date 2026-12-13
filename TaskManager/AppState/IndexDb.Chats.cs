@@ -10,7 +10,7 @@ namespace TaskManager.AppState;
 /// <summary>
 /// #wi263: the chat index, in the same database as the board (schema v5). One table of chat turns (<c>chat_turns</c>: prompt, reply, event and tool lines of the chat files, a tool's output cut to
 /// <see cref="ToolTextLimit"/> characters with a hash of the whole) with an FTS5 index on its text, and <c>chats</c>, its stamp: how far each file was read (size, mtime, offset) plus the list's summary, so the
-/// chats list opens no file. Filled by the board writer's IndexChats (<see cref="IndexChats"/>, under the writer's connection) when a turn ends here, the sync brings a file, the prune moves one, or a reconcile
+/// chats list opens no file. Filled by the board writer's IndexChats (<see cref="IndexChats"/>, under the writer's connection) when a turn ends here, the prune moves a file, or a reconcile
 /// lists the folder. Read on the pool's read-only connections (<see cref="Chats"/>, <see cref="SearchChats"/>, <see cref="ChatTurns"/>). The files stay the truth.
 /// </summary>
 internal sealed partial class IndexDb

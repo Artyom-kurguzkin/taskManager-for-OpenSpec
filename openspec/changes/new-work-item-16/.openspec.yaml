@@ -2,9 +2,9 @@ skip_specs: true
 x-rtm:
   id: 92
   title: web calendar integration
-  status: Planning
+  status: Backlog
   features: [organise-work-items]
   label: feature
   started: 2026-11-16
   due: 2026-11-23
-  moved: 2026-12-04
+  moved: 2026-12-08

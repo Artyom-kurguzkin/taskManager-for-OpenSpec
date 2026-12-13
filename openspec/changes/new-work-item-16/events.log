@@ -7,3 +7,5 @@
 2026-11-20T09:11:19 | Artyom-kurguzkin | status | Research -> Planned
 2026-12-04T10:35:28+10:30 | Artyom-kurguzkin | status | {"id":"7849bd-9232f8edab","c":"2026-12-04T00:05:28.082Z/0000/7849bd","t":"wi:92","f":{"status":"In Progress","moved":"2026-12-04"},"say":"Planning -> In Progress","v":1}
 2026-12-04T14:39:33+10:30 | Artyom-kurguzkin | status | {"id":"7849bd-c126db8914","c":"2026-12-04T04:09:33.344Z/0000/7849bd","t":"wi:92","f":{"status":"Planning","moved":"2026-12-04"},"say":"In Progress -> Planning","v":1}
+2026-12-08T12:13:09+10:30 | Artyom-kurguzkin | status | {"id":"7849bd-bb150728e4","c":"2026-12-08T01:43:09.827Z/0000/7849bd","t":"wi:92","f":{"status":"Research","moved":"2026-12-08"},"say":"Planning -> Research","v":1}
+2026-12-08T12:13:14+10:30 | Artyom-kurguzkin | status | {"id":"7849bd-584cf3cdc9","c":"2026-12-08T01:43:14.661Z/0000/7849bd","t":"wi:92","f":{"status":"Backlog","moved":"2026-12-08"},"say":"Research -> Backlog","v":1}

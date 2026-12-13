@@ -24,6 +24,8 @@ public sealed class Pane
     public string? OptionsRepo { get; internal set; }
     /// <summary>The width the user dragged it to, in px (its share of the panes' row); null: an equal share.</summary>
     public double? Width { get; internal set; }
+    /// <summary>#wi264: the pane's own zoom in percent (Ctrl +/- over it; <see cref="ZoomLevels"/>), 50 to 200; null: 100%.</summary>
+    public int? Zoom { get; internal set; }
     /// <summary>#wi259 n1007: the addresses the pane showed before, the last one last; its own way back (the window's one history cannot hold several panes').</summary>
     internal List<string> Trail { get; } = [];
 }
@@ -54,13 +56,22 @@ public sealed class Panes
     /// <summary>Something changed: the panes, which one is active, or an address.</summary>
     public event Action? Changed;
 
-    /// <summary>Adds a pane to the right of the active one, showing the same page, and makes it active; it copies the active pane's board options (#wi267).</summary>
+    /// <summary>Adds a pane to the right of the active one, showing the same page, and makes it active; it copies the active pane's board options (#wi267) and zoom (#wi264).</summary>
     public Pane Split()
     {
-        (BoardOptions? options, string? repo) = (Active.Options, Active.OptionsRepo);
+        (BoardOptions? options, string? repo, int? zoom) = (Active.Options, Active.OptionsRepo, Active.Zoom);
         Pane added = Open(Active.Path);
-        (added.Options, added.OptionsRepo) = (options, repo);   // the same page: the same options
+        (added.Options, added.OptionsRepo, added.Zoom) = (options, repo, zoom);   // the same page: the same options, at the same size
         return added;
+    }
+
+    /// <summary>#wi264: the pane's zoom (percent, kept inside 50–200%; 100 or null: none); the layout saves it.</summary>
+    public void SetZoom(Pane pane, int? zoom)
+    {
+        zoom = ZoomLevels.Clamp(zoom);
+        if (pane.Zoom == zoom || !all.Contains(pane)) return;
+        pane.Zoom = zoom;
+        Changed?.Invoke();
     }
 
     /// <summary>The address a new browser view opens on: the board (#wi259 n1007: never the tracked pane's work item).</summary>
@@ -85,8 +96,8 @@ public sealed class Panes
     /// <summary>#wi267: the pane's options as they are now (a write by the page or the side menu); the other panes keep theirs. Silent: whoever writes saves the layout with it (<see cref="Layout"/>).</summary>
     public void SetOptions(Pane pane, string repo, BoardOptions options) => (pane.Options, pane.OptionsRepo) = (options, SettingsStore.Key(repo));
 
-    /// <summary>The panes as they are saved: kind, width and board options of each, left to right.</summary>
-    public List<SavedPane> Layout() => [.. all.Select(p => new SavedPane(p.Kind, p.Width is > 0 ? p.Width : null, p.Options, p.OptionsRepo))];
+    /// <summary>The panes as they are saved: kind, width, board options and zoom of each, left to right.</summary>
+    public List<SavedPane> Layout() => [.. all.Select(p => new SavedPane(p.Kind, p.Width is > 0 ? p.Width : null, p.Options, p.OptionsRepo, p.Zoom))];
 
     /// <summary>A NEW pane right of the active (tracked) one, on <paramref name="path"/>, made active. The other panes keep their widths; the new one takes half of the tracked pane's (a window of equal shares stays equal).</summary>
     public Pane Open(string path)
@@ -152,10 +163,10 @@ public sealed class Panes
         string start = Active.IsChat ? "" : Active.Path;
         List<Pane> panes = [];
         Pane? first = null;
-        foreach ((string kind, double? width, BoardOptions? options, string? optionsRepo) in layout)
+        foreach ((string kind, double? width, BoardOptions? options, string? optionsRepo, int? zoom) in layout)
         {
             bool chat = kind == ChatKind;
-            Pane pane = new(nextId++, chat ? ChatPath : first is null ? start : BrowserHome) { Width = width, Options = chat ? null : options, OptionsRepo = chat ? null : optionsRepo };
+            Pane pane = new(nextId++, chat ? ChatPath : first is null ? start : BrowserHome) { Width = width, Options = chat ? null : options, OptionsRepo = chat ? null : optionsRepo, Zoom = ZoomLevels.Clamp(zoom) };
             if (!chat && first is null) { first = pane; pane.Trail.AddRange(Active.Trail); }   // it takes the active pane's address, and its way back
             panes.Add(pane);
         }

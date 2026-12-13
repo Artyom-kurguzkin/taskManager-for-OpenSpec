@@ -5,36 +5,36 @@
 @using Themes = TaskManager.Helpers.Themes   @* Radzen has a Theme and a Themes too *@
 
 @* One error boundary over everything the layout draws: a failing component is logged and replaced by a message with a Reload link, never a blank window. *@
-@* #wi255 1.18: the window bar. No tooltips in the app: a control's data-hint shows in its hint slot while hovered or focused (app.js, one delegated listener); Blazor never draws into the slot.
-   #wi255 1.20: it is the window's own title bar (the native caption is gone, WindowFrame): icon and title, the hint, minimise / maximise-restore / close. app.js turns a press on the bar
-   into a native drag (snap included), two presses into maximise/restore, and a press on a .win-edge into a resize from the top; the side and bottom borders stay native. *@
-<header class="win-bar" style="--cap: @BarTheme.Frame.Caption; --cap-ink: @BarTheme.Frame.Text">
-    @if (Window is { } window)
+@* #wi266: no window bar; the app starts at the top of the window. The window's own buttons (#wi255 1.20: the native caption is gone, WindowFrame) float in the top-right corner, drawn
+   only while hovered (app.js: the window's input sink reports the pointer over them, .lit; the grip's own :hover), with a grip left of them: a press on it is a native drag
+   (snap included), two presses maximise or restore. The page keeps that corner free (app.css, --win-corner-w). Not maximised, the .win-edge strips at the top resize the window.
+   No tooltips in the app (#wi255 1.18): a control's data-hint shows in the hints footer while hovered or focused (app.js, one delegated listener; Blazor never draws into it),
+   unless the user turned "Show hints" off. *@
+@if (Window is not null)
+{
+    @if (!maximized)
     {
-        @if (!maximized)
-        {
-            <div class="win-edge" data-edge="top-left"></div><div class="win-edge" data-edge="top"></div><div class="win-edge" data-edge="top-right"></div>
-        }
-        <img class="win-icon" src="@(BarTheme.DarkCaption ? "icon-dark.svg" : "icon.svg")" alt="" />
-        <span class="win-title">@window.Title</span>
+        <div class="win-edge" data-edge="top-left"></div><div class="win-edge" data-edge="top"></div><div class="win-edge" data-edge="top-right"></div>
     }
-    <span class="win-hint"></span>
-    @if (Window is not null)
-    {
-        <div class="win-buttons">
-            <button type="button" class="win-btn win-min" data-hint="Minimise" aria-label="Minimise" tabindex="-1" @onclick="() => Window.Minimize()">&#xE921;</button>
-            <button type="button" class="win-btn win-max" data-hint="@(maximized ? "Restore" : "Maximise")" aria-label="@(maximized ? "Restore" : "Maximise")" tabindex="-1" @onclick="ToggleMaximize">@(maximized ? "\uE923" : "\uE922")</button>
-            <button type="button" class="win-btn win-close" data-hint="Close" aria-label="Close" tabindex="-1" @onclick="() => Window.Close()">&#xE8BB;</button>
-        </div>
-    }
-</header>
+    <div class="win-buttons" style="--cap: @BarTheme.Frame.Caption; --cap-ink: @BarTheme.Frame.Text">
+        <div class="win-grip" data-hint="Drag to move the window; double-click to maximise or restore" aria-hidden="true">&#x22EE;&#x22EE;</div>
+        <button type="button" class="win-btn win-min" data-hint="Minimise" aria-label="Minimise" tabindex="-1" @onclick="() => Window.Minimize()">&#xE921;</button>
+        <button type="button" class="win-btn win-max" data-hint="@(maximized ? "Restore" : "Maximise")" aria-label="@(maximized ? "Restore" : "Maximise")" tabindex="-1" @onclick="ToggleMaximize">@(maximized ? "\uE923" : "\uE922")</button>
+        <button type="button" class="win-btn win-close" data-hint="Close" aria-label="Close" tabindex="-1" @onclick="() => Window.Close()">&#xE8BB;</button>
+    </div>
+}
+@if (Settings.Current.ShowHints)
+{
+    @* data-idle: what the footer says while no control is hovered (app.css :empty); once, on the first start without the window bar, where the window buttons went *@
+    <footer class="hint-bar" data-idle="@(sayWhereButtonsAre ? "Window buttons: top-right corner" : null)"></footer>
+}
 <AppErrorBoundary>
 <DebugThrow Uri="@Nav.Uri" />
 @* nav items are buttons, not links: WebView2 shows a "localhost/…" bubble when hovering links *@
 @if (Detached)
 {
     @* a separate window on one work item: the page alone, no side menu, no list *@
-    <main>@Body</main>
+    <main style="@ZoomStyle(Panes.Active)">@Body</main>
 }
 else
 {
@@ -43,7 +43,7 @@ else
 <div class="splitter" data-split="menu" role="separator" aria-orientation="vertical" aria-label="Menu width" tabindex="0" data-hint="Drag to resize the menu; double-click to reset"></div>
 @if (Panes.All.Count == 1)
 {
-    <main>@Body</main>
+    <main style="@ZoomStyle(Panes.All[0])">@Body</main>   @* #wi264: the one pane's zoom (Ctrl +/- over it) *@
 }
 else
 {
@@ -63,7 +63,7 @@ else
         }
         @foreach (Pane pane in shown)
         {
-            <section @key="pane" class="pane @(pane == Panes.Active ? "active" : "")" data-pane="@Panes.Number(pane)" data-kind="@pane.Kind" tabindex="-1" @onpointerdown="() => Panes.Activate(pane)" @onfocusin="() => Panes.Activate(pane)">
+            <section @key="pane" class="pane @(pane == Panes.Active ? "active" : "")" data-pane="@Panes.Number(pane)" data-kind="@pane.Kind" style="@ZoomStyle(pane)" tabindex="-1" @onpointerdown="() => Panes.Activate(pane)" @onfocusin="() => Panes.Activate(pane)">
                 @if (pane == Panes.Active) { <span class="pane-dot" data-hint="The side menu tracks this pane" aria-hidden="true"></span> }   @* #wi255 1.2: the yellow dot *@
                 <PaneHost Pane="pane" />
             </section>
@@ -113,17 +113,20 @@ else
 
     private bool maximized;
 
+    /// <summary>#wi266: this start is the first without the window bar: the footer says where the window buttons went (kept for the session, saved as said at once).</summary>
+    private bool sayWhereButtonsAre;
+
     private void ToggleMaximize()
     {
         Window?.ToggleMaximize();
         maximized = Window?.Maximized ?? false;
     }
 
-    /// <summary>app.js: a press with the left button on the bar, not on a window button or an edge: the window moves with the pointer.</summary>
+    /// <summary>app.js: a press with the left button on the grip left of the window buttons (#wi266): the window moves with the pointer.</summary>
     [JSInvokable]
     public Task WindowDrag() => InvokeAsync(() => Window?.Drag());
 
-    /// <summary>app.js: a press on one of the bar's top edges (top-left, top, top-right): the window resizes from there.</summary>
+    /// <summary>app.js: a press on one of the window's top edges (top-left, top, top-right): the window resizes from there.</summary>
     [JSInvokable]
     public Task WindowResize(string edge) => InvokeAsync(() =>
     {
@@ -131,7 +134,7 @@ else
         if (pulled is { } e) Window?.Resize(e);
     });
 
-    /// <summary>app.js: two presses on the bar within the double-click time: maximise or restore, as a native title bar does.</summary>
+    /// <summary>app.js: two presses on the grip within the double-click time: maximise or restore, as a native title bar does.</summary>
     [JSInvokable]
     public Task WindowDoubleClicked() => InvokeAsync(() => { ToggleMaximize(); StateHasChanged(); });
 
@@ -148,7 +151,7 @@ else
     private WindowButtons? placed;
 
     /// <summary>
-    /// #wi255 1.21: app.js measured the bar's minimise, maximise and close buttons (CSS px, [left, top, width, height]) at the page's devicePixelRatio, on layout and resize. The window
+    /// #wi255 1.21: app.js measured the corner's minimise, maximise and close buttons (CSS px, [left, top, width, height]) at the page's devicePixelRatio, on layout and resize. The window
     /// answers the system's hit test over them (HTMAXBUTTON brings the Windows 11 snap layouts), so the system, not the page, gets the mouse there.
     /// </summary>
     [JSInvokable]
@@ -207,6 +210,11 @@ else
             if (Panes.Active.Path != CurrentPath) Nav.NavigateTo(Panes.Active.Path, replace: true);
         }
         Settings.Changed += OnSettings;
+        if (!Detached && Window is not null && !Settings.Current.WindowButtonsShown)
+        {
+            sayWhereButtonsAre = true;
+            Settings.Update(s => s with { WindowButtonsShown = true });
+        }
     }
 
     /// <summary>The window's address follows the active pane: a navigation through Nav lands in it.</summary>
@@ -286,6 +294,34 @@ else
         return style;
     }
 
+    /// <summary>#wi264: a pane's CSS zoom (its content scales and reflows; its place in the row stays), none at 100%.</summary>
+    private static string? ZoomStyle(Pane pane) => pane.Zoom is int z ? $"zoom:{ZoomLevels.Css(z)};--zoom:{ZoomLevels.Css(z)}" : null;   // --zoom: viewport heights inside divide by it (.col)
+
+    /// <summary>
+    /// #wi264: Ctrl +/- (<paramref name="direction"/> 1, -1) or Ctrl+0 (0) over a region of the window (app.js): "pane-N" (the pane at place N), "menu" (the side menu) or "right" (the
+    /// right menu); null or a pane that is gone: the tracked pane. The level steps (<see cref="ZoomLevels.Step"/>), is saved (a pane's with the layout, a menu's per computer) and named in a toast.
+    /// </summary>
+    [JSInvokable]
+    public Task Zoom(string? target, int direction) => InvokeAsync(async () =>
+    {
+        if (target is "menu" or "right")
+        {
+            bool right = target == "right";
+            int? menu = Settings.MenuZoom, side = Settings.RightMenuZoom;
+            int? level = ZoomLevels.Step(right ? side : menu, direction);
+            if (right) side = level; else menu = level;
+            if (!Detached) Settings.SaveMenuZooms(menu, side);
+            Popups.ToastReplacing(right ? "Right menu:" : "Side menu:", $"{(right ? "Right menu" : "Side menu")}: {level ?? 100}%");
+            await Js.InvokeVoidAsync("rtm.setZooms", menu, side);
+            return;
+        }
+        Pane pane = target is not null && target.StartsWith("pane-") && int.TryParse(target[5..], out int n) && n >= 1 && n <= Panes.All.Count ? Panes.All[n - 1] : Panes.Active;
+        Panes.SetZoom(pane, ZoomLevels.Step(pane.Zoom, direction));   // the layout is saved and drawn again (OnPanes)
+        string name = $"Pane {Panes.Number(pane)}:";
+        Popups.ToastReplacing(name, $"{name} {pane.Zoom ?? 100}%");
+        StateHasChanged();
+    });
+
     /// <summary>The window's panes as the user settings keep them (#wi255 1.2): kinds, order and widths.</summary>
     private void SaveLayout() => Settings.SavePaneLayout(Panes.Layout());
 
@@ -324,8 +360,9 @@ else
         if (Workspace.TakeGuideNotice() is string notice) Popups.Toast(notice, ToastKind.Info);   // an agent guide written while the app started
         self = DotNetObjectReference.Create(this);
         await Js.InvokeVoidAsync("rtm.setPanelWidths", Settings.MenuWidth, Settings.RightPanelWidth);   // the widths the user dragged to, before the fit count measures the menu
+        await Js.InvokeVoidAsync("rtm.setZooms", Settings.MenuZoom, Settings.RightMenuZoom);   // #wi264: the menus' zoom levels, as saved
         systemDark = await Js.InvokeAsync<bool>("rtm.watchDark", self);   // current OS setting + notify on change
-        if (Window is not null) { maximized = Window.Maximized; Window.ButtonLit += OnButtonLit; await Js.InvokeVoidAsync("rtm.watchWindowBar", self); }   // #wi255 1.20: drag, double-click and top edges of the title bar
+        if (Window is not null) { maximized = Window.Maximized; Window.ButtonLit += OnButtonLit; await Js.InvokeVoidAsync("rtm.watchWindowBar", self); }   // #wi255 1.20, #wi266: the grip's drag and double-click, the top edges, the buttons' rectangles
         await Js.InvokeVoidAsync("rtm.watchPanes", self);   // Alt+\, Ctrl+W, Alt+Win+\
         bool narrow = await Js.InvokeAsync<bool>("rtm.watchNarrow", self);
         if (narrow != narrowWindow) { narrowWindow = narrow; Popups.SetNarrowWindow(narrow); }
@@ -380,7 +417,7 @@ else
         await Js.InvokeVoidAsync("rtm.setHints", Settings.Current.Hints);
         await Js.InvokeVoidAsync("rtm.setShortcuts", Shortcuts.Map(Settings.Current));   // #wi257 1.3: the keys the script matches
         (Services.GetService(typeof(WindowFrame)) as WindowFrame)?.Apply(theme);   // desktop host only
-        StateHasChanged();   // the title bar takes the theme's caption colours
+        StateHasChanged();   // the window buttons take the theme's caption colours
     }
 
     public void Dispose()

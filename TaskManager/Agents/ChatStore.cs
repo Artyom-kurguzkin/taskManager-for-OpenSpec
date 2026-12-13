@@ -6,6 +6,7 @@ using Microsoft.Extensions.Logging;
 using OpenSpecStore;
 using TaskManager.Agents.Acp;
 using TaskManager.AppState;
+using TaskManager.BackgroundJobs;
 using TaskManager.Helpers;
 using WorkItems;
 
@@ -28,8 +29,8 @@ public sealed record StoredChat(ChatSummary Summary, IReadOnlyList<StoredLine> L
 
 /// <summary>
 /// The chats of this computer (#wi247 C5, plan 2.5): one append-only <c>chats/&lt;chatId&gt;.jsonl</c> per chat under the app's data folder (never the repository), one object per line of the kinds
-/// <c>chat prompt reply tool event perm note end</c>. Every value is redacted (<see cref="ChatRedactor"/>) before it is written. A chat is written only by the computer that ran it; the sync
-/// (<see cref="BackgroundJobs.BoardSyncService"/>) carries the files whole and another computer lists and loads them read-only. A store call never throws: a file that cannot be written is logged.
+/// <c>chat prompt reply tool event perm note end</c>. Every value is redacted (<see cref="ChatRedactor"/>) before it is written. A chat is written only by the computer that ran it and never leaves it: the sync does not carry chats
+/// (a file another computer's older version sent here is still listed and loaded read-only). A store call never throws: a file that cannot be written is logged.
 /// </summary>
 public sealed class ChatStore
 {
@@ -46,7 +47,7 @@ public sealed class ChatStore
     public const int ToolOutputLimit = 2048;
     /// <summary>A chat file that has reached this size stops recording tool output (one line says so).</summary>
     public const long FileCap = 5L * 1024 * 1024;
-    /// <summary>Chats older than this move to the sync's trash: the chat settings' retention in days (#wi247 C7), 90 by default.</summary>
+    /// <summary>Chats older than this move to the chats' trash (<see cref="Prune"/>): the chat settings' retention in days (#wi247 C7), 90 by default.</summary>
     public TimeSpan Retention { get; set; } = TimeSpan.FromDays(ChatSettings.DefaultRetentionDays);
 
     /// <summary>The stop reason as the ACP schema spells it: what an <c>end</c> line holds. A plain mapping, so a renamed enum member cannot change what is written.</summary>
@@ -186,14 +187,16 @@ public sealed class ChatStore
     // ── pruning ──
 
     /// <summary>
-    /// Moves the chats older than <see cref="Retention"/> (by the time in their id) into the trash of the chats' sync (its state folder's <c>trash/&lt;stamp&gt;</c>, which the sync empties after 30 days),
-    /// except one whose events or notes touch an item that is not archived. The sync then removes them from the storage as it removes any file deleted here. Answers how many moved.
+    /// Moves the chats older than <see cref="Retention"/> (by the time in their id) into the chats' trash (<see cref="BoardStorageSettings.ChatsStateFolder"/>'s <c>trash/&lt;stamp&gt;</c>),
+    /// except one whose events or notes touch an item that is not archived. It also deletes the trash's folders that are older than <see cref="BoardSyncService.TrashDays"/> days (by the stamp in their name;
+    /// a folder whose name is not a stamp stays): the chats are not synced, so nothing else empties that trash. Answers how many chats moved.
     /// </summary>
     public int Prune(string root)
     {
         string folder = Folder(root);
         if (!Directory.Exists(folder)) return 0;
         DateTime now = Now();
+        EmptyTrash(Path.Combine(settings.ChatsStateFolder(root), "trash"), now);
         string trash = Path.Combine(settings.ChatsStateFolder(root), "trash", now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture));
         int moved = 0;
         List<string> ids = [];
@@ -212,6 +215,22 @@ public sealed class ChatStore
         }
         if (ids.Count > 0) Index(root, removed: ids);
         return moved;
+    }
+
+    private static void EmptyTrash(string trash, DateTime now)
+    {
+        if (!Directory.Exists(trash)) return;
+        DateTime limit = now.AddDays(-BoardSyncService.TrashDays);
+        try
+        {
+            foreach (string dir in Directory.EnumerateDirectories(trash))
+            {
+                if (!DateTime.TryParseExact(Path.GetFileName(dir), "yyyyMMdd-HHmmss", CultureInfo.InvariantCulture, DateTimeStyles.None, out DateTime made) || made >= limit) continue;
+                try { Directory.Delete(dir, recursive: true); }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Log.LogWarning(e, "The chats' trash folder {Folder} could not be deleted", dir); }
+            }
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Log.LogWarning(e, "The chats' trash {Trash} could not be listed", trash); }
     }
 
     /// <summary>#wi263: the chat index follows the files: a chat written here or moved to the trash is handed to the project's board writer (<see cref="BoardWriter.IndexChats"/>). Never throws.</summary>

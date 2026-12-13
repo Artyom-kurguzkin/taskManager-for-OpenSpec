@@ -58,7 +58,7 @@ window.rtm = {
   // Returns how many 480px panes fit in the window beside the side menu (at least 1), and tells .NET (MainLayout.FitChanged) when that changes
   // (the window is resized, or the side menu opens or closes).
   watchFit(dotnet) {
-    const fit = () => Math.max(1, Math.floor((innerWidth - (document.querySelector("nav.side")?.offsetWidth ?? 0)) / 480));
+    const fit = () => Math.max(1, Math.floor((innerWidth - (document.querySelector("nav.side")?.getBoundingClientRect().width ?? 0)) / 480));
     let last = fit();
     const check = () => { const n = fit(); if (n !== last) { last = n; dotnet.invokeMethodAsync("FitChanged", n); } };
     const ro = new ResizeObserver(check);
@@ -71,18 +71,17 @@ window.rtm = {
   // The layout hands itself over once: the pane keys below call it (MainLayout.SplitPane / ClosePane / OpenWindow).
   watchPanes(dotnet) { _panes = dotnet; },
 
-  // #wi255 1.20: the window bar is the window's title bar (MainLayout header.win-bar; WindowFrame removed the native caption). A left press on it, off the window buttons,
+  // #wi255 1.20, #wi266: there is no window bar (WindowFrame removed the native caption). A left press on the grip left of the window buttons (.win-grip, MainLayout)
   // drags the window (MainLayout.WindowDrag: the native caption drag, so snap works); a second press within the double-click time and a few px maximises or restores
   // (WindowDoubleClicked); a press on a .win-edge resizes from the top (WindowResize). A resize of the page asks whether the window is maximised now (WindowResized),
-  // and the bar dims while the window has no focus, as a native caption does.
+  // and the buttons dim while the window has no focus, as a native caption does.
   watchWindowBar(dotnet) {
     let last = null;
     document.addEventListener("mousedown", (e) => {
       if (e.button !== 0) return;
-      const bar = e.target.closest?.(".win-bar");
-      if (!bar || e.target.closest(".win-btn")) return;
+      const edge = e.target.closest?.(".win-edge");
+      if (!edge && !e.target.closest?.(".win-grip")) return;
       e.preventDefault();
-      const edge = e.target.closest(".win-edge");
       if (edge) { last = null; dotnet.invokeMethodAsync("WindowResize", edge.dataset.edge); return; }
       const now = performance.now();
       if (last && now - last.at < 500 && Math.abs(e.screenX - last.x) < 4 && Math.abs(e.screenY - last.y) < 4) { last = null; dotnet.invokeMethodAsync("WindowDoubleClicked"); return; }
@@ -99,7 +98,7 @@ window.rtm = {
     // their rectangles: reported on layout and resize (MainLayout.WindowButtonsPlaced, which skips an unchanged report).
     let placed = "";
     const place = () => {
-      const buttons = [...document.querySelectorAll(".win-bar .win-btn")];
+      const buttons = [...document.querySelectorAll(".win-buttons .win-btn")];
       if (buttons.length !== 3) return;
       const boxes = buttons.map((b) => { const r = b.getBoundingClientRect(); return [r.left, r.top, r.width, r.height]; });
       const key = JSON.stringify([boxes, devicePixelRatio]);
@@ -108,38 +107,46 @@ window.rtm = {
       dotnet.invokeMethodAsync("WindowButtonsPlaced", boxes, devicePixelRatio);
     };
     addEventListener("resize", place);
-    const strip = document.querySelector(".win-bar .win-buttons");
+    const strip = document.querySelector(".win-buttons");
     if (strip) new ResizeObserver(place).observe(strip);
     place();
   },
 
   // #wi255 1.21: the window reports the pointer over one of its buttons ("min", "max", "close"; "" none), pressed or not: the page never sees the mouse there, so it lights
-  // the button (.hot, .down) and shows its hint in the bar's slot, as hovering it would.
+  // the button (.hot, .down) and shows its hint in the hints footer, as hovering it would. #wi266: and it shows the floating strip (.lit) while one is hovered (app.css
+  // hides it again a moment after the pointer leaves).
   windowButton(which, pressed) {
-    for (const b of document.querySelectorAll(".win-bar .win-btn")) {
+    document.querySelector(".win-buttons")?.classList.toggle("lit", which !== "");
+    for (const b of document.querySelectorAll(".win-buttons .win-btn")) {
       const on = which !== "" && b.classList.contains("win-" + which);
       b.classList.toggle("hot", on);
       b.classList.toggle("down", on && pressed);
     }
-    const slot = document.querySelector(".win-hint");
-    if (slot) slot.textContent = which === "" ? "" : document.querySelector(".win-bar .win-" + which)?.getAttribute("data-hint") ?? "";
+    const slot = document.querySelector("footer.hint-bar");
+    if (slot) slot.textContent = which === "" ? "" : document.querySelector(".win-buttons .win-" + which)?.getAttribute("data-hint") ?? "";
   },
 
   // The saved widths of the side menu and the right panel (px, or null = the default), put on at start (MainLayout) before the fit count measures the menu.
   setPanelWidths(menu, right) { _setWidth("menu", menu); _setWidth("right", right); },
+
+  // #wi264: the side menu's and the right menu's zoom levels (percent, null = 100%), put on at start and after Ctrl +/- over a menu (MainLayout.Zoom). A pane's zoom is its own style.
+  setZooms(menu, right) {
+    const root = document.documentElement;
+    for (const [name, z] of [["--zoom-menu", menu], ["--zoom-right", right]]) { if (z == null || z === 100) root.style.removeProperty(name); else root.style.setProperty(name, z / 100); }
+  },
 
   // Puts a menu under its activator (flipping above / left when it would leave the window).
   // position: fixed, so scrolling containers such as the board can't clip it.
   place(anchor, pop) {
     if (!anchor || !pop) return;
     const put = () => {
-      const r = anchor.getBoundingClientRect();
-      const w = pop.offsetWidth, h = pop.offsetHeight;
+      const r = anchor.getBoundingClientRect(), z = _zoomOf(pop);   // #wi264: a pop inside a zoomed pane: its left / top and sizes are in the pane's own px
+      const w = pop.offsetWidth * z, h = pop.offsetHeight * z;
       let x = r.left, y = r.bottom + 6;
       if (x + w > innerWidth - 8) x = Math.max(8, r.right - w);
       if (y + h > innerHeight - 8) y = Math.max(8, r.top - h - 6);
-      pop.style.left = `${x}px`;
-      pop.style.top = `${y}px`;
+      pop.style.left = `${x / z}px`;
+      pop.style.top = `${y / z}px`;
     };
     put();
     pop._placeObserver?.disconnect();   // one per element, however often it is placed
@@ -161,6 +168,7 @@ let _shortcuts = {
   "swap-pane-left": "Ctrl+Alt+Left", "swap-pane-right": "Ctrl+Alt+Right", "track-pane-left": "Ctrl+Shift+Left", "track-pane-right": "Ctrl+Shift+Right",
   "toggle-menu": "Ctrl+Shift+,", "toggle-right-menu": "Ctrl+Shift+.", "new-entry": "Ctrl+N", "next-tab": "Ctrl+Tab", "previous-tab": "Ctrl+Shift+Tab",
   "grow-panel": "Alt+]", "shrink-panel": "Alt+[", "hints": "F",
+  "zoom-in": "Ctrl+=", "zoom-out": "Ctrl+-", "zoom-reset": "Ctrl+0",
 };
 let _actions = {};   // chord -> action id
 rtm.setShortcuts(_shortcuts);
@@ -173,7 +181,7 @@ function _chord(e) {
   return (e.ctrlKey ? "Ctrl+" : "") + (e.altKey ? "Alt+" : "") + (e.shiftKey ? "Shift+" : "") + (e.metaKey ? "Win+" : "") + k;
 }
 /** The action the key is bound to, or undefined; none while the Settings page's shortcut button takes the key as a new chord (data-capture-key). */
-function _action(e) { return e.target?.closest?.("[data-capture-key]") ? undefined : _actions[_chord(e)]; }
+function _action(e) { if (e.target?.closest?.("[data-capture-key]")) return undefined; const c = _chord(e); return _actions[c] ?? _ZOOM_KEYS[c]; }
 addEventListener("keydown", (e) => {
   if (!_panes) return;
   const action = _action(e);
@@ -202,13 +210,47 @@ addEventListener("keydown", (e) => {
       return;
     }
     case "grow-panel": case "shrink-panel": e.preventDefault(); _resizeFocused(action === "grow-panel" ? 1 : -1); return;   // 32px on the panel holding the focus (see Splitters below)
+    case "zoom-in": case "zoom-out": case "zoom-reset": {
+      e.preventDefault();   // never the web view's own zoom, which scales the whole window
+      const target = _zoomTarget();
+      if (target !== undefined) _panes.invokeMethodAsync("Zoom", target, action === "zoom-in" ? 1 : action === "zoom-out" ? -1 : 0);
+      return;
+    }
   }
+  if (e.ctrlKey && !e.altKey && (/^(Equal|Minus|Digit0|NumpadAdd|NumpadSubtract|Numpad0)$/.test(e.code) || /^[=+\-0]$/.test(e.key))) e.preventDefault();   // #wi264: the web view's zoom keys stay blocked when the zoom actions are bound elsewhere
   if (e.key === "Enter" && !e.shiftKey && e.target?.matches?.("textarea.chat-input")) {
     e.preventDefault();   // Enter sends (ChatInput's handler still sees the key); Shift+Enter makes a newline
   } else if ((e.key === "Tab" || e.key === "ArrowUp" || e.key === "ArrowDown") && !e.shiftKey && e.target?.matches?.("textarea.chat-input[data-completing]")) {
     e.preventDefault();   // while the slash list is open these move in it and Tab completes (ChatInput)
   }
 }, true);
+
+// ── Zoom (#wi264): Ctrl +/- and Ctrl+0 zoom the region under the mouse, not the window: a pane, the side menu or the right menu (CSS zoom: the content scales and reflows).
+//    The script finds the region and MainLayout.Zoom steps, saves and shows the level. Ctrl++ (Shift+=) and the number pad's keys work as well as the chords set. ──
+const _ZOOM_KEYS = { "Ctrl+Shift+=": "zoom-in", "Ctrl+NumpadAdd": "zoom-in", "Ctrl+NumpadSubtract": "zoom-out", "Ctrl+Numpad0": "zoom-reset" };
+let _mouse = null;   // the pointer's last place in the window; null once it left
+addEventListener("pointermove", (e) => { _mouse = [e.clientX, e.clientY]; }, { capture: true, passive: true });
+document.addEventListener("pointerout", (e) => { if (!e.relatedTarget) _mouse = null; }, true);
+/** The region the zoom keys act on: "pane-N", "menu", "right"; null with the pointer outside the window (MainLayout: the tracked pane); undefined over no region (a splitter, the gaps). */
+function _zoomTarget() {
+  if (!_mouse) return null;
+  const el = document.elementFromPoint?.(_mouse[0], _mouse[1]);
+  if (!el) return null;
+  const nav = el.closest("nav.side");
+  if (nav) return nav.classList.contains("side-right") ? "right" : "menu";
+  const pane = el.closest("main.panes > section.pane");
+  if (pane) return "pane-" + pane.dataset.pane;
+  if (el.closest("main") && !el.closest("main.panes")) return "pane-1";   // one pane: the main area
+  return undefined;
+}
+/** #wi264: the CSS zoom an element is drawn at (its own and its ancestors'). getBoundingClientRect and clientX are in window px; offsetWidth, scrollLeft, a style's px are in the element's own, so window px / zoom. */
+function _zoomOf(el) {
+  if (!el || el.nodeType !== 1) return 1;
+  if (typeof el.currentCSSZoom === "number") return el.currentCSSZoom || 1;
+  let z = 1;
+  for (let e = el; e && e.nodeType === 1; e = e.parentElement) z *= parseFloat(getComputedStyle(e).zoom) || 1;
+  return z;
+}
 
 // ── Splitters (#wi239): one mechanism for every border between panels. The elements (data-split="menu" | "pane-1" | "pane-2" ... | "right") are drawn by MainLayout,
 //    and "chat-input" by the chat's ChatInput (#wi247 C7): a horizontal one (aria-orientation="horizontal") above the message box, which moves on the vertical axis
@@ -248,12 +290,13 @@ function _movePane(i, delta, from) {
 const _menuOpen = () => !!document.querySelector("nav.side.expanded") && !matchMedia("(max-width: 900px)").matches;   // the rail has one width, the top bar none
 const _rightOpen = () => !!document.querySelector("aside.right-panel");
 const _menuNow = () => _width.menu ?? _LIMITS.menu[2], _rightNow = () => _width.right ?? _LIMITS.right[2];
-const _inputNow = () => document.querySelector("textarea.chat-input")?.getBoundingClientRect().height || (_width["chat-input"] ?? _LIMITS["chat-input"][2]);
+const _chatBox = () => document.querySelector("textarea.chat-input");
+const _inputNow = () => (_chatBox()?.getBoundingClientRect().height ?? 0) / _zoomOf(_chatBox()) || (_width["chat-input"] ?? _LIMITS["chat-input"][2]);   // in the chat pane's own px (#wi264)
 /** Moves the border of "menu" | "right" | "pane-N" by delta px to the right (from the start widths of a drag, else from what is now). */
 function _moveSplit(kind, delta, start) {
-  if (kind === "menu") _setWidth("menu", (start?.menu ?? _menuNow()) + delta);
+  if (kind === "menu") _setWidth("menu", (start?.menu ?? _menuNow()) + delta / _zoomOf(document.querySelector("nav.side")));   // #wi264: --menu-w is in the (zoomed) menu's own px
   else if (kind === "right") _setWidth("right", (start?.right ?? _rightNow()) - delta);
-  else if (kind === "chat-input") _setWidth("chat-input", (start?.input ?? _inputNow()) - delta);   // delta is down: dragging up makes the box taller
+  else if (kind === "chat-input") _setWidth("chat-input", (start?.input ?? _inputNow()) - delta / _zoomOf(_chatBox()));   // delta is down: dragging up makes the box taller
   else _movePane(+kind.slice(5) - 1, delta, start?.panes);
   _syncSplitters();
 }
@@ -563,8 +606,8 @@ let _swallowClick = false;
 function _rect(el) { return el.getBoundingClientRect(); }
 /** Where layout put an element: its rect with the current (possibly mid-animation) transform taken back out. */
 function _base(el) {
-  const r = _rect(el), m = new DOMMatrixReadOnly(getComputedStyle(el).transform);
-  return { top: r.top - m.f, bottom: r.bottom - m.f, left: r.left - m.e, right: r.right - m.e };
+  const r = _rect(el), m = new DOMMatrixReadOnly(getComputedStyle(el).transform), z = _zoomOf(el);   // the transform is in the element's own px (#wi264)
+  return { top: r.top - m.f * z, bottom: r.bottom - m.f * z, left: r.left - m.e * z, right: r.right - m.e * z };
 }
 function _key(el) {
   const proj = el.closest("[data-proj]")?.dataset.proj ?? "";   // cards and columns repeat their keys across projects
@@ -627,7 +670,8 @@ document.addEventListener("pointermove", (e) => {
   if (!d || e.pointerId !== d.pointer) return;
   _autoscroll(d, e);
   // a list row slides up and down only: it is held anywhere along its width, so following the pointer sideways would carry it off the table
-  const dx = d.kind === "row" || d.kind === "group" ? 0 : e.clientX - d.x + d.scroller.scrollLeft - d.sx, dy = d.kind === "col" ? 0 : e.clientY - d.y + d.scroller.scrollTop - d.sy;
+  const z = _zoomOf(d.el);   // #wi264: the pointer moves in window px, the translate and the scroll are in the pane's own
+  const dx = d.kind === "row" || d.kind === "group" ? 0 : (e.clientX - d.x) / z + d.scroller.scrollLeft - d.sx, dy = d.kind === "col" ? 0 : (e.clientY - d.y) / z + d.scroller.scrollTop - d.sy;
   d.el.style.transform = `translate(${dx}px, ${dy}px)` + (d.kind === "card" ? " scale(1.02)" : "");
   if (d.kind === "swim") { _swimSpot(d, e); return; }
   if (d.kind === "group") { _groupSpot(d, e); return; }
@@ -645,7 +689,7 @@ function _startDrag(e) {
   const d = _drag = {
     ...p, box, scroller, sx: scroller.scrollLeft, sy: scroller.scrollTop, axis, spot: null, shifted: new Map(),
     els: picked.length > 1 ? picked : [p.el],   // a selected card carries the whole selection (BoardPage.StartCardDrag agrees)
-    size: (axis === "Y" ? r.height : r.width) + (parseFloat(getComputedStyle(box)[axis === "Y" ? "rowGap" : "columnGap"]) || 0),
+    size: (axis === "Y" ? r.height : r.width) / _zoomOf(p.el) + (parseFloat(getComputedStyle(box)[axis === "Y" ? "rowGap" : "columnGap"]) || 0),   // in the pane's own px, as the translates it feeds
   };
   d.i0 = _items(d, box).findIndex(c => p.el.compareDocumentPosition(c) & Node.DOCUMENT_POSITION_FOLLOWING);   // its place among the others
   if (d.i0 < 0) d.i0 = _items(d, box).length;
@@ -829,9 +873,9 @@ document.addEventListener("click", (e) => { if (_swallowClick) { e.stopPropagati
  */
 function _keyPane(t) {
   const none = !t || t === document.body || t === document.documentElement;
-  if (!none && (_typing(t) || t.closest?.(".pop, .menu-list, [role=menu], [role=listbox], [role=tablist], [data-roving], [data-split]"))) return null;
+  if (!none && (_typing(t) || t.closest?.(".pop, .menu-list, [role=menu], [role=listbox], [role=tablist], [data-roving], [data-split], [data-rm-split]"))) return null;
   const pane = none ? document.querySelector("main.panes > section.pane.active") ?? document.querySelector("main") : t.closest?.("main.panes > section.pane, main");
-  const wrap = pane?.querySelector(".board-wrap, .tbl-wrap");
+  const wrap = pane?.querySelector(".board-wrap, .tbl-wrap, .rm");   // the calendar's wrapper takes the keys too (#wi256 2.1)
   return wrap && (none || t === pane || wrap.contains(t)) ? wrap : null;
 }
 
@@ -843,7 +887,8 @@ addEventListener("keydown", (e) => {
   // BoardPage.KeyDown, on the view's wrapper, moves the selected cards / checked rows. The key is re-sent there when the view's pane has the focus (_keyPane),
   // and neither the page nor the grid may act on it as well.
   const wrap = _keyPane(e.target);
-  if (!wrap || !(wrap.closest("section.pane, main").querySelector(".lane > .card.selected, .proj-h.selected, .swim-h.selected") || _anyRowSelected())) return;
+  if (wrap?.matches(".rm") && e.key !== "ArrowUp" && e.key !== "ArrowDown") return;   // the calendar moves an item up and down; left and right scroll its timeline
+  if (!wrap || !(wrap.closest("section.pane, main").querySelector(".lane > .card.selected, .proj-h.selected, .swim-h.selected, .rm-row.selected, .rm-bar.selected") || _anyRowSelected())) return;
   e.preventDefault(); e.stopPropagation(); _armFlip();
   _follow = { key: e.key, until: performance.now() + 1200 };   // the moved selection is scrolled into view once the board has re-rendered (below)
   wrap.dispatchEvent(new KeyboardEvent("keydown", { key: e.key, bubbles: true }));
@@ -870,19 +915,19 @@ let _follow = null;   // { key, until }: an arrow move is waiting for its re-ren
  * Clear of the list's sticky header (the rows scroll under it) and of the selection bar over the bottom of the page. True when it scrolled.
  */
 function _reveal(key) {
-  const sel = [...document.querySelectorAll(".lane > .card.selected"), ..._selectedRows()];
+  const sel = [...document.querySelectorAll(".lane > .card.selected"), ..._selectedRows(), ...document.querySelectorAll(".rm-row.selected")];
   const el = key === "ArrowUp" || key === "ArrowLeft" ? sel[0] : sel[sel.length - 1];
-  const box = el?.closest(".board-wrap, .tbl-wrap");
+  const box = el?.closest(".board-wrap, .tbl-wrap, .rm-scroll");
   if (!box) return;
   const r = _base(el), b = box.getBoundingClientRect();   // where layout put it, not where its FLIP transform still shows it
   // what sticks to the top: the list's header cells (the thead itself scrolls away), the board's shared header row, or the column's own header
-  const stuck = el.matches("tr") ? box.querySelector("thead th") : box.querySelector(".head-row") ?? el.closest("section.col")?.querySelector(":scope > .menu-wrap");
+  const stuck = el.matches("tr") ? box.querySelector("thead th") : el.matches(".rm-row") ? box.querySelector(".rm-corner") : box.querySelector(".head-row") ?? el.closest("section.col")?.querySelector(":scope > .menu-wrap");
   const head = stuck && getComputedStyle(stuck).position === "sticky" ? stuck.getBoundingClientRect() : null;
   const bar = document.querySelector(".actionbar")?.getBoundingClientRect();
   const top = Math.max(b.top, head?.bottom ?? 0) + 8, bottom = Math.min(b.bottom, bar?.top ?? b.bottom) - 8;
-  const was = [box.scrollTop, box.scrollLeft];
-  if (r.top < top) box.scrollTop -= top - r.top; else if (r.bottom > bottom) box.scrollTop += r.bottom - bottom;
-  if (el.matches(".card")) { if (r.left < b.left) box.scrollLeft -= b.left - r.left; else if (r.right > b.right) box.scrollLeft += r.right - b.right; }   // a list row spans the whole table: only cards scroll sideways
+  const was = [box.scrollTop, box.scrollLeft], z = _zoomOf(box);   // rects in window px, the scroll in the pane's own (#wi264)
+  if (r.top < top) box.scrollTop -= (top - r.top) / z; else if (r.bottom > bottom) box.scrollTop += (r.bottom - bottom) / z;
+  if (el.matches(".card")) { if (r.left < b.left) box.scrollLeft -= (b.left - r.left) / z; else if (r.right > b.right) box.scrollLeft += (r.right - b.right) / z; }   // a list row spans the whole table: only cards scroll sideways
   return box.scrollTop !== was[0] || box.scrollLeft !== was[1];
 }
 
@@ -890,7 +935,7 @@ function _reveal(key) {
 // Style attributes are ignored: those are this script's own writes (reacting to them would loop forever).
 new MutationObserver((records) => {
   const board = records.some(r => !(r.type === "attributes" && r.attributeName === "style") &&
-    (r.target.nodeType === 1 ? r.target : r.target.parentElement)?.closest?.(".board, .tbl-wrap"));
+    (r.target.nodeType === 1 ? r.target : r.target.parentElement)?.closest?.(".board, .tbl-wrap, .rm-scroll"));
   if (!board) return;
   let scrolled = false;
   if (_follow) { if (performance.now() < _follow.until) scrolled = _reveal(_follow.key); else _follow = null; }   // before the FLIP below, which then animates the scroll too
@@ -901,7 +946,7 @@ new MutationObserver((records) => {
   for (const el of document.querySelectorAll(_FLIPPED)) {
     if (scrolled && el.matches("section.col")) continue;   // a scroll moves a column on screen; its cards slide on their own, and the column's slide would carry them twice
     const o = was.get(_key(el)); if (!o) continue;
-    const n = _rect(el), dx = o.left - n.left, dy = o.top - n.top;
+    const n = _rect(el), z = _zoomOf(el), dx = (o.left - n.left) / z, dy = (o.top - n.top) / z;   // the translate is in the element's own px (#wi264)
     if (Math.abs(dx) > .5 || Math.abs(dy) > .5) moves.push([el, dx, dy]);
   }
   for (const [el, dx, dy] of moves) { el.style.transition = "none"; el.style.transform = `translate(${dx}px, ${dy}px)`; }
@@ -1184,7 +1229,7 @@ rtm.watchOutline = function (pane) {
     if (!hs.length) return;
     const root = rtm.outlineRoot(pane);
     const top = root === document ? 0 : root.getBoundingClientRect().top;
-    const line = top + Math.max(60, (root === document ? innerHeight : root.clientHeight) * 0.2);
+    const line = top + Math.max(60, (root === document ? innerHeight : root.clientHeight * _zoomOf(root)) * 0.2);   // window px (#wi264)
     let cur = hs[0];
     for (const h of hs) { if (h.getBoundingClientRect().top <= line) cur = h; else break; }
     rtm.markOutline(cur.id);
@@ -1263,7 +1308,7 @@ document.addEventListener("pointerdown", (e) => {
   if (e.button !== 0 || e.shiftKey || e.ctrlKey || e.metaKey || e.altKey) return;   // a modified click is the bar's select click (#wi253)
   const bar = e.target.closest?.(".rm-bar[data-id]"), scroller = bar?.closest(".rm-scroll");
   if (!bar || !scroller?._rm) return;
-  _rmDrag = { bar, scroller, edge: e.target.closest(".rm-grip")?.dataset.edge ?? "move", x: e.clientX, pd: parseFloat(bar.closest(".rm-grid").dataset.pd) || 1,
+  _rmDrag = { bar, scroller, edge: e.target.closest(".rm-grip")?.dataset.edge ?? "move", x: e.clientX, pd: (parseFloat(bar.closest(".rm-grid").dataset.pd) || 1) * _zoomOf(bar),   // #wi264: a day in window px
     x0: +bar.dataset.x, d0: +bar.dataset.d, days: 0, moved: false, pointer: e.pointerId };
 });
 document.addEventListener("pointermove", (e) => {
@@ -1294,6 +1339,65 @@ addEventListener("keydown", (e) => {
   setTimeout(() => { _rmEatClick = false; }, 300);
   e.preventDefault();
   e.stopImmediatePropagation();
+}, true);
+// #wi256 1.1: the splitter on the items column's right edge (.rm-split in .rm-left): a drag widens the column live (--lw on .rm-grid) between 200px and 900px (and 120px less than the view),
+// and hands the width to .NET (ItemsResized) on release, which keeps it with the view options. A double click gives the default back; Left / Right move it 32px.
+let _rmSplit = null;   // { el, grid, scroller, x, w0, w, lo, hi, moved, pointer }
+function _rmWidth(d, w) {
+  d.w = Math.round(Math.min(d.hi, Math.max(d.lo, w)));
+  d.grid.style.setProperty("--lw", d.w + "px");
+  d.el.setAttribute("aria-valuenow", d.w);
+}
+function _rmSplitOf(el, x, pointer) {
+  const scroller = el.closest(".rm-scroll"), grid = scroller?.querySelector(".rm-grid");
+  if (!scroller?._rm || !grid) return null;
+  return { el, grid, scroller, x, w0: scroller.querySelector(".rm-left")?.offsetWidth ?? 340, lo: 200, hi: Math.max(200, Math.min(900, scroller.clientWidth - 120)), moved: false, pointer };
+}
+document.addEventListener("pointerdown", (e) => {
+  const el = e.button === 0 && e.target.closest?.(".rm-split");
+  const d = el && _rmSplitOf(el, e.clientX, e.pointerId);
+  if (!d) return;
+  e.preventDefault();
+  el.focus();
+  el.setPointerCapture?.(e.pointerId);
+  _rmSplit = d;
+  el.classList.add("dragging");
+  document.body.classList.add("is-splitting");
+});
+document.addEventListener("pointermove", (e) => {
+  const d = _rmSplit;
+  if (!d || e.pointerId !== d.pointer) return;
+  d.moved = true;
+  _rmWidth(d, d.w0 + e.clientX - d.x);
+});
+function _rmEndSplit(e) {
+  const d = _rmSplit;
+  if (!d || e.pointerId !== d.pointer) return;
+  _rmSplit = null;
+  d.el.classList.remove("dragging");
+  document.body.classList.remove("is-splitting");
+  if (!d.moved) return;
+  _rmEatClick = true;
+  setTimeout(() => { _rmEatClick = false; }, 300);
+  Promise.resolve(d.scroller._rm.invokeMethodAsync("ItemsResized", d.w)).catch(() => { });
+}
+document.addEventListener("pointerup", _rmEndSplit);
+document.addEventListener("pointercancel", _rmEndSplit);
+document.addEventListener("dblclick", (e) => {
+  const el = e.target.closest?.(".rm-split"), d = el && _rmSplitOf(el, 0, 0);
+  if (!d) return;
+  d.grid.style.removeProperty("--lw");
+  el.setAttribute("aria-valuenow", 340);
+  Promise.resolve(d.scroller._rm.invokeMethodAsync("ItemsResized", null)).catch(() => { });
+});
+addEventListener("keydown", (e) => {
+  const el = e.target.closest?.(".rm-split");
+  if (!el || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || (e.key !== "ArrowLeft" && e.key !== "ArrowRight")) return;
+  const d = _rmSplitOf(el, 0, 0);
+  if (!d) return;
+  e.preventDefault(); e.stopImmediatePropagation();
+  _rmWidth(d, d.w0 + (e.key === "ArrowLeft" ? -32 : 32));
+  Promise.resolve(d.scroller._rm.invokeMethodAsync("ItemsResized", d.w)).catch(() => { });
 }, true);
 addEventListener("click", (e) => {
   if (!_rmEatClick) return;
@@ -1349,13 +1453,13 @@ rtm.watchFeedTop = function (el, dotnet) {
   document.addEventListener("click", (ev) => { if (ev.target.closest && ev.target.closest("#blazor-error-ui .dismiss")) document.getElementById("blazor-error-ui").style.display = "none"; });
 })();
 
-// #wi255 1.18: hints, not tooltips. A control's data-hint shows in the window bar's slot (MainLayout .win-hint) while the pointer is over it or it holds the keyboard focus,
+// #wi255 1.18: hints, not tooltips. A control's data-hint shows in the hints footer (#wi266: MainLayout footer.hint-bar, absent while "Show hints" is off) while the pointer is over it or it holds the keyboard focus,
 // the hovered one first; leaving clears it. One delegated listener on the document, no call to .NET per hover.
 (() => {
   let hovered = null, focused = null;
   const at = (t) => t?.closest?.("[data-hint]") ?? null;
   const show = () => {
-    const slot = document.querySelector(".win-hint");
+    const slot = document.querySelector("footer.hint-bar");
     if (!slot) return;
     const el = hovered?.isConnected ? hovered : focused?.isConnected ? focused : null;
     slot.textContent = el?.getAttribute("data-hint") ?? "";

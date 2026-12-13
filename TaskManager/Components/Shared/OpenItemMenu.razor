@@ -1,0 +1,21 @@
+@* #wi278 2.5: the popup of a Shift+click on the one selected work item (a board card, a list row, a calendar bar): where to open it. It is the app's Menu, shown at once
+   under a 1px box at the pointer (position: fixed at X, Y; Menu puts its list under its activator), so it keeps the Menu's keys: the first choice focused, Up/Down, Enter picks, Esc closes. *@
+<div class="open-at" style="left:@(X)px;top:@(Y)px">
+<Menu Label="Open the work item" OpenAtOnce="true" OnClosed="OnClosed">
+    <Activator><span class="open-pin" aria-hidden="true"></span></Activator>
+    <Items>
+        <MenuItem OnClick="OnPane">Open in new pane</MenuItem>
+        <MenuItem OnClick="OnWindow">Open in new window</MenuItem>
+    </Items>
+</Menu>
+</div>
+
+@code {
+    /// <summary>The pointer's place in the window (client pixels).</summary>
+    [Parameter] public double X { get; set; }
+    [Parameter] public double Y { get; set; }
+    [Parameter] public EventCallback OnPane { get; set; }
+    [Parameter] public EventCallback OnWindow { get; set; }
+    /// <summary>Fired when the popup closes: a choice made, a click outside, Esc.</summary>
+    [Parameter] public EventCallback OnClosed { get; set; }
+}

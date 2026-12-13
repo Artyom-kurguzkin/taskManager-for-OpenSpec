@@ -2,7 +2,7 @@
 @* One entry in a MenuList (a Menu's list, the command palette, the chat's tray). Closes the menu first, so a dialog opened by the handler isn't covered by it.
    #wi255 1.17: the list's roving focus: tabindex 0 on the current entry, -1 on the others; Enter picks (the browser's own Enter click is stopped by rtm.focusFirst's keys). *@
 <button type="button" role="@(string.IsNullOrEmpty(Role) ? null : Role)" class="@Look @Class" disabled="@Disabled" tabindex="@(List is null ? null : on ? "0" : "-1")"
-        data-roving="@(List is null || Disabled ? null : "")" data-enter="@(OnClick.HasDelegate ? "" : null)"
+        data-key="@(Letter)" aria-keyshortcuts="@(Letter)" data-roving="@(List is null || Disabled ? null : "")" data-enter="@(OnClick.HasDelegate ? "" : null)"
         @onclick="Click" @onkeydown="Key" @onfocus="Focused" @attributes="Attributes">@ChildContent</button>
 
 @code {
@@ -13,6 +13,11 @@
     [Parameter] public string Look { get; set; } = "menu-item";
     [Parameter] public string Role { get; set; } = "menuitem";
     [Parameter] public bool Disabled { get; set; }
+    /// <summary>
+    /// A shortcut letter (#wi215 1.39): drawn at the right of the row as a key label ([n], by the stylesheet from data-key), and while the list is open pressing it picks the entry
+    /// (MenuList). Not a chord: the list takes it only when it has the focus, so it is valid only while the menu is open.
+    /// </summary>
+    [Parameter] public string? Letter { get; set; }
     /// <summary>Its place in the list's keyboard order; items of equal Order keep the order they were made in. An item that is made anew on a redraw (the tray's model button when it turns enabled) names its place here, else it would move to the end.</summary>
     [Parameter] public int Order { get; set; }
     [Parameter] public RenderFragment? ChildContent { get; set; }
@@ -34,6 +39,10 @@
         on = !on;
         StateHasChanged();
     }
+
+    internal bool Answers(string key) => Letter is { Length: 1 } l && key.Length == 1 && string.Equals(l, key, StringComparison.OrdinalIgnoreCase);
+
+    internal Task Pick() => Click();
 
     private async Task Click()
     {

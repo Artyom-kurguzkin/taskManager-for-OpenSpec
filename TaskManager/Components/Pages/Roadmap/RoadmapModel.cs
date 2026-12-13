@@ -60,6 +60,12 @@ public static class RoadmapModel
     /// <summary>The resolutions, each the calendar's column.</summary>
     public static readonly IReadOnlyList<(string Key, string Label)> Scales = [("day", "Day"), ("week", "Week"), ("fortnight", "Fortnight"), ("month", "Month"), ("year", "Year")];
 
+    /// <summary>The items column's width until the user drags it (px), and the limits of a dragged one (#wi256 1.1).</summary>
+    public const int DefaultItemsWidth = 340, MinItemsWidth = 200, MaxItemsWidth = 900;
+
+    /// <summary>The items column's width: the saved one kept between the limits, the default when none was saved.</summary>
+    public static int ItemsWidthOf(int? saved) => saved is int w ? Math.Clamp(w, MinItemsWidth, MaxItemsWidth) : DefaultItemsWidth;
+
     public static string ScaleOf(string? key) => Scales.Any(s => s.Key == key) ? key! : "day";
 
     /// <summary>Pixels a day: a day column is 26px, a week 56px, a fortnight 70px, a month about 91px, a year about 219px.</summary>
@@ -152,8 +158,8 @@ public static class RoadmapModel
     }
 
     /// <summary>
-    /// The board's columns as roadmap groups (an item in several columns is in each); with rows, a group per row that has items,
-    /// the columns that have items inside it as subgroups.
+    /// The board's columns as roadmap groups (an item in several columns is in each); with rows, a group per row, the columns inside it as subgroups.
+    /// Empty ones are drawn too, as on the board (#wi278 2.1).
     /// </summary>
     public static IReadOnlyList<RoadmapGroup> Groups(IEnumerable<RoadmapSource> sources, bool multi)
     {
@@ -166,8 +172,8 @@ public static class RoadmapModel
                 if (s.Rows is null)
                     groups.AddRange(s.Columns.Select(c => new RoadmapGroup(p.Root + "|" + c.Key, Name(c.Label), Of(c.Items), null, p.Root, c.Key)));
                 else
-                    groups.AddRange(s.Rows.Where(r => r.Items.Count > 0).Select(r => new RoadmapGroup(p.Root + "|" + r.Key, Name(r.Label), Of(r.Items),
-                        [.. r.Columns.Where(c => c.Items.Count > 0).Select(c => new RoadmapSubgroup(p.Root + "|" + r.Key + "|" + c.Key, c.Label, Of(c.Items), p.Root, c.Key))])));
+                    groups.AddRange(s.Rows.Select(r => new RoadmapGroup(p.Root + "|" + r.Key, Name(r.Label), Of(r.Items),
+                        [.. r.Columns.Select(c => new RoadmapSubgroup(p.Root + "|" + r.Key + "|" + c.Key, c.Label, Of(c.Items), p.Root, c.Key))])));
         }
         return groups;
     }

@@ -22,7 +22,6 @@ public sealed record BoardOptions(
     string Unit = "tasks",         // tasks | subtasks
     string View = "board",         // board | list
     bool Compact = false,          // the board: cards show only their title band
-    bool ShowEmpty = false,        // columns, rows and groups with no shown items are drawn (off: they are left out)
     bool ShowSubtasks = false,     // the list: every row shows its subtasks (otherwise only rows opened by their chevron)
     IReadOnlyList<string>? Hidden = null,   // ColumnKey of columns taken off the board
     IReadOnlyList<string>? Order = null,    // column and card (item:<id>) keys in the user's order; anything not listed keeps its usual place after them
@@ -41,7 +40,9 @@ public sealed record BoardOptions(
     string CalendarScale = "day",           // the calendar's column (#wi259): day | week | fortnight | month | year
     DateOnly? CalendarAt = null,            // the first day the calendar showed (its scroll spot); null = just before today
     bool? CalendarItemsOpen = null,         // the calendar's items column: null = never chosen, folded to a narrow rail (#wi259 n1021); only a click on its fold control sets it (the old CalendarItemsShut key, saved on every scroll, is no longer read)
-    IReadOnlyList<string>? CardFields = null)   // the properties the board's expanded cards show (BoardModel.CardFields keys), less the ones the view arranges by; null = all of them (#wi265 1.3)
+    IReadOnlyList<string>? CardFields = null,   // the properties the board's expanded cards show (BoardModel.CardFields keys), less the ones the view arranges by; null = all of them (#wi265 1.3)
+    IReadOnlyList<string>? Collapsed = null,    // ColumnKey of board columns collapsed to a narrow strip (name and count, no cards) that still takes drops (#wi278 2.4)
+    int? CalendarItemsWidth = null)             // the calendar's items column width in px, dragged by its splitter (#wi256 1.1); null = the default (RoadmapModel.DefaultItemsWidth)
 {
     /// <summary>The options as the list view reads them: its groups and subgroups in place of the board's columns and rows (none until chosen).</summary>
     public BoardOptions ForList() => this with { GroupBy = ListGroupBy ?? BoardModel.NoSwimlane, Swimlane = ListSwimlane ?? BoardModel.NoSwimlane };
@@ -133,43 +134,7 @@ public static class BoardModel
                 new SwimRow(v.Key == Unassigned ? NoRow : v.Key, v.Label, [.. columns.Select(c => c with { Items = [.. c.Items.Where(v.Match)] })])),
         ];
         IReadOnlyList<BoardSection> built = [new(null, columns, rows)];
-        return o.ShowEmpty ? built : DropEmpty([built], o)[0];
-    }
-
-    /// <summary>
-    /// The projects' sections without their empty categories: a row that holds no shown item in its project, and a column that holds none. On the board the columns of one
-    /// grouping stay the same in every project (a shared header row serves them all), so a column goes only when it is empty in all of them; in the list and the calendar every
-    /// project has its own groups, so a group goes when it is empty in its own project. Left as they are when the options ask for empty ones, when the grouping is "none"
-    /// (one unnamed column, not a category) or when nothing is shown at all (an empty board keeps its columns to drop a first card into).
-    /// </summary>
-    public static IReadOnlyList<IReadOnlyList<BoardSection>> DropEmpty(IReadOnlyList<IReadOnlyList<BoardSection>> projects, BoardOptions o)
-    {
-        if (o.ShowEmpty) return projects;
-        HashSet<string> Used(IEnumerable<IReadOnlyList<BoardSection>> of) => [.. of.SelectMany(p => p).SelectMany(s => s.Columns).Where(c => c.Items.Count > 0).Select(c => c.Key)];
-        HashSet<string> used = Used(projects);
-        if (used.Count == 0) return projects;
-        bool grouped = o.GroupBy != NoSwimlane;
-        bool perProject = o.View is "list" or "calendar";   // each project draws its own groups there
-        return [.. projects.Select(p =>
-        {
-            HashSet<string> own = perProject ? Used([p]) : used;
-            IReadOnlyList<BoardColumn> Kept(IReadOnlyList<BoardColumn> columns) => grouped ? [.. columns.Where(c => own.Contains(c.Key))] : columns;
-            return (IReadOnlyList<BoardSection>)[.. p.Select(s => s with
-            {
-                Columns = Kept(s.Columns),
-                Rows = s.Rows?.Where(r => r.Items.Count > 0).Select(r => r with { Columns = Kept(r.Columns) }).ToList(),
-            })];
-        })];
-    }
-
-    /// <summary>
-    /// Which projects are drawn: all of them when the options ask for empty ones or when none has a shown item (the board stays to add a first card), else only the ones
-    /// with at least one shown item. A project with nothing shown has no heading, rows or groups of its own.
-    /// </summary>
-    public static IReadOnlyList<bool> DrawnProjects(IReadOnlyList<IReadOnlyList<BoardSection>> projects, BoardOptions o)
-    {
-        bool[] has = [.. projects.Select(p => p.Any(s => s.Columns.Any(c => c.Items.Count > 0)))];
-        return o.ShowEmpty || !has.Any(h => h) ? [.. has.Select(_ => true)] : has;
+        return built;   // empty columns and rows stay: only the ones the user hid go (#wi278 2.1, n1082)
     }
 
     /// <summary>The items the options let through (contributor, due period and changed period), in the sort order.</summary>
@@ -398,7 +363,7 @@ public static class BoardModel
         IReadOnlyList<StatusMerge>? merges = o.Merges?.Any(m => m.Statuses.Contains(from)) == true
             ? [.. o.Merges.Select(m => m.Statuses.Contains(from) ? m with { Statuses = [.. m.Statuses.Select(s => s == from ? to : s)] } : m)]
             : o.Merges;
-        return o with { Hidden = Keys(o.Hidden), Order = Keys(o.Order), Merges = merges };
+        return o with { Hidden = Keys(o.Hidden), Order = Keys(o.Order), Collapsed = Keys(o.Collapsed), Merges = merges };
     }
 
     /// <summary>
@@ -683,7 +648,7 @@ public static class BoardModel
         IReadOnlyList<WorkItem> items, IReadOnlyList<Feature> features, IReadOnlyDictionary<string, IReadOnlyList<string>> lanes, BoardOptions o, DateOnly? today = null)
     {
         if (o.Swimlane == NoSwimlane) return [];
-        BoardOptions all = o with { ShowEmpty = true, Hidden = o.Hidden?.Where(k => !k.StartsWith($"row:{o.Swimlane}:")).ToList() };   // every row, but still without the hidden columns
+        BoardOptions all = o with { Hidden = o.Hidden?.Where(k => !k.StartsWith($"row:{o.Swimlane}:")).ToList() };   // every row, but still without the hidden columns
         return [.. Build(items, features, lanes, all, today).SelectMany(Swimlanes)
             .Select(r => (Key: RowKey(o.Swimlane, r.Key), r.Label, Count: Count(r.Items, o.Unit)))
             .Where(r => IsHidden(o, r.Key))];
@@ -705,7 +670,7 @@ public static class BoardModel
         IReadOnlyList<WorkItem> items, IReadOnlyList<Feature> features, IReadOnlyDictionary<string, IReadOnlyList<string>> lanes, BoardOptions o, DateOnly? today = null)
     {
         Dictionary<string, int> counts = [];
-        foreach (BoardColumn col in Build(items, features, lanes, o with { Hidden = null, ShowEmpty = true }, today).SelectMany(s => s.Columns))
+        foreach (BoardColumn col in Build(items, features, lanes, o with { Hidden = null }, today).SelectMany(s => s.Columns))
             if (IsHidden(o, ColumnKey(o, col.Key))) counts[ColumnKey(o, col.Key)] = Count(col.Items, o.Unit);
         return counts;
     }
@@ -719,6 +684,13 @@ public static class BoardModel
 
     public static BoardOptions ToggleHidden(BoardOptions o, string key) =>
         o with { Hidden = IsHidden(o, key) ? o.Hidden!.Where(k => k != key).ToList() : [.. o.Hidden ?? [], key] };
+
+    /// <summary>A board column collapsed to a narrow strip: its name and count, no cards, still a drop target (#wi278 2.4).</summary>
+    public static bool IsCollapsed(BoardOptions o, string key) => o.Collapsed?.Contains(key) ?? false;
+
+    /// <summary>Collapses or expands a column; the last one expanded leaves nothing saved.</summary>
+    public static BoardOptions ToggleCollapsed(BoardOptions o, string key) =>
+        o with { Collapsed = IsCollapsed(o, key) ? (o.Collapsed!.Where(k => k != key).ToList() is { Count: > 0 } rest ? rest : null) : [.. o.Collapsed ?? [], key] };
 
     /// <summary>
     /// The user's order first, then the rest in their usual order; hidden ones dropped unless asked for. With <paramref name="inPlace"/> the rest does not go last: each one

@@ -26,6 +26,9 @@ public static class Shortcuts
         ("grow-panel", "Widen the panel holding the focus", "Alt+]"),
         ("shrink-panel", "Narrow the panel holding the focus", "Alt+["),
         ("hints", "Show keyboard hints", "F"),
+        ("zoom-in", "Zoom in the pane or menu under the mouse", "Ctrl+="),
+        ("zoom-out", "Zoom out the pane or menu under the mouse", "Ctrl+-"),
+        ("zoom-reset", "Reset the zoom of the pane or menu under the mouse", "Ctrl+0"),
     ];
 
     public static string Default(string id) => Defaults.First(d => d.Id == id).Chord;

@@ -5,7 +5,7 @@ namespace TaskManager.Helpers;
 
 /// <summary>
 /// The native window's frame. #wi255 1.20: the window has no native caption: <see cref="RemoveCaption"/> makes the whole window client area except the side and bottom
-/// resize borders, and the page draws the title bar (MainLayout's header.win-bar) and drives the window through <see cref="IWindowChrome"/>: a press on the bar becomes the
+/// resize borders, and the page draws the window buttons (MainLayout's .win-buttons in the top-right corner, #wi266: no bar) and drives the window through <see cref="IWindowChrome"/>: a press on the bar becomes the
 /// native caption drag (WM_NCLBUTTONDOWN with HTCAPTION, so snap, Aero Shake and drag-to-restore work), a press on its top edge a native resize from the top.
 /// The window keeps its WS_OVERLAPPEDWINDOW style (not Photino's Chromeless, which makes a WS_POPUP: no snap, a maximised popup covers the taskbar, no resize frame).
 /// It also swaps the window icon to the theme's (taskbar, Alt-Tab; the exe file keeps the light one: Windows has no per-theme exe icons) and colours the window border

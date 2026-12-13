@@ -35,12 +35,22 @@ public partial class Roadmap : IDisposable
     /// <summary>The menu of a column's group (project root, column key): the board's column actions. Null leaves the group names plain text.</summary>
     [Parameter] public RenderFragment<(string Root, string Column)>? GroupMenu { get; set; }
 
+    /// <summary>Whether a column (key) is collapsed: the saved choice the board's columns and the list's groups share (#wi278). Null: the calendar's own folds only.</summary>
+    [Parameter] public Func<string, bool>? ColumnShut { get; set; }
+    /// <summary>The chevron of a column's group: collapses or expands the column (key) in the saved options.</summary>
+    [Parameter] public EventCallback<string> OnColumnFold { get; set; }
+
     /// <summary>The saved resolution (day, week, fortnight, month, year), first day in view and fold of the items column (null: never chosen, folded): read when the calendar opens (#wi259).</summary>
     [Parameter] public string? Scale { get; set; }
     [Parameter] public DateOnly? At { get; set; }
     [Parameter] public bool? ItemsOpen { get; set; }
     /// <summary>The resolution, the first day in view or the fold changed: the view options keep them. The fold stays null until the user clicks its control (#n1021).</summary>
     [Parameter] public EventCallback<(string Scale, DateOnly At, bool? ItemsOpen)> OnView { get; set; }
+    /// <summary>The items column's saved width in px (null: the default) and the splitter's drag that changes it: the view options keep it (#wi256 1.1).</summary>
+    [Parameter] public int? ItemsPx { get; set; }
+    [Parameter] public EventCallback<int?> OnItemsWidth { get; set; }
+    /// <summary>The list's way to move a selected item with the arrow keys (the board page's), for the calendar to ask (#wi256 2.1).</summary>
+    [Parameter] public EventCallback<KeyboardEventArgs> OnKey { get; set; }
     /// <summary>A bar was dragged (#wi259): the project's root, the item and its new start and due dates.</summary>
     [Parameter] public EventCallback<(string Root, int Id, DateOnly? Started, DateOnly? Due)> OnDates { get; set; }
 
@@ -52,6 +62,7 @@ public partial class Roadmap : IDisposable
     private string scale = "day";
     private bool? itemsOpen;
     private bool itemsShut => itemsOpen != true;
+    private int? itemsPx;   // the saved width of the items column (null: the stylesheet's default)
     private RoadmapWindow? window;
     private RoadmapWindow Window => window!;
     private (DateOnly First, DateOnly Last) seen;   // the days in view, as the script last said
@@ -70,6 +81,7 @@ public partial class Roadmap : IDisposable
         if (window is not null) return;   // the saved spot is read once, when the calendar opens; after that the calendar keeps its own
         scale = RoadmapModel.ScaleOf(Scale);
         itemsOpen = ItemsOpen;
+        itemsPx = ItemsPx is int w ? RoadmapModel.ItemsWidthOf(w) : null;
         Place(At ?? RoadmapModel.Lead(Today, scale));
     }
 
@@ -129,6 +141,15 @@ public partial class Roadmap : IDisposable
         if (Groups.SelectMany(g => g.Rows).FirstOrDefault(r => r.Root == root && r.Item.Id == id) is not { } row) return;
         if (RoadmapModel.Dragged(row.Item, edge, days) is not { } to) return;
         await OnDates.InvokeAsync((root, id, to.Started, to.Due));
+    }
+
+    /// <summary>The script: the splitter on the items column's edge was dragged (or moved by key) to <paramref name="px"/>; null puts the default back (a double click). Kept with the view options.</summary>
+    [JSInvokable]
+    public async Task ItemsResized(int? px)
+    {
+        itemsPx = px is int w ? RoadmapModel.ItemsWidthOf(w) : null;
+        StateHasChanged();
+        await OnItemsWidth.InvokeAsync(itemsPx);
     }
 
     private Task Saved() => OnView.InvokeAsync((scale, seen.First, itemsOpen));
@@ -219,11 +240,15 @@ public partial class Roadmap : IDisposable
 
     private static string ToggleLabel(string name, bool shut) => (shut ? "Expand " : "Collapse ") + name;
 
-    private void Toggle(string key)
+    private void Toggle(string key, string? column = null)
     {
+        if (column is not null && ColumnShut is not null) { OnColumnFold.InvokeAsync(column); return; }
         if (!collapsed.Remove(key)) collapsed.Add(key);
         StateHasChanged();
     }
+
+    /// <summary>A group folded: a column's by the saved choice, a row's by the calendar's own folds.</summary>
+    private bool Shut(string key, string? column) => column is not null && ColumnShut is not null ? ColumnShut(column) : collapsed.Contains(key);
 
     private static string Describe(WorkItem it) =>
         $"#wi{it.Id} {it.Title} · {it.Status}" + (it.Started is DateOnly s ? $" · started {Ui.Day(s)}" : "") + (it.Due is DateOnly d ? $" · due {Ui.Day(d)}" : "");

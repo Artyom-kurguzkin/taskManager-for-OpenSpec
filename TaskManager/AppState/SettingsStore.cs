@@ -26,10 +26,14 @@ public sealed record AppSettings(
     List<string>? ChatKinds = null,    // #wi247 C6: the chat overlay's event-type filter (PromptFinder kinds); null = every kind
     List<string>? RightMenuSections = null,   // #wi255 1.3: the side menu's sections (MenuSectionHead's Sec) the user dragged to the right menu; null = every section on the left
     List<SavedPane>? PaneLayout = null,       // #wi255 1.2: the window's panes left to right (kind and width); null = one browser view
-    Dictionary<string, string>? Shortcuts = null);   // #wi257 1.3: the keyboard shortcuts the user changed (Shortcuts.Defaults' id -> chord); null = every default
+    Dictionary<string, string>? Shortcuts = null,    // #wi257 1.3: the keyboard shortcuts the user changed (Shortcuts.Defaults' id -> chord); null = every default
+    bool ShowHints = true,              // #wi266: the hints footer (a hovered or focused control's data-hint); on for a new user
+    bool WindowButtonsShown = false,   // #wi266: the footer said once where the window buttons went (the top-right corner, shown on hover)
+    int? MenuZoom = null,        // #wi264: the side menu's zoom in percent (Ctrl +/- over it); null = 100%; read clamped to ZoomLevels' limits
+    int? RightMenuZoom = null);  // #wi264: the right menu's, the same
 
-/// <summary>A pane of the saved layout (#wi255 1.2): "browser" or "chat", its width in px as dragged (null: an equal share), and (#wi267) its own board options and the repository (Key) they are for.</summary>
-public sealed record SavedPane(string Kind, double? Width = null, BoardOptions? Options = null, string? Repo = null);
+/// <summary>A pane of the saved layout (#wi255 1.2): "browser" or "chat", its width in px as dragged (null: an equal share), (#wi267) its own board options and the repository (Key) they are for, and (#wi264) its zoom in percent (null: 100%).</summary>
+public sealed record SavedPane(string Kind, double? Width = null, BoardOptions? Options = null, string? Repo = null, int? Zoom = null);
 
 /// <summary>The widths the user can drag the side menu and the right panel to (#wi239), in px.</summary>
 public static class PanelWidths
@@ -365,6 +369,20 @@ public sealed class SettingsStore
         Update(s => s with { MenuWidth = menu, RightPanelWidth = right });
     }
 
+    /// <summary>#wi264: the side menu's zoom in percent, inside 50–200%; null = 100%.</summary>
+    public int? MenuZoom => ZoomLevels.Clamp(Current.MenuZoom);
+
+    /// <summary>#wi264: the right menu's zoom, the same.</summary>
+    public int? RightMenuZoom => ZoomLevels.Clamp(Current.RightMenuZoom);
+
+    /// <summary>#wi264: saves the two menus' zoom levels (null = 100%); nothing is written when they are what is saved.</summary>
+    public void SaveMenuZooms(int? menu, int? right)
+    {
+        menu = ZoomLevels.Clamp(menu); right = ZoomLevels.Clamp(right);
+        if (menu == MenuZoom && right == RightMenuZoom) return;
+        Update(s => s with { MenuZoom = menu, RightMenuZoom = right });
+    }
+
     /// <summary>Saves the folder the logs go to (null or empty = the app's own). It moves no file and does not switch the log: see <see cref="Helpers.AppLog.SwitchFolder"/>.</summary>
     public void SetLogsDir(string? folder) => Update(s => s with { LogsDir = string.IsNullOrWhiteSpace(folder) ? null : folder.Trim() });
 
@@ -585,7 +603,7 @@ public sealed class SettingsStore
         if ((Current.PaneLayout ?? []).SequenceEqual(layout ?? [])) return;
         Update(s => s with { PaneLayout = layout });
     }
-    private static List<SavedPane>? LayoutToSave(IReadOnlyList<SavedPane> panes) => panes.Count == 1 && panes[0].Kind != Panes.ChatKind && panes[0].Options is null ? null : [.. panes];
+    private static List<SavedPane>? LayoutToSave(IReadOnlyList<SavedPane> panes) => panes.Count == 1 && panes[0].Kind != Panes.ChatKind && panes[0].Options is null && panes[0].Zoom is null ? null : [.. panes];
     /// <summary>#wi255 1.3: the section sits in the right menu (dragged there); otherwise in the left one.</summary>
     public bool MenuSectionOnRight(string section) => Current.RightMenuSections?.Contains(section) ?? false;
     /// <summary>Puts the section in the right menu or back in the left one (a drop on that menu); nothing changes when it is there already.</summary>

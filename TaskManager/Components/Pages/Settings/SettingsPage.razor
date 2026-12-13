@@ -45,6 +45,13 @@
                             <p class="muted set-note">Press F to show a letter on every clickable element, then type it. Shift + the letter selects.</p>
                         </td>
                     </tr>
+                    <tr>
+                        <th scope="row">Show hints</th>
+                        <td>
+                            <label class="check"><input type="checkbox" id="f-show-hints" checked="@Settings.Current.ShowHints" @onchange="e => Settings.Update(s => s with { ShowHints = (bool)e.Value! })" /> on</label>
+                            <p class="muted set-note">A line at the bottom of the window says what the control under the pointer does.</p>
+                        </td>
+                    </tr>
                 </tbody>
                 <ShortcutsSection />
             </table>

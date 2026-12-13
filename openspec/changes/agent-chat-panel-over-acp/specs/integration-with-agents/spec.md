@@ -112,12 +112,16 @@ The app SHALL keep each chat as one append-only file in the app's data folder, n
 - **WHEN** the agent's board call writes an event during a prompt
 - **THEN** the chat file holds a reference to that event under that prompt
 
-### Requirement: Chats follow the owner through the storage
-The app SHALL sync the chat files whole through the project's connected storage. A chat SHALL be read-only on a computer that did not run it.
+### Requirement: Chats stay on the computer that ran them
+The app SHALL keep each chat on the computer that ran it and MUST NOT send chat files to the project's connected storage. A chat file on this computer that another computer ran (left by an earlier version) SHALL be read-only.
 
-#### Scenario: A chat from another computer
-- **WHEN** both computers have synced and the owner opens the chats list on the second one
-- **THEN** the chat is listed and loads read-only
+#### Scenario: A chat on another computer
+- **WHEN** both computers have synced the project's storage and the owner opens the chats list on the second one
+- **THEN** the chats the first computer ran are not listed there, and no chat file is in the storage
+
+#### Scenario: A chat file left by an earlier version
+- **WHEN** the owner opens a chat file on this computer that another computer ran
+- **THEN** it loads read-only
 - **AND** each event shows its current text, or its kept copy marked as not on this computer yet
 
 ### Requirement: Find prompts with the strip and its overlay

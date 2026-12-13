@@ -313,17 +313,17 @@
                 else { <button type="button" class="nav-btn nav-new nav-add" data-hint="@($"Add entry ({Settings.Chord("new-entry")})")" data-ctrl-n="entry" aria-haspopup="menu">@Ui.Icon("plus") Add entry</button> }
             </Activator>
             <Items>
-                <MenuItem OnClick="worklog.AddNote">Note</MenuItem>
-                <MenuItem OnClick="worklog.AddDecision">Decision</MenuItem>
-                @if (worklog.AddBug is { } addBug) { <MenuItem OnClick="addBug">Bug</MenuItem> }
-                @if (worklog.AddQuestion is { } addQuestion) { <MenuItem OnClick="addQuestion">Question</MenuItem> }
-                @if (worklog.AddPending is { } addPending) { <MenuItem OnClick="addPending">Pending decision</MenuItem> }
-                <MenuItem OnClick="worklog.AddSubtask">Subtask</MenuItem>
-                <MenuItem OnClick="worklog.LinkDocument">Link document</MenuItem>
-                @if (worklog.CanLinkTest?.Invoke() ?? true) { <MenuItem OnClick="worklog.LinkTest">Link test</MenuItem> }
-                else { <MenuItem Disabled data-hint="No test results file configured">Link test</MenuItem> }
-                @if (worklog.CanLinkCommit?.Invoke() ?? true) { <MenuItem OnClick="worklog.LinkCommit">Link commit</MenuItem> }
-                else { <MenuItem Disabled data-hint="Not a git repository">Link commit</MenuItem> }
+                <MenuItem OnClick="worklog.AddNote" Letter="n">Note</MenuItem>
+                <MenuItem OnClick="worklog.AddDecision" Letter="d">Decision</MenuItem>
+                @if (worklog.AddBug is { } addBug) { <MenuItem OnClick="addBug" Letter="b">Bug</MenuItem> }
+                @if (worklog.AddQuestion is { } addQuestion) { <MenuItem OnClick="addQuestion" Letter="q">Question</MenuItem> }
+                @if (worklog.AddPending is { } addPending) { <MenuItem OnClick="addPending" Letter="p">Pending decision</MenuItem> }
+                <MenuItem OnClick="worklog.AddSubtask" Letter="s">Subtask</MenuItem>
+                <MenuItem OnClick="worklog.LinkDocument" Letter="l">Link document</MenuItem>
+                @if (worklog.CanLinkTest?.Invoke() ?? true) { <MenuItem OnClick="worklog.LinkTest" Letter="t">Link test</MenuItem> }
+                else { <MenuItem Disabled Letter="t" data-hint="No test results file configured">Link test</MenuItem> }
+                @if (worklog.CanLinkCommit?.Invoke() ?? true) { <MenuItem OnClick="worklog.LinkCommit" Letter="c">Link commit</MenuItem> }
+                else { <MenuItem Disabled Letter="c" data-hint="Not a git repository">Link commit</MenuItem> }
             </Items>
         </Menu>;
 

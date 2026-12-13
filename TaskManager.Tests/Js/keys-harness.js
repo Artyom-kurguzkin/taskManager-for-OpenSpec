@@ -134,6 +134,7 @@ if (scenario.startsWith("rm-")) {
   const clicks = [];
   bar.addEventListener("click", (e) => clicks.push("click" + (e.ctrlKey ? "+ctrl" : "") + (e.shiftKey ? "+shift" : "")));   // Blazor's @onclick on the bar
   const left = h("div", { class: "rm-left" }); left.offsetWidth = 300;
+  const split = h("div", { class: "rm-split", "data-rm-split": "", tabindex: "0" }); left.append(split);   // #wi256: the items column's splitter, on its right edge
   const grid = h("div", { class: "rm-grid", "data-pd": "26" }, left, h("div", { class: "rm-right" }, h("div", { class: "rm-trow" }, bar)));
   const scroller = h("div", { class: "rm-scroll" }, grid);
   Object.assign(scroller, { scrollLeft: 0, scrollWidth: 5000, clientWidth: 1000 });
@@ -172,6 +173,16 @@ if (scenario.startsWith("rm-")) {
     scroller.scrollLeft = 1000;
     for (const init of [{ ctrlKey: true, deltaY: 100 }, { ctrlKey: true, deltaY: -100 }, { deltaY: 100 }]) calls.push(["prevented", fire("wheel", title, { clientX: 500, ...init }).defaultPrevented]);
   }
+  if (scenario.startsWith("rm-split")) {   // #wi256 1.1: the column is 300px, the view 1000px wide; the splitter pressed at x=300
+    const to = { "rm-split-drag": 460, "rm-split-max": 1500, "rm-split-min": -100 }[scenario];
+    if (to !== undefined) {
+      fire("pointerdown", split, { clientX: 300 }); fire("pointermove", split, { clientX: to });
+      during = grid.style.props["--lw"];
+      fire("pointerup", split, { clientX: to });
+    }
+    if (scenario === "rm-split-reset") fire("dblclick", split);
+    if (scenario === "rm-split-key") fire("keydown", split, { key: "ArrowRight" });
+  }
   setTimeout(() => { process.stdout.write(JSON.stringify({ calls, clicks, during, after: at() })); process.exit(0); }, 400);
   return;
 }
@@ -199,6 +210,8 @@ const wrap = h("div", { class: "board-wrap", tabindex: "0" }, h("section", { cla
 const filterButton = h("button", { type: "button", class: "flt" });
 const boardPane = h("section", { class: "pane", "data-pane": "1" }, filterButton, h("div", { class: "scx" }, wrap));
 const settingsPane = h("section", { class: "pane", "data-pane": "2" }, h("div", { class: "sheet chat-settings-page" }, menuList, check));
+const rmRow = h("button", { type: "button", class: "rm-lrow rm-row selected", "data-id": "7" });   // #wi256 2.1: a selected row of the calendar
+const rm = h("div", { class: "rm" }, h("div", { class: "rm-scroll" }, h("div", { class: "rm-grid" }, h("div", { class: "rm-left" }, rmRow))));
 const [layout, target, active] = {
   "menu": ["panes", menuButton, settingsPane],
   "settings-checkbox": ["panes", check, settingsPane],
@@ -208,8 +221,11 @@ const [layout, target, active] = {
   "body-board-active": ["panes", body, boardPane],
   "body-settings-active": ["panes", body, settingsPane],
   "single-board": ["single", wrap, null],
+  "calendar-down": ["calendar", rmRow, null],
+  "calendar-right": ["calendar", rmRow, null],
 }[scenario];
-if (layout === "panes") body.append(h("main", { class: "panes" }, boardPane, settingsPane));
+if (layout === "calendar") body.append(h("main", {}, rm));
+else if (layout === "panes") body.append(h("main", { class: "panes" }, boardPane, settingsPane));
 else body.append(h("main", {}, h("div", { class: "scx" }, wrap)));
 active?.attrs.set("class", "pane active");
 document.activeElement = target;
@@ -218,11 +234,11 @@ document.activeElement = target;
 const path = []; for (let e = target; e; e = e.parentElement) path.unshift(e);
 let stopped = false, now = false;
 const ev = {
-  type: "keydown", key: "ArrowDown", code: "ArrowDown", target, isTrusted: true, ctrlKey: false, altKey: false, shiftKey: false, metaKey: false, defaultPrevented: false,
+  type: "keydown", key: scenario === "calendar-right" ? "ArrowRight" : "ArrowDown", code: scenario === "calendar-right" ? "ArrowRight" : "ArrowDown", target, isTrusted: true, ctrlKey: false, altKey: false, shiftKey: false, metaKey: false, defaultPrevented: false,
   preventDefault() { this.defaultPrevented = true; }, stopPropagation() { stopped = true; }, stopImmediatePropagation() { stopped = now = true; },
 };
 const run = (ls, capture) => { for (const l of ls) { if (now) return; if (l.type === "keydown" && l.capture === capture) l.f(ev); } };
 const steps = [() => run(winListeners, true), () => run(docListeners, true), ...path.map(e => () => run(e.listeners, true)),
   ...path.slice().reverse().map(e => () => run(e.listeners, false)), () => run(docListeners, false), () => run(winListeners, false)];
 for (const s of steps) { if (stopped) break; s(); }
-process.stdout.write(JSON.stringify({ menu: menuList.got, board: wrap.got }));
+process.stdout.write(JSON.stringify({ menu: menuList.got, board: (layout === "calendar" ? rm : wrap).got }));

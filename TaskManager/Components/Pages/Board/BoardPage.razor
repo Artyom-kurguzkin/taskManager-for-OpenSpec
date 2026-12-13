@@ -42,8 +42,9 @@ else if (projects.Count == 0)
 }
 else if (View == "calendar")
 {
-    <Roadmap Projects="RoadmapProjects" Multi="Multi" ColorBy="@O.ColorBy" OnOpen="PickFrom" SelectedOf="SelectedOf" OnBackground="CalendarBackgroundHandler" ExamineOf="ExamineOf" GroupMenu="CalendarGroupMenu"
-              Scale="@O.CalendarScale" At="O.CalendarAt" ItemsOpen="O.CalendarItemsOpen" OnView="CalendarViewHandler" OnDates="CalendarDates" />
+    <Roadmap Projects="RoadmapProjects" Multi="Multi" ColorBy="@O.ColorBy" OnOpen="PickFrom" SelectedOf="SelectedOf" OnBackground="CalendarBackgroundHandler" ExamineOf="ExamineOf" GroupMenu="CalendarGroupMenu" ColumnShut="c => Shut(c) is not null" OnColumnFold="ToggleCollapsed"
+              Scale="@O.CalendarScale" At="O.CalendarAt" ItemsOpen="O.CalendarItemsOpen" OnView="CalendarViewHandler" OnDates="CalendarDates"
+              ItemsPx="O.CalendarItemsWidth" OnItemsWidth="CalendarItemsWidthHandler" OnKey="KeyDown" />
 }
 else if (View == "analytics")
 {
@@ -69,7 +70,7 @@ else if (View == "list")
                         AllowSorting="true" AllowMultiColumnSorting="true" AllowFiltering="true" FilterMode="FilterMode.Advanced"
                         FilterCaseSensitivity="FilterCaseSensitivity.CaseInsensitive" ShowColumnTitleAsTooltip="false" AllowColumnResize="true" AllowColumnReorder="true"
                         GroupFootersAlwaysVisible="false" ExpandMode="DataGridExpandMode.Multiple" ShowExpandColumn="false"
-                        GroupRowExpand="g => { if (IsProjectGroup(g)) SetProjectCollapsed(g, false); else shutGroups.Remove(ShutKey(g)); }" GroupRowCollapse="g => { if (IsProjectGroup(g)) SetProjectCollapsed(g, true); else shutGroups.Add(ShutKey(g)); }"
+                        GroupRowExpand="g => { if (IsProjectGroup(g)) SetProjectCollapsed(g, false); else SetGroupCollapsed(g, false); }" GroupRowCollapse="g => { if (IsProjectGroup(g)) SetProjectCollapsed(g, true); else SetGroupCollapsed(g, true); }"
                         GridLines="DataGridGridLines.Horizontal" EmptyText="Nothing matches the filters."
                         RowRender="RowRender" GroupRowRender="GroupRowRender" Settings="gridSettings" SettingsChanged="SaveGridSettings" LoadSettings="LoadGridSettings">
             <GroupHeaderTemplate>
@@ -193,7 +194,7 @@ else
                     @foreach (BoardColumn col in projects[0].Sections[0].Columns)
                     {
                         @* a click selects a status column, Shift-click adds it (the click stops here, so the board does not let go of it); the menu (double-click) then offers Merge *@
-                        <section class="col head-only" data-key="@col.Key" @onclick="e => HeaderClick(col.Key, e)" @onclick:stopPropagation="true" @ondrop="() => DropColumn(HeadKeys, BoardModel.ColumnKey(Opt, col.Key))" @ondrop:stopPropagation="true">
+                        <section class="col head-only @Shut(col)" data-key="@col.Key" @onclick="e => HeaderClick(col.Key, e)" @onclick:stopPropagation="true" @ondrop="() => DropColumn(HeadKeys, BoardModel.ColumnKey(Opt, col.Key))" @ondrop:stopPropagation="true">
                             <Menu @ref="columnMenus[MenuKey(null, col)]" Label="Column options" DoubleClick>
                                 <Activator>
                                     @* drag a header along the row to reorder columns, in every project at once *@
@@ -209,7 +210,7 @@ else
                     @if (Opt.GroupBy == "status") { <button class="add add-col" @onclick="() => AddStatus(null)">+ status</button> }   @* one row for every project: asks which *@
                 </div>
             }
-            @foreach (Project p in projects.Where(x => x.Drawn))
+            @foreach (Project p in projects)
             {
                 <section class="proj" data-proj="@p.Name">
                     @if (Multi)
@@ -234,7 +235,7 @@ else
                                         @foreach (BoardColumn col in sec.Columns)
                                         {
                                             @* data-drop / data-key: wwwroot/js/app.js drags with pointer events and sends synthetic dragstart / drop events to these handlers *@
-                                            <section class="col @(col.Absent ? "absent" : "")" data-drop data-key="@col.Key" data-hint="@(col.Absent ? $"{p.Name} has no {col.Label} status: drop a card here to add it" : null)" @ondrop="() => Drop(p, col, null)" @ondrop:stopPropagation="true">
+                                            <section class="col @(col.Absent ? "absent" : "") @Shut(col)" data-drop data-key="@col.Key" data-hint="@(col.Absent ? $"{p.Name} has no {col.Label} status: drop a card here to add it" : null)" @ondrop="() => Drop(p, col, null)" @ondrop:stopPropagation="true">
                                                 @if (!Aligned)
                                                 {
                                                     <Menu @ref="columnMenus[MenuKey(p, col)]" Label="Column options" DoubleClick>
@@ -246,7 +247,7 @@ else
                                                         <Items>@GroupActions(p, col, "column")</Items>
                                                     </Menu>
                                                 }
-                                                <div class="lane" data-drop>@Cards(p, col, col.Items, null)</div>
+                                                <div class="lane" data-drop>@if (Shut(col) is null) { @Cards(p, col, col.Items, null) }</div>
                                             </section>
                                         }
                                         @if (Opt.GroupBy == "feature") { <button class="add add-col" @onclick="() => AddFeature(p)">+ feature</button> }   @* a new feature is a new column *@
@@ -271,6 +272,12 @@ else
         <button class="btn ghost hide-sel" data-sk @onclick="HideSelected">Hide</button>
         <button class="btn ghost" @onclick="() => selected.Clear()">Clear</button>
     </div>
+}
+
+@if (openMenu is { } at)
+{
+    @* #wi278 2.5: a Shift+click on the one selected item: where to open it (a pane or a window), in the board, the list and the calendar alike *@
+    <OpenItemMenu X="at.X" Y="at.Y" OnPane="() => OpenInPane(at.Root, at.Id)" OnWindow="() => OpenInWindow(at.Root, at.Id)" OnClosed="CloseOpenMenu" />
 }
 
 @code {
@@ -307,6 +314,7 @@ else
         @if (col.Key != BoardModel.Unassigned)
         {
             <MenuItem OnClick="() => Set(BoardModel.ToggleHidden(O, BoardModel.ColumnKey(Opt, col.Key)))">Hide @noun</MenuItem>
+            <MenuItem OnClick="() => ToggleCollapsed(col.Key)">@(Shut(col) is null ? "Collapse" : "Expand") @noun</MenuItem>
         }
         @if (p is not null && Opt.GroupBy == "feature" && p.Features.FirstOrDefault(f => f.Path == col.Key) is { } feature)
         {
@@ -361,7 +369,7 @@ else
         <div class="head-row cat-cols swim-cols" @ondrop="() => DropColumn(keys, null)">
             @foreach (BoardColumn col in sec.Columns)
             {
-                <section class="col head-only" data-key="@col.Key" @ondrop="() => DropColumn(keys, BoardModel.ColumnKey(Opt, col.Key))" @ondrop:stopPropagation="true">
+                <section class="col head-only @Shut(col)" data-key="@col.Key" @ondrop="() => DropColumn(keys, BoardModel.ColumnKey(Opt, col.Key))" @ondrop:stopPropagation="true">
                     <Menu @ref="columnMenus[MenuKey(p, col)]" Label="Column options" DoubleClick>
                         <Activator>
                             <header class="col-h hov @(selectedColumns.Contains(col.Key) ? "selected" : "")" data-sk tabindex="0" data-hint="Click to select · double-click for options · drag to reorder" data-drag-col="@(col.Key != BoardModel.Unassigned)" @onclick="e => HeaderClick(col.Key, e)" @onclick:stopPropagation="true" @onkeydown="e => HeaderKey(MenuKey(p, col), e)"
@@ -387,8 +395,8 @@ else
             <div class="cat-cols swim" data-swim="@row.Key" @ondrop="() => DropRow(null)">
                 @foreach (BoardColumn cell in row.Columns)
                 {
-                    <section class="col" data-drop data-cell="@cell.Key" @ondrop="() => Drop(p, cell, row.Key)" @ondrop:stopPropagation="true">
-                        <div class="lane" data-drop>@Cards(p, cell, cell.Items, row.Key)</div>
+                    <section class="col @Shut(cell)" data-drop data-cell="@cell.Key" @ondrop="() => Drop(p, cell, row.Key)" @ondrop:stopPropagation="true">
+                        <div class="lane" data-drop>@if (Shut(cell) is null) { @Cards(p, cell, cell.Items, row.Key) }</div>
                     </section>
                 }
             </div>

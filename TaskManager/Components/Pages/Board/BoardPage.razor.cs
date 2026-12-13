@@ -17,14 +17,14 @@ namespace TaskManager.Components.Pages;
 public partial class BoardPage
 {
     [Inject] private SettingsStore Settings { get; set; } = default!;
+    [Inject] private IServiceProvider Provider { get; set; } = default!;
 
     /// <summary>One open repository on the board: its items and features, and the columns they fall into under the current options.</summary>
     private sealed record Project(string Root, string Name, IReadOnlyList<WorkItem> Items, IReadOnlyList<Feature> Features,
         IReadOnlyDictionary<string, string> Names, IReadOnlyList<BoardSection> Sections, IReadOnlyDictionary<string, string> Colours, IReadOnlyList<string> Statuses,
         IReadOnlySet<int> Dirty,   // the items with uncommitted changes (the card's marker; empty while a commit is chosen)
         IReadOnlySet<int> Failing,   // the items a linked test of which failed in the newest results (the card's marker)
-        IReadOnlyDictionary<int, int> Bugs,   // each item's unresolved bugs: open subtasks too (SubtaskTally)
-        bool Drawn = true)   // false: nothing of it is shown (every group empty after the filters), so it has no heading, rows or groups (BoardModel.DrawnProjects)
+        IReadOnlyDictionary<int, int> Bugs)   // each item's unresolved bugs: open subtasks too (SubtaskTally)
     {
         public IEnumerable<(string? Category, BoardColumn Column)> Flat => Sections.SelectMany(s => s.Columns.Select(c => (s.Category, c)));
     }
@@ -440,11 +440,7 @@ public partial class BoardPage
         IReadOnlyList<FieldValue> statusColumns = BoardModel.StatusColumns(reads.Select(x => x.Statuses), reads.Count > 1 ? O.Merges : null);
         // Build reads the project's own git history and files (the commit filter, which waits for git at the start), so it runs inside it
         projects = reads.Select(x => new Project(x.Root, Path.GetFileName(x.Root), x.Items, x.Features, x.Names,
-            Workspace.In(x.Root, () => BoardModel.Build(x.Items, x.Features, x.Lanes, (Workspace.IsGitReady(x.Root) ? Opt : Opt with { Commit = "any" }) with { ShowEmpty = true }, Today, statusColumns)), SameColours(x.Root, BoardModel.ColourMap(O.ColorBy, x.Items, x.Features)), x.Statuses, x.Dirty, x.Failing, x.Bugs)).ToList();
-        // empty categories go once every project is built: a column is dropped only when it is empty in all of them
-        IReadOnlyList<IReadOnlyList<BoardSection>> kept = BoardModel.DropEmpty([.. projects.Select(p => p.Sections)], Opt);
-        IReadOnlyList<bool> drawn = BoardModel.DrawnProjects(kept, Opt);
-        projects = [.. projects.Select((p, n) => p with { Sections = kept[n], Drawn = drawn[n] })];
+            Workspace.In(x.Root, () => BoardModel.Build(x.Items, x.Features, x.Lanes, (Workspace.IsGitReady(x.Root) ? Opt : Opt with { Commit = "any" }), Today, statusColumns)), SameColours(x.Root, BoardModel.ColourMap(O.ColorBy, x.Items, x.Features)), x.Statuses, x.Dirty, x.Failing, x.Bugs)).ToList();
         // statuses are per project: a column its project lacks stays (empty, unavailable) only under a shared header row, else it is left out
         bool aligned = Aligned;
         projects = [.. projects.Select(p => p with { Sections = BoardModel.MarkAbsent(p.Sections, Opt, p.Statuses, aligned) })];
@@ -472,7 +468,7 @@ public partial class BoardPage
                 if (!sameColumn.TryGetValue((a, b), out bool same)) sameColumn[(a, b)] = same = a.Key == b.Key && a.Label == b.Label && a.Items.SequenceEqual(b.Items);
                 return same;
             }
-            rows = [.. projects.SelectMany((p, n) => !p.Drawn ? [] : BoardModel.Rows(p.Sections, p.Names, p.Root, p.Name, n * 1000, p.Bugs))
+            rows = [.. projects.SelectMany((p, n) => BoardModel.Rows(p.Sections, p.Names, p.Root, p.Name, n * 1000, p.Bugs))
                 .Select(r => was.TryGetValue(r.Key, out GridRow? old) && old with { Column = r.Column } == r && Same(old.Column, r.Column) ? old : Made(r))];
             groups = rows.GroupBy(r => r.Group).ToDictionary(g => g.Key, g => (g.First().Column, g.First().Category, g.First().Root));
         }
@@ -558,12 +554,37 @@ public partial class BoardPage
         if (Workspace.ViewRoot is string root) Settings.SaveBoardSoon(root, O, Time, panes: Popups.Panes, pane: Mine);   // the repository keeps the last used; the pane keeps its own (#wi267)
     }
 
+    /// <summary>
+    /// "shut" for a column the user collapsed, else null (#wi278 2.4): one saved choice for the board's column, the list's group and the calendar's group. The board draws it
+    /// as a narrow strip with its name and count, the list and the calendar as the group's heading and count; none shows its items, and each takes drops where it took them.
+    /// </summary>
+    private string? Shut(BoardColumn col) => Shut(col.Key);
+    private string? Shut(string column) => BoardModel.IsCollapsed(O, BoardModel.ColumnKey(Opt, column)) ? "shut" : null;
+
+    private readonly HashSet<string> reopenGroups = [];   // list groups "Expand group" just opened: the grid's group row is told to open once (Radzen keeps its own state)
+
+    /// <summary>The column menu's Collapse / Expand, in every view; the list's and the calendar's chevrons on a column's group do the same.</summary>
+    private void ToggleCollapsed(string column)
+    {
+        string key = BoardModel.ColumnKey(Opt, column);
+        if (BoardModel.IsCollapsed(O, key)) reopenGroups.Add(key);
+        Set(BoardModel.ToggleCollapsed(O, key));
+    }
+
+    /// <summary>The list's chevron on a column's group: the same saved choice as Collapse group.</summary>
+    private void SetGroupCollapsed(Group g, bool collapsed)
+    {
+        if (IsSwimGroup(g)) { if (collapsed) shutGroups.Add(ShutKey(g)); else shutGroups.Remove(ShutKey(g)); return; }
+        if (GroupOf(g) is var (col, _, _) && (Shut(col) is not null) != collapsed) ToggleCollapsed(col.Key);
+    }
+
     // ── Calendar view: the Roadmap component draws the board's columns as groups, or the rows with the columns inside them ──
-    private IReadOnlyList<RoadmapSource> RoadmapProjects => projects.Where(p => p.Drawn).Select(p => new RoadmapSource(p.Root, p.Name, p.Sections, p.Colours)).ToList();
+    private IReadOnlyList<RoadmapSource> RoadmapProjects => projects.Select(p => new RoadmapSource(p.Root, p.Name, p.Sections, p.Colours)).ToList();
     /// <summary>A click on a calendar bar or row: Ctrl/⌘ toggles it in the selection, Shift selects the range in date order (#wi253), a plain one selects it alone or opens it (ItemClick).</summary>
     private void PickFrom((string Root, int Id, MouseEventArgs E) at)
     {
         Project p = ProjectOf(at.Root);
+        if (ShiftOnTheSelected(p, at.Id, at.E)) { itemClicked = true; StateHasChanged(); return; }
         if (at.E.ShiftKey || at.E.CtrlKey || at.E.MetaKey)
         {
             itemClicked = true;   // on its way up, the background must not let go of it
@@ -590,6 +611,15 @@ public partial class BoardPage
     }
     private Action<(string, DateOnly, bool?)>? calendarView;
     private Action<(string, DateOnly, bool?)> CalendarViewHandler => calendarView ??= EventUtil.AsNonRenderingEventHandler<(string, DateOnly, bool?)>(CalendarView);
+
+    /// <summary>The calendar's items column dragged to a width, or back to the default (null, #wi256 1.1): kept with the view options; nothing is drawn (the calendar has drawn it).</summary>
+    private void CalendarItemsWidth(int? px)
+    {
+        BoardOptions o = O with { CalendarItemsWidth = px };
+        if (o != O) Remember(o);
+    }
+    private Action<int?>? calendarItemsWidth;
+    private Action<int?> CalendarItemsWidthHandler => calendarItemsWidth ??= EventUtil.AsNonRenderingEventHandler<int?>(CalendarItemsWidth);
 
     /// <summary>A calendar bar dragged (#wi259): its new dates are shown at once and written as the Details' date editor writes them (WorkItemsApi.SetDates, one write).</summary>
     private Task CalendarDates((string Root, int Id, DateOnly? Started, DateOnly? Due) at)
@@ -636,7 +666,7 @@ public partial class BoardPage
     private Dictionary<int, (BoardColumn Column, string? Category, string Root)> groups = [];
     private string? groupedSwim;                      // the swimlane field the grid's group descriptors include
     private DataGridSettings? gridSettings;   // column widths, order, visibility, sort and filters, remembered per repository
-    private readonly HashSet<string> shutGroups = [];   // collapsed groups, by project and column key (and row value, for a row-value group), kept across re-renders and data reloads
+    private readonly HashSet<string> shutGroups = [];   // collapsed row-value groups, by project, column key and row value, kept across re-renders and data reloads (a column's group is the saved Collapsed choice)
     private bool? groupedMulti;               // whether the grid's group descriptors include the project level
     private bool groupedCols = true;          // ... and the column level (the list's groups; none = flat, or only projects and subgroups)
     private bool? subtasksApplied;            // the ShowSubtasks setting last pushed into the grid's expanded rows
@@ -699,7 +729,8 @@ public partial class BoardPage
         if (O.ColorBy != "none") args.Attributes["data-tint"] = "";   // a wash of it over the whole row
         args.Attributes["onclick"] = EventUtil.AsNonRenderingEventHandler<MouseEventArgs>(e =>   // the board's select click, anywhere on the row; it renders only when it changed something
         {
-            if (e.ShiftKey || e.CtrlKey || e.MetaKey) { ModifiedSelect(p, it, e, () => [ListOrder(p)]); StateHasChanged(); }
+            if (ShiftOnTheSelected(p, it.Id, e)) StateHasChanged();
+            else if (e.ShiftKey || e.CtrlKey || e.MetaKey) { ModifiedSelect(p, it, e, () => [ListOrder(p)]); StateHasChanged(); }
             else RowItemClick(p, it.Id, e);
         });
         args.Attributes["ondragstart"] = EventCallback.Factory.Create<DragEventArgs>(this, () => StartCardDrag(p, it, row.Column.Key, SwimOf(row)));
@@ -768,8 +799,9 @@ public partial class BoardPage
         args.Attributes["onclick"] = Quiet(e => ColumnClick(col.Key, e));   // Shift-click selects the group, as a column header; a plain click is the grid's (fold)
         if (Opt.GroupBy == "status") args.Attributes["data-path-fill"] = $"var({Ui.Band(col.Label)})";   // the status pill's colour, as the group header wears it
         args.Attributes["ondrop"] = EventCallback.Factory.Create<DragEventArgs>(this, () => Drop(ProjectOf(root), col, null));   // the column's end; the item keeps its row value
-        // only ever false: Radzen takes Expanded = true as "keep open" and ignores the chevron; the collapse/expand events keep shutGroups current
-        if (shutGroups.Contains(ShutKey(args.Group!))) args.Expanded = false;
+        // Radzen takes Expanded = true as "keep open" and ignores the chevron, so it is set only once after "Expand group"; the collapse/expand events keep the saved choice current
+        if (reopenGroups.Contains(BoardModel.ColumnKey(Opt, col.Key))) args.Expanded = true;
+        else if (Shut(col) is not null) args.Expanded = false;
     }
 
     private readonly HashSet<string> reopenProjects = [];   // projects the name's menu just expanded: the list's group row is told to open once
@@ -828,6 +860,7 @@ public partial class BoardPage
     {
         if (firstRender) AppLog.MarkOnce("first-render");   // the start's timing marks: the first page drawn (the skeleton, usually)
         reopenProjects.Clear();   // the list has drawn them open once; from here Radzen's own state keeps them so
+        reopenGroups.Clear();
         if (grid is null) return;
         bool grouping = Multi || Opt.GroupBy != BoardModel.NoSwimlane || Opt.Swimlane != BoardModel.NoSwimlane;   // nothing to group by: the flat list
         if ((grouping && grid.Groups.Count == 0) || groupedMulti != Multi || groupedSwim != Opt.Swimlane || groupedCols != (Opt.GroupBy != BoardModel.NoSwimlane))   // grouped by project (when several), column, then row value (when set); the group panel stays hidden
@@ -866,6 +899,7 @@ public partial class BoardPage
     /// <summary>A click selects the card (and only it); on the one selected card it opens it; Ctrl/⌘-click adds it to the selection or removes it; Shift-click selects the range from the anchor within its row (#wi253). A drag fires no click.</summary>
     private void CardClick(Project p, WorkItem it, MouseEventArgs e)
     {
+        if (ShiftOnTheSelected(p, it.Id, e)) return;
         if (e.ShiftKey || e.CtrlKey || e.MetaKey) ModifiedSelect(p, it, e, () => BoardModel.CardOrders(p.Sections));
         else ItemClick(p, it.Id, e);
     }
@@ -895,6 +929,47 @@ public partial class BoardPage
         selectedColumns.Clear();
         if (Popups.MenuExpanded) Popups.Examine(key);
         StateHasChanged();   // the handler of a list row or calendar bar does not render by itself
+    }
+
+    // ── #wi278 2.5: a Shift+click on the one selected item asks where to open it ──
+
+    private (string Root, int Id, double X, double Y)? openMenu;   // the popup's item and the pointer's place
+    private (double X, double Y) lastPointer = (120, 120);   // where the last click on an item was: Shift+Enter on the selected item opens the popup there
+
+    /// <summary>
+    /// A Shift+click (alone, no Ctrl/⌘) on the item that is the whole selection opens the popup of Open in new pane / Open in new window at the pointer and returns true; any
+    /// other click is left to its caller (Shift+click elsewhere is still #wi253's range). The one rule of the board, the list and the calendar.
+    /// </summary>
+    private bool ShiftOnTheSelected(Project p, int id, MouseEventArgs e)
+    {
+        lastPointer = (e.ClientX, e.ClientY) is (0, 0) && e.Detail == 0 ? lastPointer : (e.ClientX, e.ClientY);
+        if (!e.ShiftKey || e.CtrlKey || e.MetaKey || selected.Count != 1 || !selected.Contains((p.Root, id))) return false;
+        openMenu = (p.Root, id, lastPointer.X, lastPointer.Y);
+        return true;
+    }
+
+    private void CloseOpenMenu()
+    {
+        if (openMenu is null) return;
+        openMenu = null;
+        InvokeAsync(StateHasChanged);
+    }
+
+    /// <summary>"Open in new pane": the item's page in a new pane right of the tracked one; an item of another project makes it the active one first, as a click that opens it does.</summary>
+    private void OpenInPane(string root, int id)
+    {
+        Project p = ProjectOf(root);
+        if (!IsActive(p)) Workspace.Open(p.Root);
+        if (Pane is { } here) Popups.Panes.Activate(here);   // the new pane goes right of the pane the click was in
+        Popups.Panes.Open($"item/{id}");
+    }
+
+    /// <summary>"Open in new window": the item's page alone in a separate window of this app (the one "Separate window" on the item page opens).</summary>
+    private void OpenInWindow(string root, int id)
+    {
+        if (Provider.GetService(typeof(WindowLauncher)) is not WindowLauncher launch) { Popups.Toast("This window can't open another one.", ToastKind.Warning); return; }
+        (bool ok, string message) = launch(root, id);
+        if (!ok) Popups.Toast(message, ToastKind.Warning);
     }
 
     /// <summary>A plain click on a list pill (or its picker) is the pill's: it must not select the row, or let go of the selected one, on its way up.</summary>
@@ -1195,7 +1270,13 @@ public partial class BoardPage
     /// </summary>
     private async Task KeyDown(KeyboardEventArgs e)
     {
+        if (e.Key == "Enter" && e.ShiftKey && !e.CtrlKey && !e.MetaKey && selected.Count == 1 && selected.First() is (string root, int id))   // Shift+Enter: the Shift+click's popup, from the keyboard
+        {
+            openMenu = (root, id, lastPointer.X, lastPointer.Y);
+            return;
+        }
         int dir = e.Key switch { "ArrowUp" => -1, "ArrowDown" => 1, "ArrowLeft" => -2, "ArrowRight" => 2, _ => 0 };
+        if (View == "calendar" && Math.Abs(dir) != 1) return;   // #wi256 2.1: the calendar takes up / down like the list; left / right scroll its timeline
         if (selectedProjects.Count > 0 && Math.Abs(dir) == 1) { Workspace.MoveTabs(selectedProjects, dir); return; }   // projects first: their headings are what is selected
         if (selectedRows.Count > 0 && Math.Abs(dir) == 1) { MoveRows(dir); return; }   // then rows
         if (selectedColumns.Count > 0 && Math.Abs(dir) == (View == "list" ? 1 : 2)) { MoveColumns(Math.Sign(dir)); return; }   // then the columns: the list's groups with up / down, the board's with left / right
@@ -1210,7 +1291,8 @@ public partial class BoardPage
         if (Math.Abs(dir) == 1)
         {
             // The keys work on what is shown. The target is worked out first from the shown order; a press that moves nothing changes nothing (no sort dropped, nothing saved).
-            ArrowMove? edge = BoardModel.EdgeMove(cells, at, picked, dir, View == "list", c => ShownIds(p, c));   // at the cell's edge the cards move on, as a drop there
+            // the calendar is read down like the list (its groups are the columns); with rows its groups are the rows, so at a sub-group's edge the item stays (#wi256 2.1)
+            ArrowMove? edge = View == "calendar" && at.Swim is not null ? null : BoardModel.EdgeMove(cells, at, picked, dir, View is "list" or "calendar", c => ShownIds(p, c));   // at the cell's edge the cards move on, as a drop there
             if (edge is null && ReferenceEquals(BoardModel.Step(O, ids, ids.Where(Picked).ToList(), dir), O)) return;
             // A card the write is sure to refuse (an archived one can't change status) makes the press a no-op, decided before anything is touched.
             if (edge is not null && Moving().Any(m => m.Item1.Archived && Steps(m.Item1, m.Item2, m.Item3, edge.Target.Items, edge.Target.Swim).Any(s => s.Field == "status"))) return;
@@ -1420,7 +1502,7 @@ public partial class BoardPage
         string? newPath = null;
         if (!await RunInBackground(() => { (bool renamed, string why, newPath) = WorkItemsApi.RenameFeature(f.Path, name); return (renamed, why); }, what: "WorkItemsApi.RenameFeature(", root: p.Root) || newPath is null) return;
         string oldKey = BoardModel.FeatureKey(f.Path), newKey = BoardModel.FeatureKey(newPath);   // the column keeps its place and its hidden state
-        Set(O with { Order = O.Order?.Select(k => k == oldKey ? newKey : k).ToList(), Hidden = O.Hidden?.Select(k => k == oldKey ? newKey : k).ToList() });
+        Set(O with { Order = O.Order?.Select(k => k == oldKey ? newKey : k).ToList(), Hidden = O.Hidden?.Select(k => k == oldKey ? newKey : k).ToList(), Collapsed = O.Collapsed?.Select(k => k == oldKey ? newKey : k).ToList() });
     }
 
     private Task<string?> Ask(string title, string placeholder, string action) => Popups.Prompt(title, placeholder, action);

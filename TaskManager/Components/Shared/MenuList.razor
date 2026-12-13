@@ -81,6 +81,12 @@
             await OnEscape.InvokeAsync();
             return;
         }
+        // a shortcut letter (MenuItem.Letter) picks its entry while this list has the key; with a modifier it is some other chord (Ctrl+N), and a disabled entry never picks
+        if (!e.CtrlKey && !e.AltKey && !e.MetaKey && Enabled.FirstOrDefault(i => i.Answers(e.Key)) is { } lettered)
+        {
+            await lettered.Pick();
+            return;
+        }
         string prev = Horizontal ? "ArrowLeft" : "ArrowUp", next = Horizontal ? "ArrowRight" : "ArrowDown";
         int step = e.Key == next || (e.Key == "Tab" && !e.ShiftKey) ? 1 : e.Key == prev || e.Key == "Tab" ? -1 : 0;
         List<MenuItem> on = [.. Enabled];

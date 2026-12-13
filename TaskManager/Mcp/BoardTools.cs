@@ -148,7 +148,7 @@ public sealed partial class BoardTools(BoardHost? host = null)
         IReadOnlyList<WorklogEntry> feed = NotesApi.GetWorklog(id);
         if (!include) return ([], feed.Count);
         List<WorklogRow> rows = [.. feed.Where(f => since is null || f.At >= since).Select(f => f.Note is { } n
-            ? new WorklogRow(Stamp(n.Created), n.By, "note", n.Title, n.Id, detailed ? n.Body : null)
+            ? new WorklogRow(Stamp(f.At), n.By, "note", n.Title, n.Id, detailed ? n.Body : null)   // a note edited on a later day is at that edit (#wi215 1.37)
             : new WorklogRow(Stamp(f.At), f.By, f.Kind, f.Text))];
         int? cap = limit ?? (detailed ? null : 20);
         return (cap is int n2 ? rows.Take(n2).ToList() : rows, feed.Count);

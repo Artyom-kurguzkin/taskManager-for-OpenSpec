@@ -13,7 +13,7 @@ public sealed partial class BoardTools
     internal const int ChatTextCap = 20_000;
 
     [McpServerTool(Name = "board_chats", ReadOnly = true, UseStructuredContent = true)]
-    [Description("Search and read the project's past agent chats (this computer's and synced ones): words find turns best first; chat returns one chat's turns; item lists the chats that touched a work item. Read only.")]
+    [Description("Search and read the project's past agent chats (kept on this computer, never synced): words find turns best first; chat returns one chat's turns; item lists the chats that touched a work item. Read only.")]
     public Task<ChatsResult> BoardChats(
         [Description("Words to find in the chats' prompts, replies, tool calls and board events (stemmed, the last a prefix): answers hits, best first.")] string? query = null,
         [Description("A chat id (as the hits and the chats list give it): answers its turns as text from `from`, up to 20,000 characters; `next` is the turn to pass as `from` for the rest. With `query`, searches this chat only.")] string? chat = null,

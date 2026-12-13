@@ -231,7 +231,7 @@
 
 /* ───────────────────────────────────────────── layout ───────────────────────────────────────────── */
 @layer layout {
-  #app { position: relative; display: grid; grid-template-columns: auto minmax(0, 1fr); height: calc(100vh - var(--bar-h)); margin-top: var(--bar-h); overflow: hidden; }   /* relative: the splitters sit on the borders of its columns (#wi239) */
+  #app { position: relative; display: grid; grid-template-columns: auto minmax(0, 1fr); height: calc(100vh - var(--foot-h)); overflow: hidden; }   /* relative: the splitters sit on the borders of its columns (#wi239) */
   main { min-width: 0; padding: 4px 12px 0; overflow-y: auto; display: flex; flex-direction: column; }
   /* a scroll area with edge fades only while content continues past that edge (app.js sets .more-right / .more-bottom) */
   .scx { position: relative; flex: 1; min-height: 0; overflow: hidden; }
@@ -265,7 +265,7 @@
 /* ───────────────────────────────────────────── nav ───────────────────────────────────────────── */
 @layer nav {
   /* wide windows: an icon rail; ☰ expands it to labels, the view options and the hidden columns */
-  nav.side { position: sticky; top: 0; z-index: 20; display: flex; flex-direction: column; gap: 2px; width: 44px; height: calc(100vh - var(--bar-h));
+  nav.side { position: sticky; top: 0; z-index: 20; display: flex; flex-direction: column; gap: 2px; width: 44px; height: calc(100vh - var(--foot-h));
     padding: 6px 4px; overflow: hidden auto; background: var(--paper); border-right: 2px solid var(--line-soft); }
   nav.side.expanded { width: var(--menu-w, 240px); }   /* --menu-w: the width dragged to or set with Alt+[ / Alt+] (app.js, 180-480) */
   .nav-btn { display: flex; align-items: center; gap: 10px; flex: none; min-height: 34px; padding: 0 8px; border: 2px solid transparent;
@@ -371,8 +371,10 @@
   .sk-card { height: 64px; border-radius: var(--r); }
   .sk-card.tall { height: 104px; }
   nav.side .sk-btn { width: 26px; height: 26px; margin: 4px 5px 6px; border-radius: 8px; flex: none; }
-  .col { width: 230px; min-height: calc(100vh - 110px); display: flex; flex-direction: column; gap: 6px; padding: 2px 4px; border-radius: 10px; transition: background .15s; }
+  .col { width: 230px; min-height: calc((100vh - 110px) / var(--zoom, 1)); display: flex; flex-direction: column; gap: 6px; padding: 2px 4px; border-radius: 10px; transition: background .15s; }
   .col > .lane:last-child { flex: 1; }
+  .col.shut { width: 44px; }   /* a collapsed column (#wi278 2.4): its name and count down a narrow strip, no cards; still takes drops */
+  .col.shut .col-h { writing-mode: vertical-rl; padding: 8px 2px; align-self: center; }
   .col.absent { background: repeating-linear-gradient(135deg, transparent 0 9px, var(--line-soft) 9px 10px); opacity: .6; }   /* another project's status this one lacks: a drop asks to add it */
   .col-h { display: flex; align-items: baseline; gap: 8px; padding: 2px 8px; align-self: flex-start; user-select: none; }   /* the pointer changes only once a drag is under way */
   .col-h h3 { font-size: var(--t-md); }
@@ -726,6 +728,8 @@
   /* the app's own menus (Menu.razor): the list is fixed-positioned next to its activator by app.js */
   .menu-wrap { display: inline-block; position: relative; }
   .menu-backdrop { position: fixed; inset: 0; z-index: 40; }
+  .open-at { position: fixed; z-index: 60; width: 1px; height: 1px; }   /* #wi278 2.5: the pointer's place (left/top inline), which the open-in popup hangs off */
+  .open-at .open-pin { display: block; width: 1px; height: 1px; pointer-events: none; }
   .menu-pop { position: fixed; z-index: 50; visibility: hidden; display: flex; flex-direction: column; gap: 2px; min-width: 200px;
     max-height: 60vh; overflow-y: auto; padding: 6px; background: var(--card); color: var(--ink);
     border: 2px solid var(--line); border-radius: 14px; box-shadow: 4px 4px 0 var(--shadow); }
@@ -737,6 +741,9 @@
   .menu-item.cur { background: var(--sun); color: var(--on-fill); font-weight: 700; }
   .menu-item.cur::after { content: "✓"; margin-left: auto; padding-left: 12px; }
   .menu-item svg { width: 15px; height: 15px; }
+  /* #wi215 1.39: a shortcut letter (MenuItem Letter) is a muted key label at the right of the row, [n]; the entry's own text stays its label */
+  .menu-item[data-key]::after { content: "[" attr(data-key) "]"; margin-left: auto; padding-left: 18px; color: var(--ink-2); font: 500 12px var(--f-mono); }
+  .menu-item[data-key]:hover::after, .menu-item[data-key]:focus::after { color: inherit; }
   .menu-filter { position: sticky; top: -6px; z-index: 1; margin: 0 0 4px; padding: 6px 10px; border: 0; border-bottom: 2px solid var(--line-soft); background: var(--card); color: var(--ink); font: 500 14px var(--f-body); outline: none; }
   /* Radzen popups (a dropdown's list, a column's filter), drawn like the menus. Radzen moves an open popup under <body>. */
   .rz-dropdown-panel, .rz-overlaypanel { position: absolute; z-index: 60; min-width: 160px; padding: 6px; background: var(--card); color: var(--ink);
@@ -802,6 +809,10 @@
   .rm-scroll { flex: 1; min-height: 0; overflow: auto; border: 0; border-radius: 0; background: transparent; }
   .rm-grid { --rh: 36px; --hh: 52px; --lw: 340px; display: grid; grid-template-columns: var(--lw) calc(var(--days) * var(--pd)); width: max-content; min-width: 100%; }
   .rm-grid.items-shut { --lw: 40px; }
+  /* #wi256 1.1: the splitter on the items column's right edge: only a 2px accent line shows, on hover, focus and drag (app.js, rtm.rmWatch); the dragged width is --lw, set inline */
+  .rm-split { position: absolute; top: 0; bottom: 0; right: -4px; width: 9px; z-index: 5; cursor: col-resize; touch-action: none; outline: none; }
+  .rm-split::after { content: ""; position: absolute; top: 0; bottom: 0; left: 3px; width: 2px; background: transparent; }
+  .rm-split:hover::after, .rm-split:focus-visible::after, .rm-split.dragging::after { background: var(--accent); }
   .rm-grid.items-shut .rm-label, .rm-grid.items-shut .rm-gmenu, .rm-grid.items-shut .rm-gname, .rm-grid.items-shut .rm-sname, .rm-grid.items-shut .rm-count, .rm-grid.items-shut .rm-n, .rm-grid.items-shut .rm-t, .rm-grid.items-shut .rm-id { display: none; }
   .rm-grid.items-shut .rm-lrow, .rm-grid.items-shut .rm-row.deep, .rm-grid.items-shut .rm-subgroup { justify-content: center; padding: 0; }
   .rm-left { position: sticky; left: 0; z-index: 4; background: var(--paper); border-right: 1.5px solid var(--line); }
@@ -855,7 +866,7 @@
   .rm-bt { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .rm-bar.short, .rm-gbar.short { padding: 0; overflow: visible; }
   .rm-bar.short .rm-bt, .rm-gbar.short .rm-bt { position: absolute; top: 0; left: calc(100% + 8px); overflow: visible; color: var(--ink); }
-  @media (max-width: 860px) { .rm-grid { --lw: 220px; } }
+  @media (max-width: 860px) { .rm-grid { --lw: 220px; } }   /* a dragged width is inline and stays */
 
   .date-in { padding: 2px 8px; font: 500 13px var(--f-body); color: var(--ink); background: var(--card); }
   /* the range picker: a month of day buttons; the start and end are filled, the days between tinted */
@@ -916,7 +927,7 @@ main.panes.tabbed > .pane { grid-row: 2; }
 
 /* ───────── right panel: Ctrl+Shift+> (MainLayout), empty for now; the surface of the side menu, in a third column of the window ───────── */
 #app:has(> aside.right-panel) { grid-template-columns: auto minmax(0, 1fr) minmax(0, min(var(--right-w, 280px), 45vw)); }   /* --right-w: dragged to (app.js, 200-600); never more than 45% of the window, so the panes keep the rest */
-aside.right-panel { position: sticky; top: 0; height: calc(100vh - var(--bar-h)); overflow: hidden auto; padding: 6px 12px; background: var(--paper); border-left: 2px solid var(--line-soft); }
+aside.right-panel { position: sticky; top: 0; height: calc(100vh - var(--foot-h)); overflow: hidden auto; padding: 6px 12px; background: var(--paper); border-left: 2px solid var(--line-soft); }
 /* the agent chat (#wi247): its rules are in chat.css */
 
 /* ───────── panes (#wi255 1.2): the yellow dot marks the pane the side menu tracks; the command palette (Alt+\) opens a new one beside it ───────── */
@@ -1013,15 +1024,18 @@ body.is-splitting { cursor: col-resize; user-select: none; }
   .kind-edits { --kind: var(--stone); }
   .wk-mark { position: absolute; left: -29px; top: 11px; width: 12px; height: 12px; border-radius: 50%; background: var(--kind, var(--stone)); border: 2px solid var(--paper); box-shadow: 0 0 0 1.5px var(--line-soft); }
   .wk-e[data-kind="note"] .wk-mark { top: 14px; box-shadow: 0 0 0 1.5px var(--line); }
-  .wk-main { min-width: 0; }
-  /* #wi215 1.29: the author and time are the right end of the header line (a wrapping flex row: tag, title, then .wk-meta pushed right); the text and pictures are plain blocks below, the whole width */
-  .wk-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; min-width: 0; overflow-wrap: anywhere; }
+  .wk-main { display: flow-root; min-width: 0; }   /* holds the floated author and time inside its entry */
+  /* #wi215 1.29, bug n1047: the author and time (.wk-meta, first in the line's markup) float at the right end of the entry's first line; the tag, title and text are plain inline text that
+     wraps around them, then the full width below. No column and no row of their own: a flex row's wrap put them on a row of their own under any title longer than the line. */
+  .wk-line { min-width: 0; overflow-wrap: anywhere; }
+  .wk-line .wk-tag { margin-right: 4px; }
   .wk-title { font-weight: 700; }
-  .wk-from { font-size: var(--t-xs); }
+  .wk-from { margin-left: 4px; font-size: var(--t-xs); }
   .wk-kind { font-size: var(--t-xs); font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--ink-2); }   /* an agent event's kind (started, tests green, done...) */
   .wk-etext { white-space: pre-line; }   /* the breaks of a multi-line event text show */
-  .wk-meta { margin-left: auto; display: flex; align-items: baseline; gap: 12px; white-space: nowrap; }
-  .wk-ev .wk-line > :first-child:not(.wk-tag) { flex: 1 1 14em; }   /* an event's text takes the line and wraps in it; the meta stays at the right end */
+  .wk-meta { float: right; margin-left: 16px; white-space: nowrap; }   /* a block of inline text, so its baseline is the first line's (a flex box set its small text at the top) */
+  .wk-meta > .wk-time { display: inline-block; margin-left: 12px; }
+  .wk-line:has(> .wk-meta:only-child) + .wk-body { padding-top: 0; }   /* a note with no heading: its text starts on the author's line */
   .wk-by { font-size: var(--t-xs); }
   .wk-time { min-width: 3.2em; text-align: right; font-size: var(--t-xs); color: var(--ink-2); }
   .wk-note { --stroke: transparent; --fill: transparent; padding: 8px 12px; }   /* a note is not a card: it sits on the page like the events */
@@ -1149,8 +1163,6 @@ body.is-splitting { cursor: col-resize; user-select: none; }
   .wk-tick[aria-checked="true"]:hover::before { background: var(--kind); filter: brightness(.92); }
   .wk-tick:focus-visible { outline: 2px solid var(--ink); outline-offset: 0; }
   /* the entry's tag says the same: an empty square before it while pending, a ticked one once done */
-  .wk-tag[data-state]::before { content: ""; display: inline-grid; place-items: center; width: 11px; height: 11px; margin-right: 5px; vertical-align: -1px; border: 1.5px solid currentColor; border-radius: 3px; font-size: 9px; line-height: 1; }
-  .wk-tag[data-state="done"]::before { content: "✓"; border-color: var(--kind); background: var(--kind); color: var(--on-fill); }
   .wk-bug .wk-body { font-size: var(--t-md); }
 }
 
@@ -1393,22 +1405,41 @@ body.is-splitting { cursor: col-resize; user-select: none; }
   #blazor-error-ui .dismiss { margin-left: auto; cursor: pointer; }
 }
 
-/* ───────── window bar (#wi255 1.18, 1.20): the window's own title bar (no native caption, WindowFrame): icon and title, the hovered or focused control's data-hint
-   (one muted line, app.js), then minimise / maximise / close drawn like Windows 11's (46 x 32, Segoe Fluent Icons glyphs, close turns red). Its colours are the theme's
-   caption colours (--cap, --cap-ink, set by MainLayout from Themes). app.js: a press on it drags the window, a double-click maximises, the .win-edge strips resize. .hot/.down: the window lights a button (WindowFrame's input sink takes the mouse over them, #wi255 1.21). ───────── */
-:root { --bar-h: 32px; }
-.win-bar { position: fixed; top: 0; left: 0; right: 0; z-index: 30; display: flex; align-items: center; height: var(--bar-h); padding-left: 12px; background: var(--cap, var(--paper)); color: var(--cap-ink, var(--ink)); border-bottom: 1px solid color-mix(in srgb, var(--cap-ink, var(--ink)) 12%, transparent); user-select: none; -webkit-user-select: none; }
-.win-icon { width: 16px; height: 16px; flex: none; margin-right: 10px; pointer-events: none; }
-.win-title { flex: none; max-width: 40%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font: 400 12px "Segoe UI Variable Text", "Segoe UI", var(--f-body); }
-.win-hint { flex: 1; min-width: 0; padding: 0 16px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; text-align: center; color: color-mix(in srgb, var(--cap-ink, var(--ink)) 70%, transparent); font-size: var(--t-xs); line-height: var(--bar-h); }
-.win-buttons { display: flex; flex: none; align-self: stretch; }
+/* ───────── window buttons and hints footer (#wi266; the window bar of #wi255 1.18, 1.20 is gone): the app starts at the top of the window. Minimise / maximise / close float
+   in the top-right corner, drawn like Windows 11's (46 x 32, Segoe Fluent Icons glyphs, close turns red) on the theme's caption colours (--cap, --cap-ink, MainLayout), and only
+   while hovered: .lit while the window's input sink reports the pointer over a button (it takes the mouse there, #wi255 1.21), :hover over the grip; they show at once and
+   hide a moment after the pointer leaves. The grip left of them moves the window (app.js). The page keeps the corner free (--win-corner-w, below). Not maximised, the
+   .win-edge strips at the top resize the window. The footer: the hovered or focused control's data-hint (app.js), one muted line; data-idle while nothing is hovered. ───────── */
+:root { --foot-h: 0px; --win-corner-w: 0px; --win-corner-h: 0px; }
+:root:has(footer.hint-bar) { --foot-h: 22px; }
+:root:has(.win-buttons) { --win-corner-w: 198px; --win-corner-h: 32px; }   /* the grip (60) and the three buttons (3 x 46) */
+.win-buttons { position: fixed; top: 0; right: 0; z-index: 40; display: flex; height: 32px; color: var(--cap-ink, var(--ink)); background: var(--cap, var(--paper));
+  border: solid color-mix(in srgb, var(--cap-ink, var(--ink)) 12%, transparent); border-width: 0 0 1px 1px; border-bottom-left-radius: 8px;
+  opacity: 0; transition: opacity .12s .3s; user-select: none; -webkit-user-select: none; }
+.win-buttons:hover, .win-buttons.lit { opacity: 1; transition-delay: 0s; }
+.win-grip { display: flex; align-items: center; justify-content: center; width: 60px; letter-spacing: -2px; font-size: 14px; color: color-mix(in srgb, var(--cap-ink, var(--ink)) 55%, transparent); cursor: grab; }
+.win-grip:hover { background: color-mix(in srgb, var(--cap-ink, var(--ink)) 6%, transparent); }
 .win-btn { width: 46px; height: 100%; padding: 0; border: 0; border-radius: 0; background: transparent; color: inherit; font: 10px "Segoe Fluent Icons", "Segoe MDL2 Assets"; cursor: default; }
 .win-btn:hover, .win-btn.hot { background: color-mix(in srgb, var(--cap-ink, var(--ink)) 9%, transparent); }
 .win-btn:active, .win-btn.down { background: color-mix(in srgb, var(--cap-ink, var(--ink)) 6%, transparent); color: color-mix(in srgb, var(--cap-ink, var(--ink)) 60%, transparent); }
 .win-btn.win-close:hover, .win-btn.win-close.hot { background: #c42b1c; color: #fff; }
 .win-btn.win-close:active, .win-btn.win-close.down { background: rgba(196, 43, 28, 0.9); color: rgba(255, 255, 255, 0.7); }
-html.win-inactive .win-title, html.win-inactive .win-btn:not(:hover):not(.hot) { opacity: 0.45; }   /* as Windows dims the caption of a window without focus */
-.win-edge { position: absolute; top: 0; z-index: 1; height: 4px; }
+html.win-inactive .win-btn:not(:hover):not(.hot) { opacity: 0.45; }   /* as Windows dims the caption of a window without focus */
+.win-edge { position: fixed; top: 0; z-index: 41; height: 4px; }
 .win-edge[data-edge="top-left"] { left: 0; width: 8px; cursor: nwse-resize; }
 .win-edge[data-edge="top"] { left: 8px; right: 8px; cursor: ns-resize; }
 .win-edge[data-edge="top-right"] { right: 0; width: 8px; cursor: nesw-resize; }
+footer.hint-bar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 30; height: var(--foot-h); padding: 0 12px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+  background: var(--paper); border-top: 1px solid var(--line-soft); color: var(--ink-2); font-size: var(--t-xs); line-height: calc(var(--foot-h) - 1px); }
+footer.hint-bar:empty::before { content: attr(data-idle); }
+/* The reserved corner (#wi266): the window's input sink takes the mouse over the buttons whether they are drawn or not, and the grip is the page's, so the top of the column at the
+   window's right edge (the right menu; else the last pane, or the one page) keeps them free: its header row ends left of them, the board's and the list's ends scroll clear of them. */
+.pane-tabs { padding-right: var(--win-corner-w); }
+#app > aside.right-panel { padding-top: calc(6px + var(--win-corner-h)); }
+:is(#app:not(:has(> aside.right-panel)) > main:not(.panes), #app:not(:has(> aside.right-panel)) > main.panes > section.pane:last-of-type) :is(.sheet > .head, .rm-h, .settings-tabs) { padding-right: var(--win-corner-w); }
+:is(#app:not(:has(> aside.right-panel)) > main:not(.panes), #app:not(:has(> aside.right-panel)) > main.panes > section.pane:last-of-type) .board { padding-right: var(--win-corner-w); }
+
+/* #wi264: Ctrl +/- over a menu zooms it alone (app.js rtm.setZooms; MainLayout.Zoom); a pane's zoom is its own style attribute */
+nav.side:not(.side-right) { --zoom: var(--zoom-menu, 1); zoom: var(--zoom); }
+nav.side.side-right { --zoom: var(--zoom-right, 1); zoom: var(--zoom); }
+@media (min-width: 901px) { nav.side { height: calc((100vh - var(--foot-h)) / var(--zoom)); } }   /* the menu's own px are zoomed: it still reaches the window's bottom */

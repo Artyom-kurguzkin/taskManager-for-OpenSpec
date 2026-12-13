@@ -473,6 +473,13 @@ public sealed class UiService
     /// <summary>A toast with one action (#wi247 C7: "Undo" after a chat reply became a note): its button runs <paramref name="action"/> and closes the toast. It stays twice as long.</summary>
     public void Toast(string text, ToastKind kind, string actionLabel, Action action) => Show(text, kind, actionLabel, action, ToastLifetime == Timeout.InfiniteTimeSpan ? ToastLifetime : ToastLifetime * 2);
 
+    /// <summary>#wi264: a toast that takes the place of the ones before it starting with <paramref name="prefix"/> ("Pane 1: 110%" goes when "Pane 1: 125%" comes), so repeated keys show one.</summary>
+    public void ToastReplacing(string prefix, string text)
+    {
+        lock (toasts) toasts.RemoveAll(t => t.Text.StartsWith(prefix, StringComparison.Ordinal));
+        Toast(text);
+    }
+
     /// <summary>The toast's action was clicked: it runs once and the toast goes.</summary>
     public void RunToast(Toast t)
     {

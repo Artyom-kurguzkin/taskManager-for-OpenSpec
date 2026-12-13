@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: Author and time on the entry's header line
-A worklog entry's author and time SHALL sit at the right end of its header line, a wrapping row that holds the tag, the title and them, and nowhere else. The entry's text and pictures SHALL be blocks below that line, the entry's whole width, whatever size the pictures are.
+A worklog entry's author and time SHALL sit at the right end of the entry's first line, and the entry's tag, title and text SHALL flow around them: on the first line beside them, then the entry's whole width below. They SHALL never take a column of their own beside the entry, nor a row of their own under a title that wraps. The entry's pictures SHALL be blocks below the text, never wider than the entry, so the title, text and pictures reflow at any width of the pane without squeezing the text.
 
 #### Scenario: A long note
 - **WHEN** a note with several lines of text is shown in the feed
@@ -9,7 +9,33 @@ A worklog entry's author and time SHALL sit at the right end of its header line,
 
 #### Scenario: A note with a picture
 - **WHEN** a note with a wide attached picture is shown in the feed
-- **THEN** its tag, title, author and time are on one line, the picture sits below that line, and the text is not squeezed beside it
+- **THEN** its tag, title, author and time start one line, the picture sits below the text no wider than the entry, and the text is not squeezed beside it
+
+#### Scenario: A narrow pane
+- **WHEN** the feed is shown in a pane 320 px wide and a subtask entry has a long title, text and a wide picture
+- **THEN** the author and time are at the right of the entry's first line, the title wraps beside and under them, the text wraps at the pane's width, and nothing sticks out of the pane
+
+#### Scenario: A note with no title line
+- **WHEN** a plain note with the default title is shown
+- **THEN** its text starts on the line of its author and time
+
+### Requirement: An edited note shows on the day of its last edit
+A note whose text or title was edited on a later day than the one it was written SHALL show in the feed on the day of its last such edit, at that time, marked "edited". The day it was written SHALL keep an event line "wrote #nN" with its title, at the time it was written. A note edited on the day it was written, or only linked, reviewed or stamped later, SHALL stay where it was written, with no second line.
+
+#### Scenario: Edited today
+- **WHEN** a note written on 5 December has its text edited on 8 December
+- **THEN** the note shows under 8 December at the time of the edit, marked edited, and 5 December shows "wrote #nN" with its title at the time it was written
+
+#### Scenario: Never edited since
+- **WHEN** another note written on 5 December was not edited since
+- **THEN** it shows under 5 December and no "wrote" line names it
+
+### Requirement: An edit places the entry at once
+An entry edited in place in the open feed (a note, subtask, bug or decision, and the description's own edit event) SHALL be placed by the feed's rules as soon as the edit is saved, so an old entry moves to the top of today without the work item being closed and opened again.
+
+#### Scenario: Edited in the open feed
+- **WHEN** the user edits an old subtask entry in place and clicks outside, with the work item still open
+- **THEN** the entry is at once at the top of today's group, and the day it was written no longer shows it
 
 ### Requirement: Remove a picture while editing
 While a note is edited in the feed, each attachment shown under the text box SHALL have a Remove control that removes the attachment from the note. While the description is edited, each previewed image SHALL have a Remove control that takes its image link out of the text, saved with the rest.
@@ -91,6 +117,21 @@ While a work item's worklog is open and the side menu is collapsed, the rail SHA
 - **WHEN** the side menu is collapsed on a work item and the user clicks the Add entry icon
 - **THEN** the menu lists Note, Decision, Bug, Subtask, Link document, Link test and Link commit, and picking Note opens the note editor
 
+### Requirement: Add entry's entries have shortcut letters
+Each entry of the Add entry menu SHALL show its letter as a muted key label at the right of its row, [n] Note, [d] Decision, [b] Bug, [q] Question, [p] Pending decision, [s] Subtask, [l] Link document, [t] Link test, [c] Link commit. While that menu is open, pressing the letter (either case, with no Ctrl, Alt or Win) SHALL pick the entry and close the menu; a disabled entry SHALL not be picked. The letters SHALL do nothing while the menu is closed. Any menu entry MAY take a letter the same way.
+
+#### Scenario: Each entry shows its letter
+- **WHEN** the user opens Add entry on a work item
+- **THEN** its rows read Note, Decision, Bug, Question, Pending decision, Subtask, Link document, Link test and Link commit, each with its letter in brackets at the right of the row
+
+#### Scenario: A letter picks while the menu is open
+- **WHEN** the menu is open and the user presses s
+- **THEN** the Subtask editor opens at the top of the feed and the menu is closed
+
+#### Scenario: A letter does nothing while the menu is closed
+- **WHEN** the menu is closed and the user presses n or s
+- **THEN** no entry is added
+
 ### Requirement: The collapsed menu stays on screen
 On a desktop-wide window the collapsed side menu SHALL stay in the layout as a narrow column beside the page, never hidden off the window's edge.
 
@@ -143,11 +184,11 @@ Every pill in the feed and the side menu (a chosen tab or option, the Worklog fi
 - **THEN** the Worklog tab is a yellow fill with no grey border, and the who and dates pills and the agent's chip have no grey border either
 
 ### Requirement: Subtask and bug entries have a tick box
-In the feed, a subtask entry and a bug entry SHALL show their mark as a tick box in their kind's colour: an empty square while pending, a ticked square once the subtask is done or the bug resolved, and the entry's tag SHALL carry the same square. The box SHALL be at least 18 px inside a 28 px hit area, and a click SHALL tick or reopen the subtask, or resolve or reopen the bug. The Linked tasks boxes SHALL have the same size.
+In the feed a subtask or bug entry SHALL show its mark as a tick box in its kind's colour: empty while pending, ticked once the subtask is done or the bug resolved. It SHALL be the entry's only checkbox; the Subtask or Bug tag SHALL have no square. The box SHALL be at least 18 px in a 28 px hit area, and a click SHALL tick or reopen the subtask, or resolve or reopen the bug. Linked tasks boxes SHALL have the same size.
 
-#### Scenario: A subtask or bug in the feed shows an empty square while pending and a ticked square once done, on its mark and on its tag
+#### Scenario: A subtask or bug in the feed shows an empty square while pending and a ticked square once done, on its mark only; its tag has no square
 - **WHEN** the feed shows a pending and a done subtask, an open bug and a resolved one
-- **THEN** the pending subtask and the open bug show an empty square on their mark and tag, the other two a ticked one
+- **THEN** the pending subtask and the open bug show an empty square on their mark, the other two a ticked one, and none of their tags carries a square
 
 #### Scenario: A subtask's or bug's tick box in the feed is at least 18 px with a 28 px hit area, and a click ticks the subtask or resolves the bug
 - **WHEN** the user clicks the tick box of a pending subtask entry and of an open bug entry
@@ -165,6 +206,17 @@ The move of a work item to Completed SHALL set its due date to the day of the mo
 - **THEN** it is still due in ten days
 
 ## MODIFIED Requirements
+
+### Requirement: Worklog feed
+The Worklog view SHALL show the work item's notes and events in one feed grouped by day, the newest day first, each entry with the time it was created and who made it; a note edited on a later day than it was written SHALL show at its last edit instead (see "An edited note shows on the day of its last edit"). A day SHALL fold and unfold on a click, and today's group SHALL always be present.
+
+#### Scenario: Notes and events together
+- **WHEN** #wi123 has a note written yesterday and its status was changed today
+- **THEN** the feed shows today with "status: Planned → In Progress" and its time, then yesterday with the note
+
+#### Scenario: Fold a day
+- **WHEN** the user clicks yesterday's date
+- **THEN** yesterday's entries are hidden until the date is clicked again
 
 ### Requirement: Description last in the worklog
 The description SHALL be the last entry of the Worklog view, below every day and below "Linked earlier", as the item's first post, rendered as markdown, with no hover effect of its own. A double-click on it SHALL turn it into an editor in place that saves when the user leaves it; a pasted image becomes an attachment linked at the caret. An item without a description SHALL say so in that entry and open the same editor on a double-click.

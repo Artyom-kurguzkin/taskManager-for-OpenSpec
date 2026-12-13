@@ -1,4 +1,4 @@
-<!-- repo-tasks-guide v25 plans=DevResources/plans attachments=local/task-tracking -->
+<!-- repo-tasks-guide v26 plans=DevResources/plans attachments=local/task-tracking -->
 # Repo Tasks: conventions for agents
 
 This repository's `openspec/` folder is shown and edited by the **Repo Tasks** app, a board of work items.
@@ -78,8 +78,9 @@ board_note(id: 142, kind: "decision",
 2. **Write a plan** in `DevResources/plans/<title-slug>-<yyyy-MM-dd>.md`: why, what others do, decisions, the chunks below, how it will be verified. Each decision of the plan also goes to the worklog as a decision note (section 0), one per decision. Link it from the work item with `x-rtm.plan: DevResources/plans/<file>.md`; the app opens it from the item page.
 3. **Split** the work into discrete chunks that can each be tested on their own (a unit test and a black-box check), as subtasks of the item you were given. When a chunk needs a work item of its own, ask the owner to create it.
 4. **Delegate** the chunks to cheaper models, each in its own git worktree so they never edit the same files. Keep the design decisions in the coordinating session. **Poll them** every few minutes (the worktree's `git status`) and ask a silent one for its status: completion notices get lost.
-5. When they come back, **verify** each chunk, merge it into the current branch and run the whole test suite for integration.
+5. When they come back, **verify** each chunk, merge it into the current branch and run the whole test suite for integration. **Do this yourself, without asking the owner first**: merging into the working tree is not committing. When `git merge` refuses because of the owner's staged or unstaged changes, apply the branch's diff onto the working tree instead (`git diff <base> <branch> | git apply`), never stash or reset their work.
 6. **Update the board** (section 2) as you go, and leave the result **uncommitted** in the working tree for the user's review. Never commit unless the user asked.
+7. **Finish before you report.** Come back to the owner only when every chunk is merged, the whole suite is green and the change is checked in the running app (or you say exactly why it could not be). A question that has a sensible default is not a reason to stop: take the default, say so, and keep going.
 
 ## 1. Sign what you add or change (always)
 

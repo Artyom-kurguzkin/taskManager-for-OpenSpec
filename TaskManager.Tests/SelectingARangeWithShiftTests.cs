@@ -123,7 +123,7 @@ public sealed class SelectingARangeWithShiftTests : IDisposable
         Assert.Empty(page.FindAll(".actionbar"));   // back to one: the bar goes
     }
 
-    /// <summary>#wi261 (owner, 5 Dec): one click on a column header selects it (to move it); the menu (+ Add work item here, Select all, Hide) takes a double-click, or Enter on the focused header.</summary>
+    /// <summary>#wi261 (owner, 5 Dec): one click on a column header selects it (to move it); the menu (+ Add work item here, Select all, Hide, Collapse) takes a double-click, or Enter on the focused header.</summary>
     [Fact(DisplayName = "Board: a click on a column header selects it and opens no menu; a double-click or Enter opens its menu")]
     public async Task ColumnHeaderClickSelectsDoubleClickOpensTheMenu()
     {
@@ -150,14 +150,14 @@ public sealed class SelectingARangeWithShiftTests : IDisposable
         Header().DoubleClick();
         page.WaitForElement("[role=menu]", Wait);
         string[] choices = [.. page.FindAll("[role=menu] [role=menuitem]").Select(i => i.TextContent.Trim())];
-        Assert.Equal(["+ Add work item here", "Select all in column", "Hide column"], choices);
+        Assert.Equal(["+ Add work item here", "Select all in column", "Hide column", "Collapse column"], choices);
         Assert.Contains("selected", Header().ClassList);
         page.Find(".menu-backdrop").Click();
         Assert.Empty(page.FindAll("[role=menu]"));
 
         Header().KeyDown(new KeyboardEventArgs { Key = "Enter" });
         page.WaitForElement("[role=menu]", Wait);
-        Assert.Equal(3, page.FindAll("[role=menu] [role=menuitem]").Count);
+        Assert.Equal(4, page.FindAll("[role=menu] [role=menuitem]").Count);
     }
 
     // ── #wi259 (owner, 4 Dec): the calendar's bars change dates by dragging (n1005); the timeline scrolls without end at a chosen resolution, the items column folds (n1006) ──

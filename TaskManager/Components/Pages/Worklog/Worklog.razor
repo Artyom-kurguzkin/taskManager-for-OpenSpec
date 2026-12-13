@@ -35,17 +35,17 @@
                     </div>
                 </Activator>
                 <Items>
-                    <MenuItem OnClick="() => AddNote(day.Date)">Add note</MenuItem>
-                    <MenuItem OnClick="() => AddNote(day.Date, NoteKinds.Decision)">Add decision</MenuItem>
-                    <MenuItem OnClick="() => AddNote(day.Date, NoteKinds.Bug)">Add bug</MenuItem>
-                    <MenuItem OnClick="() => AddNote(day.Date, NoteKinds.Question)">Add question</MenuItem>
-                    <MenuItem OnClick="() => AddNote(day.Date, NoteKinds.PendingDecision)">Add pending decision</MenuItem>
-                    <MenuItem OnClick="LinkDocument">Link document</MenuItem>
-                    @if (run.File is null) { <MenuItem Disabled data-hint="No test results file configured">Link test</MenuItem> }
-                    else { <MenuItem OnClick="() => OpenPicker(day.Date, TestPicker)">Link test</MenuItem> }
-                    @if (!IsRepository) { <MenuItem Disabled data-hint="Not a git repository">Link commit</MenuItem> }
-                    else { <MenuItem OnClick="() => OpenPicker(day.Date, CommitPicker)">Link commit</MenuItem> }
-                    <MenuItem OnClick="() => AddNote(day.Date, asSubtask: true)">Add subtask</MenuItem>
+                    <MenuItem Letter="n" OnClick="() => AddNote(day.Date)">Add note</MenuItem>
+                    <MenuItem Letter="d" OnClick="() => AddNote(day.Date, NoteKinds.Decision)">Add decision</MenuItem>
+                    <MenuItem Letter="b" OnClick="() => AddNote(day.Date, NoteKinds.Bug)">Add bug</MenuItem>
+                    <MenuItem Letter="q" OnClick="() => AddNote(day.Date, NoteKinds.Question)">Add question</MenuItem>
+                    <MenuItem Letter="p" OnClick="() => AddNote(day.Date, NoteKinds.PendingDecision)">Add pending decision</MenuItem>
+                    <MenuItem Letter="l" OnClick="LinkDocument">Link document</MenuItem>
+                    @if (run.File is null) { <MenuItem Letter="t" Disabled data-hint="No test results file configured">Link test</MenuItem> }
+                    else { <MenuItem Letter="t" OnClick="() => OpenPicker(day.Date, TestPicker)">Link test</MenuItem> }
+                    @if (!IsRepository) { <MenuItem Letter="c" Disabled data-hint="Not a git repository">Link commit</MenuItem> }
+                    else { <MenuItem Letter="c" OnClick="() => OpenPicker(day.Date, CommitPicker)">Link commit</MenuItem> }
+                    <MenuItem Letter="s" OnClick="() => AddNote(day.Date, asSubtask: true)">Add subtask</MenuItem>
                 </Items>
             </Menu>
             </RenderBoundary>
@@ -221,7 +221,7 @@
         if (!feedRead || FocusNote is not int id || id == handledFocus) return;
         handledFocus = id;
         if (notes.FirstOrDefault(n => n.Id == id) is not Note n) return;   // gone meanwhile: nothing to show
-        folded.Remove(n.Created.Date);
+        folded.Remove(days.SelectMany(d => d.Rows).FirstOrDefault(r => r.Note?.Id == id)?.At?.Date ?? n.Created.Date);   // the day it shows on: its last edit's (#wi215 1.37)
         (flashNote, flashEvent, scrollToNote) = (id, null, true);
         feedVersion++;
     }
@@ -393,7 +393,7 @@
         {
             int i = entry.EventIndex;
             WorkItemEvent e = events[i];
-            Row r = new() { Key = $"e{i}", Kind = e.Kind, At = e.At, By = e.By, Text = e.Text, From = e.From, Order = entry.Order, EventId = e.Id };
+            Row r = new() { Key = $"e{i}", Kind = e.Kind, At = entry.At, By = e.By, Text = entry.Text, From = e.From, Order = entry.Order, EventId = e.Id };
             string? what = e.Kind switch
             {
                 "commit-linked" when commits.Any(h => SameHash(h, e.Text)) => "commit",
@@ -513,7 +513,7 @@
                  data-hint="@(r.Note is not null ? "Double-click to edit or convert" : r.Unlink is not null ? "Double-click to unlink" : Choices(r).Count > 0 ? "Double-click to convert" : null)" @onkeydown="e => EntryKey(e, r)">
         @if (r.Note is Note t && StateOf(t) is bool done)
         {
-            @* a subtask's or a bug's mark is its tick box (#wi215 1.25-1.26): an empty square while pending, ticked once done; a click ticks the subtask or resolves the bug *@
+            @* a subtask's or a bug's mark is its tick box (#wi215 1.25-1.26): an empty square while pending, ticked once done; a click ticks the subtask or resolves the bug; it is the entry's only checkbox, the tag is a plain word (#wi215, owner 8 Dec) *@
             <button type="button" class="wk-mark wk-tick" role="checkbox" aria-checked="@(done ? "true" : "false")" aria-label="@(promoted.Contains(t.Id) ? "Done" : "Resolved")"
                     data-hint="@(done ? "Click to reopen" : promoted.Contains(t.Id) ? "Click to tick the subtask" : "Click when the bug is fixed")"
                     @onclick="() => Tick(t, !done)" @onclick:stopPropagation="true" @ondblclick:stopPropagation="true"></button>
@@ -522,29 +522,29 @@
         <div class="wk-main">
             @if (r.Note is Note n)
             {
-                string? state = StateOf(n) is bool isDone ? (isDone ? "done" : "pending") : null;
                 <div class="wk-line">
-                    @if (promoted.Contains(n.Id)) { <span class="wk-tag" data-state="@state">Subtask</span> }
+                    @Meta(r)
+                    @if (promoted.Contains(n.Id)) { <span class="wk-tag">Subtask</span> }
                     else if (n.Kind == NoteKinds.Question) { <span class="wk-tag">Question</span> }
                     else if (n.Kind == NoteKinds.PendingDecision) { <span class="wk-tag">Pending decision</span> }
                     else if (n.IsDecision) { <span class="wk-tag">Decision</span> }
-                    else if (n.IsBug) { <span class="wk-tag" data-state="@state">Bug</span>@if (n.ResolvedAt is not null) { <span class="muted wk-from">resolved</span> } }
+                    else if (n.IsBug) { <span class="wk-tag">Bug</span>@if (n.ResolvedAt is not null) { <span class="muted wk-from">resolved</span> } }
                     @if (!(n.IsDecision && n.Title == "Decision" && !promoted.Contains(n.Id)) && !(n.IsBug && n.Title == "Bug" && !promoted.Contains(n.Id)) && !(!n.IsDecision && !n.IsBug && n.Title == "New note" && !promoted.Contains(n.Id))) { <b class="wk-title">@n.Title</b> }   @* the tag already says it: a decision or a bug keeps its default title unseen; a plain note saved with the default "New note" title shows no heading (#wi215 1.36) *@
                     @if (n.AgentUnreviewed) { <AgentChip By="@n.AgentBy" At="n.AgentAt" OnReview="() => Review(n)" /> }
                     @if (n.MergedFrom is int from) { <span class="muted wk-from">from #wi@(from)</span> }
-                    @Meta(r)
+                    @if (r.At?.Date > n.Created.Date) { <span class="muted wk-from" data-hint="@($"Written {n.Created:d MMM}")">edited</span> }   @* #wi215 1.37: it shows on the day of its last edit *@
                 </div>
                 @if (r.Html is MarkupString body && !RepeatsTitle(n)) { <div class="desc wk-body">@body</div> }   @* #wi215 1.31: a text that only says the title again is not shown twice *@
                 @if (n.Attachments.Count > 0) { <div class="wk-atts">@Attachments(n)</div> }
             }
             else
             {
-                <div class="wk-line">@What(r) @if (r.From is int src) { <span class="muted wk-from">from #wi@(src)</span> } @Meta(r)</div>
+                <div class="wk-line">@Meta(r)@What(r) @if (r.From is int src) { <span class="muted wk-from">from #wi@(src)</span> }</div>
             }
         </div>
     </article>;
 
-    /// <summary>The author and time, the right end of an entry's header line (#wi215 1.29).</summary>
+    /// <summary>The author and time, floated to the right end of an entry's first line (#wi215 1.29, bug n1047): first in the line's markup, so the title and text wrap around it.</summary>
     private RenderFragment Meta(Row r) => @<span class="wk-meta">
         @if (r.By.Length > 0) { <span class="wk-by muted">@r.By</span> }
         @if (r.At is DateTime at) { <time class="wk-time mono">@Ui.Time(at)</time> }
@@ -582,6 +582,11 @@
             case "plan-linked": <span>linked a plan: @DocLink(r.Text)</span> break;
             case "plan-unlinked": <span>unlinked a plan: @r.Text</span> break;
             case "description-edited": <span>edited the description</span> break;
+            case "note-added": <span>wrote @NoteAdded(r.Text)</span> break;
+            case "note-deleted": <span>deleted @NoteAdded(r.Text)</span> break;
+            case "bug-resolved": <span>resolved bug @NoteAdded(r.Text)</span> break;
+            case "bug-reopened": <span>reopened bug @NoteAdded(r.Text)</span> break;
+            case "attachment-removed": <span>removed @(AttachedText(r.Text).Replace(" to #n", " from #n"))</span> break;
             case "hidden" or "shown": <span>@HiddenLine(r)</span> break;
             case "attachment-added": <span>attached @AttachedText(r.Text)</span> break;
             case "commit": <span>commit <span class="mono">@r.Commit!.Hash</span> @r.Commit.Subject</span> break;
@@ -598,6 +603,13 @@
     /// <summary>A hidden or shown event: its own line ("hidden: reason", "shown"); older events carry an empty line or the bare reason.</summary>
     private static string HiddenLine(Row r) =>
         r.Text.StartsWith(r.Kind, StringComparison.Ordinal) ? r.Text : string.IsNullOrWhiteSpace(r.Text) ? r.Kind : r.Kind + ": " + r.Text;
+
+    /// <summary>A note-added event's text, <c>n7: title</c>, as "#n7 title" (shown only for a note edited on a later day, which shows there; #wi215 1.37).</summary>
+    private static string NoteAdded(string text)
+    {
+        int colon = text.IndexOf(": ", StringComparison.Ordinal);
+        return colon > 1 && text[0] == 'n' ? $"#{text[..colon]} {text[(colon + 2)..]}" : text;
+    }
 
     private static string AttachedText(string text)
     {
@@ -809,7 +821,7 @@
             if (editBody.Replace("\r\n", "\n") != description.Replace("\r\n", "\n"))
             {
                 (int itemId, string body) = (item.Id, editBody);
-                _ = RunInBackground(() => WorkItemsApi.SetDescription(itemId, body), leaving ? null : () => ShowDescription(body));   // the write follows on the pool (#wi247 1.39); no page left to show it on when leaving
+                _ = SaveDescription(itemId, body, leaving);   // the write follows on the pool (#wi247 1.39); no page left to show it on when leaving
             }
             return true;
         }
@@ -862,9 +874,18 @@
     {
         IReadOnlyList<string> made = [];
         bool ok = await RunInBackground(() => { (bool done, string why, made) = NotesApi.SaveEdit(id, body, title); return (done, why); }, show, $"#wi{item.Id} #n{id}");
-        if (!ok || made.Count == 0) return;
-        Popups.Toast(CreatedText(made.Count), ToastKind.Info);
-        if (show is not null) Refresh();   // subtasks and their events are more than the entry shows: read again (without a show every page was told already)
+        if (!ok) return;
+        if (made.Count > 0) Popups.Toast(CreatedText(made.Count), ToastKind.Info);
+        // #wi215 n1100: every edit shown ahead reads the feed again. ShowNote only patches the text into the row where it stands, and the page skips its own echo of the write, so the note's
+        // new "edited" event (what puts it under the day of its last edit, #wi215 1.37) and any subtask events were not read until the page was opened again. A note, subtask, bug or
+        // decision is saved here (a promoted one by SaveAsSubtask, which reads again too); without a show every page was told already.
+        if (show is not null) Refresh();
+    }
+
+    /// <summary>The description saved when its editor is left; the feed reads again (#wi215 n1100) for the "description edited" event the write made.</summary>
+    private async Task SaveDescription(int itemId, string body, bool leaving)
+    {
+        if (await RunInBackground(() => WorkItemsApi.SetDescription(itemId, body), leaving ? null : () => ShowDescription(body)) && !leaving) Refresh();
     }
 
     /// <summary>Puts the saved text and title into the entry (the feed's row and the notes read) and draws, before the write that makes it so.</summary>

@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: Chats are indexed for search
-The app SHALL keep a project's chats in its index database (chats, turns and a full-text table), written by the board writer when a turn ends, when the sync brings, replaces or removes a chat file, when old chats are pruned, and at the reconcile that opens the project. The chats list and the chat filters' search SHALL read the index, never the chat files, and fall back to the files where no index is kept.
+The app SHALL keep a project's chats in its index database (chats, turns and a full-text table), written by the board writer when a turn ends, when old chats are pruned, and at the reconcile that opens the project. The chats list and the chat filters' search SHALL read the index, never the chat files, and fall back to the files where no index is kept.
 
 #### Scenario: A chat file written here lands in the index
 - **WHEN** a turn of a chat ends on this computer
@@ -10,10 +10,6 @@ The app SHALL keep a project's chats in its index database (chats, turns and a f
 #### Scenario: A turn appended is read from where the last read stopped
 - **WHEN** a turn is appended to a chat file already indexed
 - **THEN** only the new lines are read, and a half-written last line waits for the next read
-
-#### Scenario: A synced chat file
-- **WHEN** the sync brings in, replaces or removes a chat file
-- **THEN** the board writer indexes it, reads it again whole, or drops its rows, never on the window's thread
 
 #### Scenario: An index of version 4
 - **WHEN** the app opens an index database of version 4
@@ -86,16 +82,20 @@ The board SHALL offer a read tool `board_chats` that searches the project's past
 
 ## MODIFIED Requirements
 
-### Requirement: Chats follow the owner through the storage
-The app SHALL sync the chat files whole through the project's connected storage. A chat SHALL be read-only on a computer that did not run it, and a chat run by another agent than the one configured here SHALL be read-only too: its input is disabled, its replies offer no Turn into note, and the line under the column says why, with Continue here. Continue here SHALL start a new chat on this computer whose chat line names the stored chat and whose first message carries it as context; the stored chat's file is never written.
+### Requirement: Chats stay on the computer that ran them
+The app SHALL keep each chat on the computer that ran it and MUST NOT send chat files to the project's connected storage. A chat file here that another computer ran (left by an earlier version), or that another agent than the one configured here ran, SHALL be read-only: its input is disabled, its replies offer no Turn into note, and the line under the column says why, with Continue here. Continue here SHALL start a new chat on this computer whose chat line names the stored chat and whose first message carries it as context; the stored chat's file is never written.
 
-#### Scenario: A chat from another computer
-- **WHEN** both computers have synced and the owner opens the chats list on the second one
-- **THEN** the chat is listed and loads read-only
+#### Scenario: A chat on another computer
+- **WHEN** both computers have synced the project's storage and the owner opens the chats list on the second one
+- **THEN** the chats the first computer ran are not listed there, and no chat file is in the storage
+
+#### Scenario: A chat file left by an earlier version
+- **WHEN** the owner opens a chat file on this computer that another computer ran
+- **THEN** it loads read-only
 - **AND** each event shows its current text, or its kept copy marked as not on this computer yet
 
 #### Scenario: Continue here
-- **WHEN** the owner picks a chat from another computer and clicks Continue here
+- **WHEN** the owner picks a chat file that another computer ran and clicks Continue here
 - **THEN** the next message starts a new chat on this computer that names the stored chat, with its turns as context, and the stored chat's file is untouched
 
 #### Scenario: Another agent's chat

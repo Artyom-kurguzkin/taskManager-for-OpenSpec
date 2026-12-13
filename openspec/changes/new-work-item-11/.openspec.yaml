@@ -4,9 +4,10 @@ created: 2026-10-18
 x-rtm:
   id: 18
   title: bug reports through github issues
-  status: Research
+  status: Blocked
   priority: high
   contributors: [Artyom-kurguzkin]
   features: [track-work-items]
   label: feature
-  moved: 2026-12-04
+  moved: 2026-12-08
+  dependsOn: [228]
