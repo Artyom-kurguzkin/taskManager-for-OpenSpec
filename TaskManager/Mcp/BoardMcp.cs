@@ -16,7 +16,7 @@ public sealed record BoardHost(Action? AfterWrite = null, bool DefaultToWorkingD
 
 /// <summary>
 /// The board as ten MCP tools; none of them creates a work item or moves one (#wi248: the owner does). The app (<c>TaskManager/Api</c>) registers them with
-/// <c>services.AddMcpServer().AddBoardTools(host)</c> and adds the HTTP transport; the stdio relay (<c>McpShim</c>) only borrows their definitions.
+/// <c>services.AddMcpServer().AddBoardTools(host)</c> and adds the HTTP transport; agents reach them over that endpoint.
 /// </summary>
 public static class BoardMcp
 {

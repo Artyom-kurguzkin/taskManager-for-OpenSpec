@@ -13,7 +13,7 @@ namespace TaskManager.Tests;
 
 /// <summary>
 /// #wi248: the owner moves items and creates them; an agent works inside the item it was given (notes, log, subtasks, links) and asks the owner for the rest.
-/// The tools are driven through the chat's bridge, which serves the same tools as the HTTP endpoint and the stdio shim. Every board here is a temporary demo repository.
+/// The tools are driven through the chat's bridge, which serves the same tools as the app's HTTP endpoint. Every board here is a temporary demo repository.
 /// </summary>
 public class AgentsWorkInsideItemsTests
 {
@@ -113,7 +113,12 @@ public class AgentsWorkInsideItemsTests
             Assert.Contains("ask the owner", text);
         Assert.Contains("merge finished chunks into the current branch yourself (uncommitted), run the suite; never ask first", BoardMcp.Instructions);   // v26: the supervisor integrates without asking
         Assert.Contains("without asking the owner first", guide);
-        Assert.StartsWith("<!-- repo-tasks-guide v27 ", guide);
+        Assert.StartsWith("<!-- repo-tasks-guide v28 ", guide);
+        string snippet = AgentGuide.McpSnippet();
+        Assert.Contains("\"type\": \"http\"", snippet);
+        Assert.Contains("http://127.0.0.1:7431/mcp", snippet);
+        Assert.DoesNotContain("--mcp", snippet);
+        Assert.DoesNotContain("stdio", guide);
         Assert.Contains("one short `board_log` per event", guide);   // an event goes to board_log; board_note is for a hand-off worth a note file
         Assert.DoesNotContain("one short `board_note` per event", guide);
         foreach (string text in new[] { BoardMcp.Instructions, guide })   // #wi254 C7: a worktree's own path reaches the base board; nobody has to name the main repository
@@ -931,7 +936,7 @@ public class AgentsWorkInsideItemsTests
         Assert.Contains("board_chats: search past chats before asking the owner what was decided in one.", BoardMcp.Instructions);
         Assert.True(BoardMcp.Instructions.Length <= 4096, BoardMcp.Instructions.Length.ToString());
         Assert.Contains("Read only", description);
-        Assert.StartsWith("<!-- repo-tasks-guide v27 ", guide);
+        Assert.StartsWith("<!-- repo-tasks-guide v28 ", guide);
         Assert.Contains("`board_chats`", guide);
     }
 }

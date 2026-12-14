@@ -1,0 +1,17 @@
+schema: spec-driven
+skip_specs: true
+created: 2026-12-14
+x-rtm:
+  id: 280
+  title: feed threads and chats
+  status: In Progress
+  priority: high
+  contributors: [Artyom-kurguzkin]
+  features: [work-feed]
+  label: feature
+  started: 2026-12-14
+  due: 2026-12-14
+  moved: 2026-12-14
+  plan: DevResources/plans/feed-threads-and-chats-2026-12-14.md
+  agentBy: Claude wi280
+  agentAt: 2026-12-14T12:18:57

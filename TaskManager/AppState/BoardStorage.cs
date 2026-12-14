@@ -42,7 +42,33 @@ public static class StorageProviders
         [new("path", "Path", @"\\server\share\board")],
         v => BoardSyncApi.FolderStorage(v["path"].Trim()));
 
-    public static IReadOnlyList<StorageProvider> Builtin { get; } = [S3, Folder];
+    /// <summary>
+    /// #wi272: a folder of a SharePoint document library, reached with the user's own signed-in session. The site URL and the library folder live in the repository (no key, no secret): the session is
+    /// on this computer, established in the sign-in window (<see cref="SharePointSignIn"/>) and kept there, not in the project's settings. <see cref="SharePointSession"/> is the running app's live
+    /// sessions, wired once at registration in Program.cs; <c>Open</c> uses the cached session for the site's host and asks the user to sign in when there is none (the window is opened by the Sign in button).
+    /// </summary>
+    public static readonly StorageProvider SharePoint = new("sharepoint", "SharePoint",
+        "Sign in to your own SharePoint in the window that opens; the board is kept in the library folder you give, as you. Nothing is stored in the repository but the site address and the folder.",
+        [
+            new("site", "Site address", "https://<tenant>.sharepoint.com/sites/<site>"),
+            new("folder", "Library folder", "/sites/<site>/Shared Documents/rtm"),
+        ],
+        v =>
+        {
+            string site = v["site"].Trim();
+            HttpMessageHandler? handler = SharePointSession?.Invoke(site);
+            if (handler is null)
+                throw new BoardStorageException($"Not signed in to SharePoint. Open Settings, Board storage and choose \u201cSign in\u201d to sign in to {site}.");
+            return BoardSyncApi.SharePointStorage(site, v["folder"].Trim(), null, handler);
+        });
+
+    /// <summary>
+    /// The running app's live SharePoint sessions: given a site address it returns the authenticated handler for that tenant host, or null when there is none yet. Wired once at registration in Program.cs
+    /// to <see cref="SharePointSignIn.TryGetHandler"/>. Null until then (and in tests that do not sign in), so <see cref="SharePoint"/>'s <c>Open</c> asks for a sign-in rather than opening nothing.
+    /// </summary>
+    public static Func<string, HttpMessageHandler?>? SharePointSession { get; set; }
+
+    public static IReadOnlyList<StorageProvider> Builtin { get; } = [S3, Folder, SharePoint];
 }
 
 /// <summary>
@@ -60,13 +86,14 @@ public sealed record StorageProposal(string Name, string Summary, string? Detail
 /// </summary>
 internal static class AddressRules
 {
-    internal const string ProviderS3 = "s3", ProviderFolder = "folder";
+    internal const string ProviderS3 = "s3", ProviderFolder = "folder", ProviderSharePoint = "sharepoint";
 
     /// <summary>Why this address cannot be used (what to change), or null. Empty values are not judged: they are "not filled in yet".</summary>
     internal static string? Validate(string root, string providerId, IReadOnlyDictionary<string, string> v) => providerId switch
     {
         ProviderFolder => v.TryGetValue("path", out string? path) ? Folder(root, path.Trim()) : null,
         ProviderS3 => S3(v.GetValueOrDefault("endpoint")?.Trim(), v.GetValueOrDefault("bucket")?.Trim(), v.GetValueOrDefault("prefix")?.Trim()),
+        ProviderSharePoint => SharePoint(v.GetValueOrDefault("site")?.Trim(), v.GetValueOrDefault("folder")?.Trim()),
         _ => null,
     };
 
@@ -108,6 +135,30 @@ internal static class AddressRules
         return null;
     }
 
+    private static string? SharePoint(string? site, string? folder)
+    {
+        if (!string.IsNullOrEmpty(site))
+        {
+            if (!Uri.TryCreate(site, UriKind.Absolute, out Uri? uri) || (uri.Scheme != Uri.UriSchemeHttps && uri.Scheme != Uri.UriSchemeHttp))
+                return $"\"{site}\" is not a web address. Use the SharePoint site's address, for example https://<tenant>.sharepoint.com/sites/<site>.";
+            if (uri.UserInfo.Length > 0 || site.Contains('@'))
+                return "The site address must not contain a user name or password. You sign in to the site in the browser window instead.";
+            if (site.Contains('?') || site.Contains('#'))
+                return "The site address must be an address only, without a query (?...) or a fragment (#...).";
+            if (uri.Scheme == Uri.UriSchemeHttp && !uri.IsLoopback)
+                return $"The site address \"{site}\" uses plain http, which sends the board in clear text. Use an https address (http is only accepted for localhost).";
+        }
+        if (!string.IsNullOrEmpty(folder))
+        {
+            string rel = folder.Trim('/');
+            if (rel.Length == 0) return "The library folder is empty. Use the folder's server-relative path, for example /sites/<site>/Shared Documents/rtm.";
+            foreach (string part in rel.Split('/'))
+                if (part.Length == 0 || part is "." or ".." || part.Contains('\\'))
+                    return $"The library folder \"{folder}\" has an empty, \".\" or \"..\" part or a backslash. Use plain names separated by single slashes.";
+        }
+        return null;
+    }
+
     private static bool Same(string a, string b) => string.Equals(a.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar), b.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar), Comparison);
 
     /// <summary>True when <paramref name="inner"/> lies below <paramref name="outer"/>.</summary>
@@ -123,6 +174,8 @@ internal static class AddressRules
         {
             case (ProviderS3, "endpoint"): return value.TrimEnd('/').ToLowerInvariant();
             case (ProviderS3, "prefix"): return value.Trim('/');
+            case (ProviderSharePoint, "site"): return value.TrimEnd('/').ToLowerInvariant();
+            case (ProviderSharePoint, "folder"): return value.Trim('/');
             case (ProviderFolder, "path"):
                 try { return Path.IsPathFullyQualified(value) ? Path.GetFullPath(value).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar).ToLowerInvariant() : value; }
                 catch (Exception e) when (e is ArgumentException or NotSupportedException or PathTooLongException) { return value; }
@@ -149,6 +202,13 @@ internal static class AddressRules
             string host = Uri.TryCreate(endpoint, UriKind.Absolute, out Uri? uri) ? uri.Host : endpoint;
             return new(name, $"address {endpoint}, bucket {bucket}, prefix {(prefix.Length == 0 ? "(none)" : prefix)}",
                 $"The board would be sent to the host {host}, into the bucket \"{bucket}\", under the prefix \"{(prefix.Length == 0 ? "(none)" : prefix)}\", signed with this computer's key.");
+        }
+        if (provider.Id == ProviderSharePoint)
+        {
+            string site = v.GetValueOrDefault("site", "").Trim(), folder = v.GetValueOrDefault("folder", "").Trim();
+            string host = Uri.TryCreate(site, UriKind.Absolute, out Uri? uri) ? uri.Host : site;
+            return new(name, $"site {site}, folder {(folder.Length == 0 ? "(none)" : folder)}",
+                $"The board would be kept on the SharePoint host {host}, in the folder \"{(folder.Length == 0 ? "(none)" : folder)}\", as you — through your own SharePoint sign-in in the browser window. No key is stored.");
         }
         return new(name, string.Join(", ", v.OrderBy(x => x.Key, StringComparer.Ordinal).Select(x => $"{x.Key} {x.Value}")), null);
     }
@@ -730,6 +790,15 @@ public sealed class BoardStorageSettings(string dataFolder, IReadOnlyList<Storag
         if (provider is null || problem is not null) return (null, problem);
         try { return (provider.Open(values), null); }
         catch (Exception e) when (e is not OutOfMemoryException) { return (null, Scrub(root, e.Message)); }
+    }
+
+    /// <summary>When the project is connected to SharePoint, approved and complete but has no live session yet, the site address to sign in to; null otherwise.</summary>
+    public string? SignInSite(string root)
+    {
+        (StorageProvider? provider, Dictionary<string, string> values, string? problem) = Resolve(root);
+        if (provider?.Id != AddressRules.ProviderSharePoint || problem is not null) return null;
+        string site = values.GetValueOrDefault("site", "").Trim();
+        return site.Length > 0 && StorageProviders.SharePointSession?.Invoke(site) is null ? site : null;
     }
 
     /// <summary>This computer's short id, made once and kept in the data folder.</summary>

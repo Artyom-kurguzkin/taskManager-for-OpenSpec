@@ -16,31 +16,29 @@ public static class AgentGuide
 {
     public const string FileName = "REPO-TASKS.md";
     private const string Marker = "<!-- repo-tasks-guide v";
-    private const int Version = 27;   // 27: chats stay on the computer that ran them, the sync no longer carries them; 26: the supervisor merges finished chunks itself, uncommitted, and finishes before it reports; 25: #wi263, board_chats searches and reads the project's past chats; 24: #wi260, board_attachment reads an attachment and board_attach stores one; 23: #wi217, `agent` is required on every write and a person's name is refused (no RTM_AGENT default); 22: #wi254, an event goes to board_log, not board_note; 21: #wi254 C7, a worktree's path reaches the base checkout's board; 20: #wi248, the owner creates and moves items; agents work inside them
+    private const int Version = 28;   // 28: agents reach the board over HTTP (http://127.0.0.1:7431/mcp, Bearer RTM_TOKEN); the stdio relay is gone; 27: chats stay on the computer that ran them, the sync no longer carries them; 26: the supervisor merges finished chunks itself, uncommitted, and finishes before it reports; 25: #wi263, board_chats searches and reads the project's past chats; 24: #wi260, board_attachment reads an attachment and board_attach stores one; 23: #wi217, `agent` is required on every write and a person's name is refused (no RTM_AGENT default); 22: #wi254, an event goes to board_log, not board_note; 21: #wi254 C7, a worktree's path reaches the base checkout's board; 20: #wi248, the owner creates and moves items; agents work inside them
 
     /// <summary>
-    /// The .mcp.json entry for the stdio shim (<c>TaskManager.exe --mcp</c>) with the path of the running app, in forward slashes
-    /// so it is valid JSON on its own. Shown in the guide and on the Settings page.
+    /// The .mcp.json entry that connects to the app's HTTP endpoint (<c>http://127.0.0.1:7431/mcp</c>, Bearer token from <c>RTM_TOKEN</c>).
+    /// Shown in the guide and on the Settings page.
     /// </summary>
-    public static string McpSnippet(string? appPath = null) => $$"""
+    public static string McpSnippet() => """
         {
           "mcpServers": {
             "repo-tasks": {
-              "type": "stdio",
-              "command": "{{ExePath(appPath)}}",
-              "args": ["--mcp"]
+              "type": "http",
+              "url": "http://127.0.0.1:7431/mcp",
+              "headers": { "Authorization": "Bearer ${RTM_TOKEN}" }
             }
           }
         }
         """.Replace("\r\n", "\n");
 
     /// <summary>The one-line CLI equivalent of <see cref="McpSnippet"/>.</summary>
-    public static string McpAddCommand(string? appPath = null) => $"claude mcp add repo-tasks -- {ExePath(appPath)} --mcp";
+    public static string McpAddCommand() => "claude mcp add --transport http repo-tasks http://127.0.0.1:7431/mcp --header \"Authorization: Bearer ${RTM_TOKEN}\"";
 
-    private static string ExePath(string? appPath) => (string.IsNullOrWhiteSpace(appPath) ? Environment.ProcessPath : appPath) is { Length: > 0 } p ? p.Replace('\\', '/') : "TaskManager.exe";
-
-    /// <summary>Writes the guide when it is missing, an older copy of ours, or ours with another plans folder. <paramref name="appPath"/> (the running exe by default) only fills the .mcp.json snippet, so a moved exe does not rewrite the guide.</summary>
-    public static GuideChange Ensure(string repoRoot, string plansDir, string attachmentsDir = SettingsStore.DefaultAttachmentsDir, string? appPath = null)
+    /// <summary>Writes the guide when it is missing, an older copy of ours, or ours with another plans folder.</summary>
+    public static GuideChange Ensure(string repoRoot, string plansDir, string attachmentsDir = SettingsStore.DefaultAttachmentsDir)
     {
         string path = Path.Combine(repoRoot, "openspec", FileName);
         bool exists = File.Exists(path);
@@ -53,7 +51,7 @@ public static class AgentGuide
             if (!older && !otherPlans) return GuideChange.None;
         }
         OpenSpecStoreApi.ReadText(path);   // so the store sees what is on disk before it replaces it
-        (bool ok, string _) = OpenSpecStoreApi.WriteText(path, Text(plansDir, attachmentsDir, appPath));
+        (bool ok, string _) = OpenSpecStoreApi.WriteText(path, Text(plansDir, attachmentsDir));
         return !ok ? GuideChange.None : exists ? GuideChange.Updated : GuideChange.Created;
     }
 
@@ -62,7 +60,7 @@ public static class AgentGuide
 
     private static string Head(string plansDir, string attachmentsDir) => $"{Marker}{Version} plans={plansDir} attachments={attachmentsDir} -->";
 
-    public static string Text(string plansDir, string attachmentsDir = SettingsStore.DefaultAttachmentsDir, string? appPath = null) => $$"""
+    public static string Text(string plansDir, string attachmentsDir = SettingsStore.DefaultAttachmentsDir) => $$"""
         {{Head(plansDir, attachmentsDir)}}
         # Repo Tasks: conventions for agents
 
@@ -79,13 +77,14 @@ public static class AgentGuide
         **Turn them on** when they are not loaded. Add this entry to `.mcp.json` at the repository root (or merge it into the `mcpServers` you already have), then restart the session or approve the server when the client asks:
 
         ```json
-        {{McpSnippet(appPath)}}
+        {{McpSnippet()}}
         ```
 
-        - That path is the Repo Tasks exe **on the machine that wrote this file**; it is not the same on another machine. A `.mcp.json` that is committed can name an override: `"command": "${RTM_APP:-{{ExePath(appPath)}}}"` runs the exe that the `RTM_APP` environment variable names, and this one otherwise.
-        - The same in one command: `{{McpAddCommand(appPath)}}` (add `--scope project` to write `.mcp.json`).
+        - The app serves the board over HTTP in its own process (there is no separate server to start): the client connects straight to it, and when the app closes the server closes with it.
+        - Set an `RTM_TOKEN` environment variable to a secret of your choice: the app uses it as its bearer token when it is set (otherwise a random token in `%LOCALAPPDATA%/RepoTaskManager/token`, created on first use), and the `.mcp.json` entry above sends the same `RTM_TOKEN`. Keep it out of git; never commit or paste it.
+        - The same in one command: `{{McpAddCommand()}}` (add `--scope project` to write `.mcp.json`).
         - Every write (`board_update`, `board_note`, `board_log`, `board_attach`) requires `agent`: your own name as the agent (e.g. `Claude wi12`). There is no default. A missing name is refused, and so is a person's: the repository's git user.name, a commit author or anyone saved as a contributor on an item. The tools are used by agents only.
-        - The app's server runs while the app is open; the stdio entry only connects to it, so the user has to open the app first (a tool call made while it is closed returns an error saying so). The app serves agents itself, in its own process (there is no separate server to start). A client that only speaks HTTP: point it at `http://127.0.0.1:7431/mcp` while the app is open, with the header `Authorization: Bearer <token>`, where the token is the content of the file `%LOCALAPPDATA%/RepoTaskManager/token` (created on first use, yours alone: never commit or paste it).
+        - The server runs only while the app is open, so the user has to open the app first (a tool call made while it is closed returns an error saying so).
 
         **Use them.** Every tool takes an optional `repo` (any path inside the repository; the default is the directory you work in).
 

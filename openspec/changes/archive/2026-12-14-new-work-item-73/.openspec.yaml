@@ -9,8 +9,8 @@ x-rtm:
   features: [general-ux]
   label: bug
   started: 2026-12-05
-  due: 2026-12-12
-  moved: 2026-12-07
+  due: 2026-12-14
+  moved: 2026-12-14
   commits: [f885965, 2ff2677]
   tests: [{suite: OpeningPanesTests, test: 'Each pane keeps its own board view: Calendar in one and List in another leave each other as they were'}, {suite: OpeningPanesTests, test: 'A new browser view opens on the board, whatever view the tracked pane shows'}, {suite: OpeningPanesTests, test: The view of each pane is saved with the pane layout and restored at start}, {suite: OpeningPanesTests, test: 'Each pane keeps its own board options: a grouping and a filter changed in one leave the other as it was'}, {suite: OpeningPanesTests, test: The options of each pane are saved with the pane layout and restored at start}, {suite: OpeningPanesTests, test: A split pane copies the tracked pane's options; a new browser view copies them but opens on the board}, {suite: OpeningPanesTests, test: A new browser view opens on the board even when the tracked pane has no options of its own yet}]
   agentBy: Claude wi267c

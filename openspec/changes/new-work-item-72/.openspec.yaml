@@ -3,13 +3,13 @@ created: 2026-12-05
 x-rtm:
   id: 266
   title: hide window manager
-  status: In Progress
+  status: In Review
   contributors: [Artyom-kurguzkin]
   features: [general-ux]
   label: enhancement
   started: 2026-12-05
   due: 2026-12-05
-  moved: 2026-12-08
+  moved: 2026-12-14
   plan: DevResources/plans/hide-window-manager-2026-12-08.md
   commits: [26b0fd2]
   tests: [{suite: HidingTheWindowBarTests, test: Show hints is on for a new user and is saved when switched off}, {suite: HidingTheWindowBarTests, test: 'The layout has no window bar: the window buttons float in the top-right corner after a grip, and call the window; in a separate window too'}, {suite: HidingTheWindowBarTests, test: The grip drags the window and a double-click on it maximises or restores; the top edge resizes the window except when maximised}, {suite: HidingTheWindowBarTests, test: The window buttons take the theme's title-bar colours}, {suite: HidingTheWindowBarTests, test: "The hints footer is there while Show hints is on, empty for the page's script to fill, and gone when it is switched off in Settings"}, {suite: HidingTheWindowBarTests, test: The first start without the window bar says once in the footer where the window buttons went}]

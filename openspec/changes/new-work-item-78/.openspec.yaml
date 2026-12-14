@@ -3,12 +3,15 @@ skip_specs: true
 created: 2026-12-06
 x-rtm:
   id: 272
-  title: storage optoins
-  status: Research
+  title: SharePoint storage
+  status: In Progress
   priority: high
   contributors: [Artyom-kurguzkin]
   features: [multiplay]
   label: feature
   started: 2026-12-06
   due: 2026-12-06
-  moved: 2026-12-06
+  moved: 2026-12-14
+  plan: DevResources/plans/sharepoint-via-webview2-session-2026-12-14.md
+  agentBy: Claude dec14
+  agentAt: 2026-12-14T12:22:00

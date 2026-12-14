@@ -1,0 +1,12 @@
+schema: spec-driven
+skip_specs: true
+created: 2026-12-14
+x-rtm:
+  id: 279
+  title: Sharing bucket storage (or any other) should be easier. it should be a single connection string
+  status: Backlog
+  contributors: [Artyom-kurguzkin]
+  features: [multiplay]
+  started: 2026-12-14
+  due: 2026-12-14
+  moved: 2026-12-14

@@ -7,8 +7,8 @@ using TaskManager.Helpers;
 namespace TaskManager.Agents.Acp;
 
 /// <summary>
-/// The app's own ACP v1 client (#wi247, note #n948: no library): newline-delimited UTF-8 JSON-RPC 2.0 on the agent's stdin and stdout, framed as
-/// <see cref="Mcp.McpShim"/> frames lines; stderr is only read for the reason the agent died. A request table of id to TaskCompletionSource and one reader loop.
+/// The app's own ACP v1 client (#wi247, note #n948: no library): newline-delimited UTF-8 JSON-RPC 2.0 on the agent's stdin and stdout, one message
+/// per line; stderr is only read for the reason the agent died. A request table of id to TaskCompletionSource and one reader loop.
 /// Requests never time out: a turn ends by its answer, by cancel, or by the agent dying.
 /// It never advertises fs or terminal, and refuses those methods if the agent asks anyway: the agent's reads and writes stay where it runs.
 /// </summary>

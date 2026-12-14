@@ -117,6 +117,7 @@ public sealed class BoardSyncService : IDisposable
     private readonly Dictionary<string, Link> links = [];                    // key -> link, only the connected ones
     private readonly ConcurrentDictionary<string, int> runs = new();
     private readonly Dictionary<string, string> pendingToasted = [];          // key -> address hash a toast was shown for: one toast per proposal
+    private readonly Dictionary<string, string> signInToasted = [];          // project key -> host a sign-in toast was shown for
     private long seenVersion;
 
     private readonly SettingsStore? app;   // where the project's attachments folder is read from; none: the Notes module's own value is used and nothing is followed
@@ -215,6 +216,30 @@ public sealed class BoardSyncService : IDisposable
             pendingToasted[key] = hash;
         }
         ui.Toast(text, ToastKind.Warning);
+    }
+
+    /// <summary>Opens the interactive SharePoint sign-in for a site address (the host wires it); the "Sign in" toast's button calls it.</summary>
+    public Func<string, Task>? SignIn { get; set; }
+
+    /// <summary>One "sign in to SharePoint" toast per host while there is no session: its button opens the sign-in window and re-syncs.</summary>
+    private void ToastSignIn(string root, string site)
+    {
+        string host = Uri.TryCreate(site, UriKind.Absolute, out Uri? u) ? u.Host : site;
+        lock (gate)
+        {
+            string key = SettingsStore.Key(root);
+            if (signInToasted.TryGetValue(key, out string? shown) && shown == host) return;
+            signInToasted[key] = host;
+        }
+        ui.Toast($"Sign in to SharePoint ({host}) to keep this board in sync.", ToastKind.Warning, "Sign in", () => _ = SignInThenSync(root, site));
+    }
+
+    private async Task SignInThenSync(string root, string site)
+    {
+        try { if (SignIn is { } f) await f(site); }
+        catch { return; }   // the window was closed or sign-in failed; the status line still asks to sign in
+        lock (gate) signInToasted.Remove(SettingsStore.Key(root));   // re-arm, so a later session expiry prompts again
+        await SyncNow(root);
     }
 
     /// <summary>The projects that stay open are the ones listed; the others stop syncing.</summary>
@@ -686,6 +711,7 @@ public sealed class BoardSyncService : IDisposable
         if (storage is null)
         {
             l.Problem = problem;
+            if (settings.SignInSite(root) is { } signInSite) ToastSignIn(root, signInSite);
             ToastProposal(root, "The board storage address in config.yaml changed. Confirm it in Settings, Board storage: nothing is synced until you allow it on this computer.");
             Changed?.Invoke();
             return null;

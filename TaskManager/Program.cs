@@ -22,9 +22,6 @@ internal static class Program
     [STAThread]
     private static void Main(string[] args)
     {
-        // The one headless mode: --mcp, the stdio relay agents start. It holds no logic and no board; it forwards to the app, which serves agents itself (below).
-        if (args.Contains("--mcp")) { Environment.ExitCode = Mcp.McpShim.RunAsync(args).GetAwaiter().GetResult(); return; }
-
         // --console-selftest: attaches to the terminal that started the app as startup does, prints "console ok" and exits (a check of the terminal path without a window).
         if (args.Contains("--console-selftest")) { Environment.ExitCode = AppLog.ConsoleSelfTest(args); return; }
 
@@ -68,6 +65,9 @@ internal static class Program
         {
             builder.Services.AddSingleton(updates);
             builder.Services.AddSingleton(settings);
+            SharePointSignIn sharePointSignIn = new();   // #wi272: the cross-platform SharePoint sign-in window and its per-host sessions
+            builder.Services.AddSingleton(sharePointSignIn);
+            StorageProviders.SharePointSession = sharePointSignIn.TryGetHandler;   // the SharePoint provider's Open uses the cached session for the site's host; the Sign in button opens the window
             builder.Services.AddSingleton(new BoardStorageSettings(Paths.Home, StorageProviders.Builtin));   // connected storage, per project (Settings → Board storage)
             builder.Services.AddSingleton(SyncSetup.Default with { Focused = () => AnyWindowFocused });   // the idle check asks less often while no window has focus
             builder.Services.AddSingleton<BoardSyncService>();   // the main window syncs
@@ -99,6 +99,7 @@ internal static class Program
             });
             return true;
         };
+        main.Services.GetRequiredService<BoardSyncService>().SignIn = site => main.Services.GetRequiredService<SharePointSignIn>().SignInAsync(site);   // the sync's "Sign in" toast opens the sign-in window
         updates.RestartRequested += () => main.MainWindow.Invoke(() => main.MainWindow.Close());   // "Restart now": the helper is waiting for this process to end
         log.LogInformation("The window's dispatcher is {Watched}", failures.WatchDispatcher(main.Services.GetService<Microsoft.AspNetCore.Components.Dispatcher>()) ? "watched" : "not watchable (Photino exposes no event)");
 
@@ -219,6 +220,10 @@ internal static class Program
         OpenSpecStoreApi.Close();
         log.LogInformation("Exited cleanly");
         GC.KeepAlive(onlyInstance);   // held to the end: the next start is the first again only once this one has gone
+        // The SharePoint sign-in window (#wi272) runs an Avalonia UI thread and a WebView2 of its own; once it has been used, a foreground thread it leaves keeps the process alive after the
+        // window closes (a windowless, un-exitable process that locks the exe). All saving is done above, so end the process outright. A clean exit (not a kill) also lets WebView2 reap its child
+        // processes through its job object instead of orphaning them. ponytail: forced exit after clean shutdown, matching the bounded-wait guards above; drop it if the sign-in thread is ever shut down cleanly.
+        Environment.Exit(0);
     }
 
     /// <summary>
@@ -260,7 +265,7 @@ internal static class Program
         builder.Services.AddSingleton(sp => new Agents.BoardBridge(new Mcp.BoardHost(() => sp.GetService<Workspace>()?.NotifyWritten(), DefaultToWorkingDirectory: false)));   // #wi247 C3: the board served to the chat's agent over its ACP pipe
         if (first is null) appWide(builder);
         else
-            foreach (Type shared in new[] { typeof(SettingsStore), typeof(BoardStorageSettings), typeof(SyncSetup), typeof(BoardSyncService), typeof(Workspace), typeof(EditorLauncher), typeof(FolderOpener), typeof(WindowLauncher), typeof(MainWindowLauncher), typeof(AgentStatus), typeof(AppUpdates) })
+            foreach (Type shared in new[] { typeof(SettingsStore), typeof(BoardStorageSettings), typeof(SharePointSignIn), typeof(SyncSetup), typeof(BoardSyncService), typeof(Workspace), typeof(EditorLauncher), typeof(FolderOpener), typeof(WindowLauncher), typeof(MainWindowLauncher), typeof(AgentStatus), typeof(AppUpdates) })
                 builder.Services.AddSingleton(shared, first.Services.GetRequiredService(shared));
         builder.RootComponents.Add<App>("#app");
         self = builder.Build();
@@ -293,7 +298,7 @@ internal static class Program
 /// <summary>
 /// Decision 3 (#wi254, #n973): one app instance per user and app folder (<see cref="Paths.Home"/>, which RTM_HOME moves for demos and tests). The first start holds a named mutex for its life; a later
 /// start finds it held, asks the running instance to come to the front over its agent endpoint (POST /activate with the token, found through server.json) and exits. The OS lets go of a crashed
-/// holder's mutex. The --mcp relay is not an instance and never asks.
+/// holder's mutex. Agents reach the board over this instance's HTTP endpoint; they start nothing and hold no mutex.
 /// </summary>
 internal static partial class SingleInstance
 {

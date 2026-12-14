@@ -1,4 +1,4 @@
-<!-- repo-tasks-guide v26 plans=DevResources/plans attachments=local/task-tracking -->
+<!-- repo-tasks-guide v28 plans=DevResources/plans attachments=local/task-tracking -->
 # Repo Tasks: conventions for agents
 
 This repository's `openspec/` folder is shown and edited by the **Repo Tasks** app, a board of work items.
@@ -17,18 +17,19 @@ The Repo Tasks app serves this board to agents over MCP (Model Context Protocol)
 {
   "mcpServers": {
     "repo-tasks": {
-      "type": "stdio",
-      "command": "C:/Users/artyo/Documents/5-mine/repo-task-manager/dist/TaskManager.exe",
-      "args": ["--mcp"]
+      "type": "http",
+      "url": "http://127.0.0.1:7431/mcp",
+      "headers": { "Authorization": "Bearer ${RTM_TOKEN}" }
     }
   }
 }
 ```
 
-- That path is the Repo Tasks exe **on the machine that wrote this file**; it is not the same on another machine. A `.mcp.json` that is committed can name an override: `"command": "${RTM_APP:-C:/Users/artyo/Documents/5-mine/repo-task-manager/dist/TaskManager.exe}"` runs the exe that the `RTM_APP` environment variable names, and this one otherwise.
-- The same in one command: `claude mcp add repo-tasks -- C:/Users/artyo/Documents/5-mine/repo-task-manager/dist/TaskManager.exe --mcp` (add `--scope project` to write `.mcp.json`).
+- The app serves the board over HTTP in its own process (there is no separate server to start): the client connects straight to it, and when the app closes the server closes with it.
+- Set an `RTM_TOKEN` environment variable to a secret of your choice: the app uses it as its bearer token when it is set (otherwise a random token in `%LOCALAPPDATA%/RepoTaskManager/token`, created on first use), and the `.mcp.json` entry above sends the same `RTM_TOKEN`. Keep it out of git; never commit or paste it.
+- The same in one command: `claude mcp add --transport http repo-tasks http://127.0.0.1:7431/mcp --header "Authorization: Bearer ${RTM_TOKEN}"` (add `--scope project` to write `.mcp.json`).
 - Every write (`board_update`, `board_note`, `board_log`, `board_attach`) requires `agent`: your own name as the agent (e.g. `Claude wi12`). There is no default. A missing name is refused, and so is a person's: the repository's git user.name, a commit author or anyone saved as a contributor on an item. The tools are used by agents only.
-- The app's server runs while the app is open; the stdio entry only connects to it, so the user has to open the app first (a tool call made while it is closed returns an error saying so). The app serves agents itself, in its own process (there is no separate server to start). A client that only speaks HTTP: point it at `http://127.0.0.1:7431/mcp` while the app is open, with the header `Authorization: Bearer <token>`, where the token is the content of the file `%LOCALAPPDATA%/RepoTaskManager/token` (created on first use, yours alone: never commit or paste it).
+- The server runs only while the app is open, so the user has to open the app first (a tool call made while it is closed returns an error saying so).
 
 **Use them.** Every tool takes an optional `repo` (any path inside the repository; the default is the directory you work in).
 
@@ -40,7 +41,7 @@ The Repo Tasks app serves this board to agents over MCP (Model Context Protocol)
 - `board_log`: one short progress event on an item's worklog (see "Log as you go").
 - `board_attachment`: one attachment of an item, by the path `board_get` (detailed) lists for a note's or the description's attachments (or its file name when only one has it): an image comes back as image content you can see, a text file as text, anything else as an embedded file. Only the files the item attaches are served.
 - `board_attach`: store a file on a note of the item (`note`) or, without one, on its description, which gets a link to it; the bytes as `content` (base64), or `path` when you run on this computer. It lands where the app's paste puts it and answers the stored path; up to 10 MB.
-- `board_chats`: the project's past agent chats (this computer's and synced ones), read only: `query` finds turns by words (prompts, replies, tool calls and board events; stemmed), best first; `chat` returns one chat's turns as text (`from` and `next` page it); `item` lists the chats that touched an item. Search them before asking the owner what was decided in one.
+- `board_chats`: the project's past agent chats (kept on this computer, never synced), read only: `query` finds turns by words (prompts, replies, tool calls and board events; stemmed), best first; `chat` returns one chat's turns as text (`from` and `next` page it); `item` lists the chats that touched an item. Search them before asking the owner what was decided in one.
 - `board_validate`: the OpenSpec validator (`--strict`) plus the app's own warnings (duplicate ids, wrong statuses, test names not in the results), for one item or every open one.
 
 The order is `board_get` the item you were given → `board_update` while you work → `board_log` as each step lands (`board_note` for a hand-off worth a note file) → `board_validate` before you stop. Rules for the calls:

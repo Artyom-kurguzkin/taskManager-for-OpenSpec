@@ -16,6 +16,15 @@ public static partial class BoardSyncApi
         new Storage.S3Storage(endpoint, bucket, prefix, accessKey, secretKey, region, handler);
 
     /// <summary>
+    /// A folder of a SharePoint document library, reached through the SharePoint REST API with the signed-in user's own session. <paramref name="siteUrl"/> is the site
+    /// (https://example.sharepoint.com/sites/Team), <paramref name="folder"/> the server-relative path the board's files live under (/sites/Team/Shared Documents/rtm).
+    /// The manifest is kept in a one-item list called <paramref name="manifestList"/> (default "rtm-manifest"), made on the first write.
+    /// <paramref name="handler"/> carries the session (its cookies) and replaces the network; tests pass a fake one.
+    /// </summary>
+    public static IBoardStorage SharePointStorage(string siteUrl, string folder, string? manifestList = null, HttpMessageHandler? handler = null) =>
+        new Storage.SharePointStorage(siteUrl, folder, manifestList, handler);
+
+    /// <summary>
     /// <paramref name="storage"/> seen from inside the folder <paramref name="prefix"/> (for example "attachments"): paths given to the view are checked as usual and then put behind the prefix,
     /// listings come back relative to the view, versions and <see cref="IBoardStorage.ConditionalWrites"/> pass through. Nothing given to the view can reach a file outside the prefix.
     /// The prefix follows the rules of a path (plain names between single slashes; no ".", ".." or empty part, no backslash, not absolute) and an ArgumentException says what is wrong. Views nest.

@@ -31,7 +31,7 @@ Today the app is Blazor components inside a Photino window, all in one project, 
 Each is the owner's unless marked "default", which means I chose it while planning and the owner has not ruled on it.
 
 1. **Split the host from the UI.** A UI project holds the components and the app code they need. The host project holds what differs between desktop and web.
-2. **One host project, built two ways by a flag.** `dotnet publish TaskManager -p:Web=true` builds the browser app; without the flag, the desktop app as today. Fallback if one project cannot switch build SDKs cleanly: two thin host projects over the same UI project.
+2. **One host project, built two ways by a flag.** `dotnet publish TaskManager -p:Web=true` builds the browser app; without the flag, the desktop app as today. Task S1 proves that one project file can do both. If it cannot, work stops and the owner decides what to do.
 3. **SQLite stays in the web edition.**
 4. **No git and no agent panel in the web edition.**
 5. **Saving is a save-as.** The page works on a copy in memory and writes the `openspec/` folder where the user points.
@@ -277,7 +277,7 @@ I1 → I2 (I1 any time after D2)
 
 - **Threading** is the largest unknown. S4 sizes it; until then stage C is an estimate.
 - **SQLite version match:** the package has .NET 8 and 9 browser builds and the app is on .NET 10. S2 proves it or not.
-- **One project file for two build SDKs** may not hold. S1 proves it; the fallback is two host projects.
+- **One project file for two build SDKs** may not hold. S1 proves it; if it fails, work stops and the owner decides.
 - **Two builds forever:** every later feature must compile for both. The pull-request job in I1 catches a break.
 - **Browser support:** saving straight to a folder works in Chromium only; others get a zip.
 - **Sync depends on the bucket's CORS rule.** Without it nothing works; J3 turns the error into instructions.

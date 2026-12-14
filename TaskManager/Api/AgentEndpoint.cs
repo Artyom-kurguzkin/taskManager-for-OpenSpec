@@ -31,7 +31,7 @@ public delegate AgentEndpointStatus AgentStatus();
 
 /// <summary>
 /// The app's one door for agents, inside the app's own process: stateless Streamable HTTP MCP on 127.0.0.1 only, a bearer token on everything but GET /health, Origin validated,
-/// and server.json (pid, port, version) in the app's folder for the stdio relay to find. There is no second process to start, replace or stop, and nothing here can ask the app to exit.
+/// and server.json (pid, port, version) in the app's folder so a second copy of the app can tell the port is held. Agents connect straight here; there is no second process to start, replace or stop, and nothing here can ask the app to exit.
 /// A second copy of the app finds the port taken: it serves nothing, leaves server.json alone and says another window serves agents.
 /// </summary>
 public sealed class AgentEndpoint : IAsyncDisposable
@@ -64,7 +64,7 @@ public sealed class AgentEndpoint : IAsyncDisposable
         builder.Services.Configure<ConsoleLifetimeOptions>(o => o.SuppressStatusMessages = true);
         builder.Services.AddMcpServer()
             .WithHttpTransport(o => o.Stateless = true)
-            .AddBoardTools(new BoardHost(options.AfterWrite, DefaultToWorkingDirectory: false));   // the app serves every repository: a call names its own (the relay does it for the agent)
+            .AddBoardTools(new BoardHost(options.AfterWrite, DefaultToWorkingDirectory: false));   // the app serves every repository: each call names its own `repo`
 
         WebApplication app = builder.Build();
         // Kestrel does not flow the starter's AsyncLocals into a request. A request runs in the context that started the endpoint instead: the app's own is empty, and a test's carries its own module state.

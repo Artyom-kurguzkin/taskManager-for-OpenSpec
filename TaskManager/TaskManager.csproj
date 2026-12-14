@@ -16,6 +16,10 @@
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Photino.Blazor" Version="4.0.13" />
+    <!-- #wi272 Decision 8: the SharePoint sign-in window is a cross-platform native web dialog (WebView2 / WKWebView / WebKitGTK). It hosts only that login window; the main app stays Photino. -->
+    <PackageReference Include="Avalonia.Controls.WebView" Version="12.1.2" />
+    <PackageReference Include="Avalonia.Desktop" Version="12.0.0" />   <!-- the platform backends + UsePlatformDetect the dialog needs; the dialog is an Avalonia Window under the native web view -->
+
     <PackageReference Include="Markdig" Version="1.4.1" />
     <PackageReference Include="Radzen.Blazor" Version="12.1.6" />
     <PackageReference Include="ModelContextProtocol" Version="2.4.0" />

@@ -51,9 +51,10 @@ public static class Paths
     /// <summary>RTM_PORT lets the app listen somewhere other than 7431 (a second copy of it, a demo).</summary>
     public static int Port => int.TryParse(Environment.GetEnvironmentVariable("RTM_PORT"), out int p) ? p : DefaultPort;
 
-    /// <summary>The bearer token: random 32 bytes (base64url), created on first use.</summary>
+    /// <summary>The bearer token: RTM_TOKEN when set (so static .mcp.json config can carry it), else random 32 bytes (base64url) in a file, created on first use.</summary>
     public static string Token()
     {
+        if (Environment.GetEnvironmentVariable("RTM_TOKEN") is { Length: > 0 } env) return env.Trim();
         string file = Path.Combine(Home, "token");
         Directory.CreateDirectory(Home);
         for (int i = 0; i < 40; i++)

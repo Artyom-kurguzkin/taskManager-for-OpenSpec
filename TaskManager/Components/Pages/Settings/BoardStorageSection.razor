@@ -53,6 +53,19 @@
                     </td>
                 </tr>
             }
+            @if (provider.Id == "sharepoint")
+            {
+                <tr>
+                    <th scope="row">Sign in</th>
+                    <td>
+                        <div class="bs-actions">
+                            <button class="btn bs-signin" data-sk disabled="@(signingIn || !view.IsSet.Contains("site"))" @onclick="SignIn">@(signingIn ? "Signing in…" : "Sign in to SharePoint")</button>
+                        </div>
+                        <p class="muted set-note">A window opens on your SharePoint. Sign in there (your account, MFA and all); the session stays on this computer. Sign in again if syncing says the sign-in has expired.</p>
+                        @if (signInResult is not null) { <p class="bs-signin-result @(signInResult.Value.Success ? null : "bad")">@signInResult.Value.Message</p> }
+                    </td>
+                </tr>
+            }
             bool attachments = view.SyncAttachments;
             <tr>
                 <th scope="row">Attachments</th>
@@ -88,13 +101,16 @@
     /// <summary>Registered by the desktop host; absent where nothing can be connected (a detached item window, tests).</summary>
     private BoardStorageSettings? Storage => Services.GetService(typeof(BoardStorageSettings)) as BoardStorageSettings;
     private BoardSyncService? Sync => Services.GetService(typeof(BoardSyncService)) as BoardSyncService;
+    private SharePointSignIn? SignInService => Services.GetService(typeof(SharePointSignIn)) as SharePointSignIn;
 
     private static readonly IReadOnlyList<(string Value, string Label)> Modes = [("this", "This folder only"), ("connected", "Connected storage")];
     private IReadOnlyList<(string Value, string Label)> Choices => [.. Storage!.Providers.Select(p => (p.Id, p.Name))];
 
     private bool testing;
+    private bool signingIn;
     private string? postponedFor;   // "Not now": the question stays, inert, and is not pressed again; a different question (the address changed) is asked again
     private (bool Success, string Message)? testResult;
+    private (bool Success, string Message)? signInResult;
     private int generation;   // a new key makes a saved secret's input empty again
 
     private BoardStorageSettings.StorageView? view;   // the settings as last read: one read of config.yaml per change
@@ -124,6 +140,7 @@
     private void OnSettings()
     {
         testResult = null;   // an answer belongs to the settings it was asked with
+        signInResult = null;
         OnSync();
     }
 
@@ -166,6 +183,25 @@
         testResult = null;
         try { testResult = await Sync!.Test(Root); }
         finally { testing = false; }
+    }
+
+    /// <summary>Opens the SharePoint sign-in window for the saved site and establishes the session on this computer; the next sync (or Test connection) uses it.</summary>
+    private async Task SignIn()
+    {
+        if (SignInService is null || view?.Values.GetValueOrDefault("site") is not { Length: > 0 } site) return;
+        signingIn = true;
+        signInResult = null;
+        try
+        {
+            await SignInService.SignInAsync(site, forceInteractive: true);
+            signInResult = (true, "Signed in. Syncing can reach SharePoint now; use Test connection to check.");
+            if (Sync is not null) _ = Sync.SyncNow(Root);   // a session exists now: re-run the pass so the sync line stops saying "not signed in"
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            signInResult = (false, e.Message);
+        }
+        finally { signingIn = false; }
     }
 
     private FolderOpener? Opener => Services.GetService(typeof(FolderOpener)) as FolderOpener;
