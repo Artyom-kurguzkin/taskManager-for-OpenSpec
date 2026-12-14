@@ -2,11 +2,11 @@
    The list is positioned (fixed) next to the activator by wwwroot/js/app.js, so scroll containers can't clip it. Its keys are MenuList's (#wi255 1.17): the first entry
    focused on open, Up/Down and Tab move, Enter picks, Esc closes and the focus goes back to the activator. *@
 <div class="menu-wrap @Class">
-    <div @ref="anchor" class="menu-activator" @onclick="Toggle" @ondblclick="@(DoubleClick ? Open : (Action?)null)" @oncontextmenu="@(RightClick ? Open : (Action?)null)" @oncontextmenu:preventDefault="RightClick">@Activator</div>
+    <div @ref="anchor" class="menu-activator" @onclick="Toggle" @ondblclick="@(DoubleClick ? EventCallback.Factory.Create<MouseEventArgs>(this, Open) : default)" @oncontextmenu="@(RightClick ? EventCallback.Factory.Create<MouseEventArgs>(this, Open) : default)" @oncontextmenu:preventDefault="RightClick">@Activator</div>
     @if (open)
     {
         <div class="menu-backdrop" @onclick="Close"></div>
-        <MenuList @ref="list" Class="menu-pop" Label="@Label" OnPicked="Close" OnEscape="Close">@Items</MenuList>
+        <MenuList @ref="list" Class="menu-pop" Label="@Label" AutoKeys="AutoKeys" style="@PopupStyle" OnPicked="Close" OnEscape="Close">@Items</MenuList>
     }
 </div>
 
@@ -25,6 +25,10 @@
     [Parameter] public bool IgnoreModifiedClick { get; set; }
     /// <summary>Shows the list from the first render, next to the activator (a picker that a menu item asked for).</summary>
     [Parameter] public bool OpenAtOnce { get; set; }
+    /// <summary>False: the list's items get no keys from their text (a list with a filter box, where typing is the filter's). Explicit letters still work.</summary>
+    [Parameter] public bool AutoKeys { get; set; } = true;
+    /// <summary>Inline style of the list that opens (a width for entries longer than the place they are in).</summary>
+    [Parameter] public string? PopupStyle { get; set; }
     /// <summary>Fired when the list closes: an item picked, a click outside, Esc.</summary>
     [Parameter] public EventCallback OnClosed { get; set; }
     [Inject] private IJSRuntime Js { get; set; } = default!;

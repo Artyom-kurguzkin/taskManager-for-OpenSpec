@@ -22,6 +22,10 @@ public sealed class Pane
     public BoardOptions? Options { get; internal set; }
     /// <summary>The repository (<see cref="SettingsStore.Key"/>) <see cref="Options"/> are for; a pane that shows another repository starts again from that one's saved options. Null: the next repository read takes them.</summary>
     public string? OptionsRepo { get; internal set; }
+    /// <summary>
+    /// #wi280 H: the pane shows only this thread of the work item its address names (a chat's id): the item's feed filtered to the thread's anchor entry and its rows. Never saved; cleared when the pane goes to another address.
+    /// </summary>
+    public string? Thread { get; internal set; }
     /// <summary>The width the user dragged it to, in px (its share of the panes' row); null: an equal share.</summary>
     public double? Width { get; internal set; }
     /// <summary>#wi264: the pane's own zoom in percent (Ctrl +/- over it; <see cref="ZoomLevels"/>), 50 to 200; null: 100%.</summary>
@@ -117,6 +121,14 @@ public sealed class Panes
         return added;
     }
 
+    /// <summary>#wi280 H: a NEW pane right of the active one on work item <paramref name="item"/>'s feed, showing only <paramref name="thread"/> (a thread chat's id): its anchor entry and its rows.</summary>
+    public Pane OpenThread(int item, string thread)
+    {
+        Pane added = Open($"item/{item}");
+        added.Thread = thread;
+        return added;
+    }
+
     /// <summary>The pane on <paramref name="path"/> becomes the active one; with none, a new pane opens on it beside the active one (<see cref="Open"/>).</summary>
     public Pane OpenOrGo(string path)
     {
@@ -204,7 +216,7 @@ public sealed class Panes
         if (pane.Path == path || !all.Contains(pane)) return;
         pane.Trail.Add(pane.Path);
         if (pane.Trail.Count > MaxTrail) pane.Trail.RemoveAt(0);
-        pane.Path = path;
+        (pane.Path, pane.Thread) = (path, null);
         Changed?.Invoke();
     }
 
@@ -222,7 +234,7 @@ public sealed class Panes
         else if (pane.Path != BrowserHome) to = BrowserHome;
         else return false;
         if (to == pane.Path) return Back(pane);   // the same address twice in a row: further back
-        pane.Path = to;
+        (pane.Path, pane.Thread) = (to, null);
         Changed?.Invoke();
         return true;
     }

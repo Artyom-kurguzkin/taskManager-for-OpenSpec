@@ -5,6 +5,9 @@
 @using LinkedTestRuns
 @using LinkedTestRuns.PublicDTOs
 @using Notes
+@using TaskManager.Agents
+@using TaskManager.Components.Chat
+@using Microsoft.Extensions.Logging
 @using OpenSpecStore
 @using Notes.PublicDTOs
 @using WorkItems
@@ -18,6 +21,8 @@
    commits that mention it; links made before the log existed show at their commit time or under "Linked earlier". A double-click or a right-click on an entry
    opens its menu (a note's: Edit, then its conversions; #wi215 n993); Shift-click does nothing there (#wi215 1.13). A plain click on an entry does nothing, so text can be selected and links in it work. *@
 <div class="worklog">
+    @* #wi280 G: the chat column's strip stands in for the feed's scrollbar; its dots only under "who: everyone" *@
+    <PromptStrip Dots="StripDots()" OnBrowse="ShowFilter" />
     @if (readError is not null) { <p class="muted wk-error">Couldn't read this feed: @readError It reads again on the next change.</p> }   @* the pool's read failed: said, not left on Loading *@
     else if (!feedRead) { <p class="muted loading wk-loading">Loading…</p> }   @* the notes, events and description are being read on the pool: the page's header is already up *@
     @foreach (Day day in days.Where(ShowsDay))
@@ -40,6 +45,12 @@
                     <MenuItem Letter="b" OnClick="() => AddNote(day.Date, NoteKinds.Bug)">Add bug</MenuItem>
                     <MenuItem Letter="q" OnClick="() => AddNote(day.Date, NoteKinds.Question)">Add question</MenuItem>
                     <MenuItem Letter="p" OnClick="() => AddNote(day.Date, NoteKinds.PendingDecision)">Add pending decision</MenuItem>
+                    @if (sessions is not null)
+                    {
+                        <MenuItem Letter="a" OnClick="() => Later(OpenAsk)">Ask</MenuItem>
+                        <MenuItem Letter="r" OnClick="() => Later(OpenRun)">Run command</MenuItem>
+                        <MenuItem Letter="h" OnClick="() => Later(NewThread)">New thread</MenuItem>
+                    }
                     <MenuItem Letter="l" OnClick="LinkDocument">Link document</MenuItem>
                     @if (run.File is null) { <MenuItem Letter="t" Disabled data-hint="No test results file configured">Link test</MenuItem> }
                     else { <MenuItem Letter="t" OnClick="() => OpenPicker(day.Date, TestPicker)">Link test</MenuItem> }
@@ -54,7 +65,15 @@
                 <div class="wk-list">
                     @if (day.Rows.Count == 0) { <p class="muted wk-empty">Nothing yet today. Shift-click the date to add an entry.</p> }
                     else if (shown.Count == 0) { <p class="muted wk-empty">Nothing here with the filters on.</p> }
-                    @Entries(shown)
+                    @if (day.Date == Today && boxKind is not null)
+                    {
+                        @* #wi280 E and I: the Ask's input (or Run command's line) sits where a new note opens, at the top of today; what the item's chat wrote since it opened (the reply, a command waiting for its answer) is above it, newest first *@
+                        @Entries(shown.Where(r => r.At is DateTime at && at >= boxSince))
+                        @if (boxKind == AskBox) { <FeedAsk @key="askThread" Item="Item.Id" Root="@(Root ?? Workspace.Root)" Chat="@askThread" Prefill="@askPrefill" OnClose="CloseBox" /> }
+                        else { <FeedRunBox Item="Item.Id" Root="@(Root ?? Workspace.Root)" Chat="@OnlyThread" OnClose="CloseBox" /> }
+                        @Entries(shown.Where(r => r.At is not DateTime at || at < boxSince))
+                    }
+                    else { @Entries(shown) }
                     @if (picker is { } pick && pick.Day == day.Date)
                     {
                         @* the list of commits or tests, open at once next to its button; picking or clicking away takes it down *@
@@ -97,6 +116,8 @@
         </section>
     }
     @* the item's description is its first post, so it ends the feed, after every day: no hover effect, a double-click (or Shift+Enter) edits it in place, as a note *@
+    @if (OnlyThread is null)
+    {
     <section class="@("wk-first" + (editDesc ? " filling" : ""))" @ref="firstSection">
         @if (editDesc) { @DescriptionEditor }
         else if (feedRead)
@@ -110,6 +131,7 @@
             </article>
         }
     </section>
+    }
 </div>
 
 @code {
@@ -146,6 +168,7 @@
         public string? Unlink;       // "commit:abc1234", "test:Suite / Test" or "doc:path" when its menu may unlink it
         public bool Linked;          // a link event whose link still stands
         public string? EventId;      // a JSON event's id: the chat's "Open within work item's feed" finds the row by it (#wi247 C4)
+        public ChatFeedRow? Chat;    // #wi280 D: a row a chat gave (an ask, a reply, a command, a thread)
     }
 
     private sealed record Day(DateTime Date, List<Row> Rows);
@@ -183,6 +206,7 @@
     protected override void OnInitialized()
     {
         base.OnInitialized();
+        sessions = Services.GetService(typeof(ChatSessions)) as ChatSessions;
         // the side menu's Worklog block: its actions are the day menu's, for today; its filters are read back by Visible
         actions = new WorklogActions(
             () => Later(() => AddNote(Today)), () => Later(() => AddNote(Today, NoteKinds.Decision)), () => Later(LinkDocument),
@@ -193,16 +217,72 @@
             day => Later(() => JumpTo(day)),
             AddBug: () => Later(() => AddNote(Today, NoteKinds.Bug)),
             JumpToDescription: () => Later(JumpToDescription),
-            AddQuestion: () => Later(() => AddNote(Today, NoteKinds.Question)), AddPending: () => Later(() => AddNote(Today, NoteKinds.PendingDecision)));
-        Popups.OpenWorklog(actions, Pane, Workspace.Me);   // "who" starts on the app's user (#wi215 1.12)
+            AddQuestion: () => Later(() => AddNote(Today, NoteKinds.Question)), AddPending: () => Later(() => AddNote(Today, NoteKinds.PendingDecision)),
+            AddAsk: sessions is null ? null : () => Later(OpenAsk), RunCommand: sessions is null ? null : () => Later(OpenRun), NewThread: sessions is null ? null : () => Later(NewThread));
+        Popups.OpenWorklog(actions, Pane, OnlyThread is null ? Workspace.Me : null);   // "who" starts on the app's user (#wi215 1.12); in a thread's pane on everyone: the agent's replies are the thread's
         Popups.WorklogChanged += OnFilters;
         Popups.FeedEntryAsked += OnFeedEntryAsked;
+        if (sessions is not null) { sessions.Changed += OnSessionsChanged; ListenToSessions(); }
     }
 
     private WorklogActions actions = default!;
 
+    // ── #wi280 E and I: Add entry's Ask and Run command: one box at the top of today ──
+    private const string AskBox = "ask", RunBox = "run";
+    private string? boxKind;         // the box open now: AskBox, RunBox or none
+    private DateTime boxSince;       // when it opened: the rows the chat wrote after it are drawn above it
+    private string? askThread;       // #wi280 H: the thread the Ask is bound to (its chat's id); null: the item's feed-chat
+    private string? askPrefill;      // and the text it opens with (Edit and ask again)
+
+    private Task OpenAsk()
+    {
+        if (sessions is null || (Root ?? Workspace.Root) is null) return Task.CompletedTask;
+        SaveEdit();   // a note being edited is saved first
+        WorklogFilters f = Popups.WorklogFilterOf(actions);
+        if (f.Who != "all") Popups.FilterWorklog(f with { Who = "all" }, actions);   // the agent's reply is the agent's entry: shown whoever it is by, or the answer would not appear
+        (askThread, askPrefill) = (OnlyThread, null);   // a thread's pane asks in its thread
+        return OpenBox(AskBox);
+    }
+
+    /// <summary>#wi280 H: the Ask input opened on the thread <paramref name="chat"/> (its chat's id), which expands so its rows are seen as they stream; <paramref name="prefill"/> is the text it opens with.</summary>
+    private Task StartAskIn(string chat, string? prefill)
+    {
+        if (sessions is null || (Root ?? Workspace.Root) is null) return Task.CompletedTask;
+        SaveEdit();
+        WorklogFilters f = Popups.WorklogFilterOf(actions);
+        if (f.Who != "all") Popups.FilterWorklog(f with { Who = "all" }, actions);
+        expanded.Add(chat);
+        (askThread, askPrefill) = (chat, prefill);
+        return OpenBox(AskBox);
+    }
+
+    private Task NewThread() => StartThread((string?)null, null);
+
+    private Task OpenRun() => sessions is null || (Root ?? Workspace.Root) is null ? Task.CompletedTask : OpenBox(RunBox);
+
+    private Task OpenBox(string kind)
+    {
+        (boxKind, boxSince) = (kind, Ui.Now(Time));
+        folded.Remove(Today);
+        feedVersion++;
+        return Task.CompletedTask;
+    }
+
+    private void CloseBox() => _ = InvokeAsync(() => { (boxKind, askThread, askPrefill) = (null, null, null); feedVersion++; StateHasChanged(); });
+
     /// <summary>The pane this worklog sits in: the side menu shows its block, filters and days only while that pane is the active one.</summary>
     [CascadingParameter] public Pane? Pane { get; set; }
+
+    // ── #wi280 H: threads ──
+    /// <summary>The thread this view shows alone (its chat's id), when its pane was opened for it; null: the whole feed.</summary>
+    private string? OnlyThread => Pane?.Thread;
+    private string? onlyAnchor;                      // the feed entry that thread starts from, found when the feed is read
+    private readonly HashSet<string> expanded = [];  // the threads (chat ids) whose rows join this view's feed: this view's own, never saved
+    private string? renaming, renameFrom;            // the thread being renamed, and its name as it was
+    private string renameText = "";
+    private bool focusRename;
+    private ElementReference renameBox;
+    private (List<Day> Days, Dictionary<string, Row> ByAnchor)? anchors;
 
     private int? handledFocus, flashNote;   // the note FocusNote last opened, and the entry marked with the "flash" class (its fade is CSS: nothing here waits or times)
     private string? flashEvent;             // or the JSON event marked so, by its id (the chat's "Open within work item's feed", #wi247 C4)
@@ -258,6 +338,14 @@
     private sealed record FeedRead(WorkItem Item, IReadOnlyList<Note> Notes, HashSet<int> Promoted, List<Day> Days, List<Row> Earlier, IReadOnlyList<CommitInfo> Known,
         Dictionary<int, string> DependencyTitle, string Description, MarkupString? DescriptionHtml, TestRun Run, bool IsRepository, IReadOnlyList<CommitInfo> Recent);
 
+    // ── #wi280 D: the rows the item's chats give ──
+    private ChatSessions? sessions;                                  // the window's live chats, when it keeps them: a turn that runs in one of the item's streams its rows here
+    private readonly HashSet<ChatSession> listening = [];           // the sessions this feed hears (every one: which of them is the item's is read when one changes)
+    private List<Day> baseDays = [];                                 // the days as read (stored rows); days = these with the rows of the turns running now
+    private IReadOnlyList<ChatFeedRow> liveRows = [];                // the rows of the turns running now, as drawn
+    private bool turnEnded;                                          // a running turn ended: the feed reads again, after the chat index has taken its lines, and drops the live rows when that read lands
+    private string[] reindex = [];                                   // the chats whose last turn that read waits for the index to take
+
     /// <summary>
     /// The feed's files are read on the pool (#wi247 1.40: opening a feed read every note on the window's thread, 2 s on a computer that scans each file opened): the window draws the page's header and
     /// "Loading…", then the feed when it is read. A reload of the same item keeps what is shown until the new read is in.
@@ -270,7 +358,7 @@
         if (shownItem != item.Id)   // another item: nothing of the last one stays
         {
             (shownItem, feedRead, readError) = (item.Id, false, null);
-            notes = []; promoted = []; days = []; earlier = []; known = [];
+            notes = []; promoted = []; days = []; baseDays = []; liveRows = []; earlier = []; known = []; repliesShown.Clear();
             (description, descriptionHtml) = ("", null);
             dependencyTitle.Clear();
         }
@@ -286,7 +374,7 @@
         IReadOnlyList<Note> read = NotesCache.ForWorkItem(current.Id);
         HashSet<int> made = [.. NotesApi.PromotedNotes(current.Id)];
         Dictionary<int, string> titles = [];
-        (List<Day> builtDays, List<Row> builtEarlier, IReadOnlyList<CommitInfo> commits) = Build(current, titles);
+        (List<Day> builtDays, List<Row> builtEarlier, IReadOnlyList<CommitInfo> commits) = Build(current, titles, ChatRowsOf(current));
         string text = WorkItemsApi.GetDescription(current.Id);
         MarkupString? html = string.IsNullOrWhiteSpace(text) ? null : Ui.Markdown(text, Root ?? Workspace.Root);
         bool repository = GitCache.IsRepository();
@@ -299,7 +387,11 @@
         notes = feed.Notes;
         (latestRun, isRepository, recent, readError, commitChoices, testChoices) = (feed.Run, feed.IsRepository, feed.Recent, null, null, null);
         promoted = feed.Promoted;
-        (days, earlier, known) = (feed.Days, feed.Earlier, feed.Known);
+        (baseDays, earlier, known) = (feed.Days, feed.Earlier, feed.Known);
+        onlyAnchor = OnlyThread is { } only ? feed.Days.SelectMany(d => d.Rows).FirstOrDefault(r => r.Chat is { Kind: ChatFeedRow.ThreadRow } c && c.Chat == only)?.Chat?.Anchor : null;
+        if (turnEnded) { (turnEnded, reindex, liveRows) = (false, [], []); }   // the turn's lines are read from the index now
+        else liveRows = LiveRows();
+        days = MergeLive(baseDays, liveRows);
         dependencyTitle.Clear();
         foreach ((int dep, string title) in feed.DependencyTitle) dependencyTitle[dep] = title;
         if (editId is int editing && notes.All(n => n.Id != editing)) { editId = null; editExpanded = editCapped = false; }   // the note is gone
@@ -353,7 +445,7 @@
     /// plans), subtask and dependency events, created and status events, or edits (everything else). The entry's colour is this kind's too (class kind-…, #wi215 1.21).
     /// </summary>
     private string FilterOf(Row r) =>
-        r.Note is Note n ? NoteFilter(n) : r.Kind == "decision" ? "decisions" : WorkItemsApi.EventGroup(r.Kind);
+        r.Chat is { } chat ? chat.Group : r.Note is Note n ? NoteFilter(n) : r.Kind == "decision" ? "decisions" : WorkItemsApi.EventGroup(r.Kind);
 
     /// <summary>A note's kind in the feed: a subtask once promoted (or while Add entry's Subtask writes it, #wi215 n1003), else its own kind.</summary>
     private string NoteFilter(Note n) => n.Id == subtaskDraft || promoted.Contains(n.Id) ? "subtasks" : n.IsDecision ? "decisions" : n.IsBug ? "bugs" : n.Kind == NoteKinds.Question ? "questions" : n.Kind == NoteKinds.PendingDecision ? "pending" : "notes";
@@ -363,19 +455,62 @@
 
     private bool Visible(Row r) => VisibleKind(r) && (Popups.WorklogSelectedDaysOf(actions) is { Count: 0 } || Popups.WorklogSelectedDaysOf(actions).Contains(r.At?.Date ?? DateTime.MinValue) || (r.Note is not null && r.Note.Id == editId));
 
-    private bool VisibleKind(Row r)
+    private bool VisibleKind(Row r) => !ThreadHides(r) && (ShownByAsk(r) || FilterShows(r));
+
+    /// <summary>
+    /// #wi280 H: a thread's own rows are not in the feed unless its thread is expanded here; in a thread's pane only that thread's rows and its anchor entry are. Its row (name, number, anchor) is always the feed's.
+    /// </summary>
+    private bool ThreadHides(Row r)
+    {
+        if (OnlyThread is { } only) return !(r.Chat?.Chat == only || (onlyAnchor is not null && r.At is not null && AnchorOf(r) == onlyAnchor));
+        return r.Chat is { Thread: not null, Kind: not ChatFeedRow.ThreadRow } c && !expanded.Contains(c.Chat);
+    }
+
+    /// <summary>#wi280 F: a reply, command or permission whose ask's "Show replies" was chosen shows whatever the filter says (for that ask only, never saved).</summary>
+    private bool ShownByAsk(Row r) => r.Chat is { Group: "replies" or "commands" } c && repliesShown.Contains(AskKey(c));
+
+    private bool FilterShows(Row r)
     {
         if (r.Note is not null && (r.Note.Id == editId || r.Note.Id == flashNote)) return true;   // a note being written, or one asked for (a link, the chat), stays whatever the filters say
         if (r.Note is null && r.EventId is not null && r.EventId == flashEvent) return true;
         WorklogFilters f = Popups.WorklogFilterOf(actions);
         // a subtask event (added, ticked, moved...) is an event too: it needs Events as well as Subtasks (#wi215 1.33: Bugs and Subtasks alone showed the events between the notes)
-        bool kind = FilterOf(r) switch { "notes" => f.Notes, "decisions" => f.Decisions, "bugs" => f.Bugs, "questions" => f.Questions, "pending" => f.Pending, "events" => f.Events, "links" => f.Links, "subtasks" => f.Subtasks && (r.Note is not null || f.Events), _ => f.Edits };
+        bool kind = FilterOf(r) switch { "notes" => f.Notes, "decisions" => f.Decisions, "bugs" => f.Bugs, "questions" => f.Questions, "pending" => f.Pending, "events" => f.Events, "links" => f.Links, "subtasks" => f.Subtasks && (r.Note is not null || f.Events),
+            "asks" => f.Asks, "replies" => f.Replies, "commands" => f.Commands, "threads" => f.Threads, _ => f.Edits };
         return kind && (f.Who == "all" || r.By == f.Who);
     }
 
+    // ── #wi280 G: the strip's dots ──
+
+    /// <summary>
+    /// One dot for each entry the owner created that the feed draws now: notes, events they caused and asks (not a commit, a line the app injected or any row of the agent's), in the entry's kind colour. Only
+    /// when "who" is everyone: with the owner's rows alone the dots would say nothing. None until the feed is read.
+    /// </summary>
+    private IReadOnlyList<PromptStrip.StripDot> StripDots()
+    {
+        if (!feedRead || Popups.WorklogFilterOf(actions).Who != "all") return [];
+        List<PromptStrip.StripDot> dots = [];
+        foreach (Day day in days.Where(d => ShowsDay(d) && !folded.Contains(d.Date)))
+            foreach (Row r in day.Rows.Where(Visible))
+            {
+                if (r.At is not DateTime at || r.By != Workspace.Me || r.Commit is not null || r.Chat is { Kind: ChatFeedRow.Injected or ChatFeedRow.ThreadRow }) continue;
+                string head = StripHead(r), when = PromptFinder.When(at);
+                dots.Add(new PromptStrip.StripDot(r.Key, FilterOf(r), $"{when}: {head}", $"{when}: {Cut(head, 64)}"));
+            }
+        return dots;
+    }
+
+    /// <summary>What names an entry on its dot: a note's title, an ask's head, an event as a line.</summary>
+    private string StripHead(Row r) => r.Chat is { } c ? PromptFinder.Head(c.Text) : r.Note is Note n ? n.Title : EventText(r);
+
+    private static string Cut(string text, int max) => text.Length <= max ? text : text[..(max - 1)].TrimEnd() + "…";
+
+    /// <summary>A click on the strip off a dot: the side menu's Worklog filter opens.</summary>
+    private void ShowFilter() => Popups.ShowWorklogFilter();
+
     // ── The feed ──
 
-    private (List<Day> Days, List<Row> Earlier, IReadOnlyList<CommitInfo> Known) Build(WorkItem item, Dictionary<int, string> dependencyTitle)
+    private (List<Day> Days, List<Row> Earlier, IReadOnlyList<CommitInfo> Known) Build(WorkItem item, Dictionary<int, string> dependencyTitle, IReadOnlyList<ChatFeedRow> chatRows)
     {
         List<Row> rows = [], old = [];
         IReadOnlyList<string> commits = item.Commits ?? [];
@@ -426,6 +561,9 @@
                 Mention = mentioning.FirstOrDefault(m => m.Commit.Hash == c.Hash).Mention, Unlink = linked ? $"commit:{c.Hash}" : null,
             });
         }
+        // the chats' rows (#wi280 D): each by its own time among the notes and events, whoever wrote it
+        foreach (ChatFeedRow c in chatRows) rows.Add(ChatRowOf(c, order++));
+
         // links that no event names (made before the log existed): a commit git does not know, tests and documents have no time
         foreach (string h in commits.Distinct().Where(h => !Logged(h) && !picked.Any(c => SameHash(c.Hash, h))))
             old.Add(new Row { Key = "c" + h, Kind = "commit", Text = h, Unlink = $"commit:{h}", Order = order++ });
@@ -439,6 +577,166 @@
         if (built.All(d => d.Date != Today)) built.Add(new Day(Today, []));   // today is always there, to add to
         return ([.. built.OrderByDescending(d => d.Date)], old, known);
     }
+
+    // ── The chats' rows (#wi280 D) ──
+
+    /// <summary>The item's stored chat rows, read on the pool from the chat index (the chat files where none is kept); empty where the window keeps no chats. A turn that just ended is waited for first: the index takes its lines when the turn's end is written.</summary>
+    private IReadOnlyList<ChatFeedRow> ChatRowsOf(WorkItem current)
+    {
+        if (Services.GetService(typeof(ChatStore)) is not ChatStore store || (Root ?? Workspace.Root) is not string root) return [];
+        try
+        {
+            string[] waiting = reindex;
+            if (waiting.Length > 0 && ChatIndex.Kept(root)) Workspace.Writer(root).IndexChats(waiting).Wait(TimeSpan.FromSeconds(5));
+            return ChatFeed.Rows(root, store, current.Id, sessions?.Live(current.Id));
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException or AggregateException)
+        {
+            TaskManager.Helpers.AppLog.Logger("Worklog").LogWarning(e, "The chat rows of #wi{Item} could not be read; the feed shows none", current.Id);
+            return [];
+        }
+    }
+
+    /// <summary>A row of the feed for a chat's row: an ask is the owner's, everything else the agent's.</summary>
+    private Row ChatRowOf(ChatFeedRow c, int order) =>
+        new() { Key = c.Key, Kind = c.Kind, At = c.At, By = c.ByOwner ? Workspace.Me : ChatSession.AgentName, Text = c.Text, Chat = c, Order = order };
+
+    /// <summary>The rows of the turns running now in this item's chats, as the sessions hold them (nothing when no chat runs).</summary>
+    private IReadOnlyList<ChatFeedRow> LiveRows() => sessions?.Live(Item.Id) is { Count: > 0 } live ? ChatFeed.Streaming(live, Item.Id) : [];
+
+    /// <summary>The read days with the running turns' rows among them, each by its time (they come after every row of the read that shares it).</summary>
+    private List<Day> MergeLive(List<Day> read, IReadOnlyList<ChatFeedRow> live)
+    {
+        if (live.Count == 0) return read;
+        const int after = 1 << 28;
+        ILookup<DateTime, Row> byDay = live.Select((c, i) => ChatRowOf(c, after + i)).ToLookup(r => r.At!.Value.Date);
+        List<Day> merged = [.. read.Select(d => byDay.Contains(d.Date) ? new Day(d.Date, [.. d.Rows.Concat(byDay[d.Date]).OrderByDescending(r => r.At).ThenByDescending(r => r.Order)]) : d)];
+        foreach (IGrouping<DateTime, Row> g in byDay.Where(g => read.All(d => d.Date != g.Key)))
+            merged.Add(new Day(g.Key, [.. g.OrderByDescending(r => r.At).ThenByDescending(r => r.Order)]));
+        return [.. merged.OrderByDescending(d => d.Date)];
+    }
+
+    private void OnSessionsChanged()
+    {
+        try { _ = InvokeAsync(() => { ListenToSessions(); UpdateLive(); }); }
+        catch (ObjectDisposedException) { }
+    }
+
+    private void ListenToSessions()
+    {
+        if (sessions is null) return;
+        foreach (ChatSession s in sessions.All()) if (listening.Add(s)) s.Changed += OnLiveChanged;
+    }
+
+    private void OnLiveChanged()
+    {
+        try { _ = InvokeAsync(UpdateLive); }
+        catch (ObjectDisposedException) { }
+    }
+
+    /// <summary>
+    /// A chat of the window changed: when it is one of this item's and a turn runs, its rows are drawn as the session holds them (a new chunk, a command's status, a permission waiting). When the turn that was streaming
+    /// has ended the feed reads again (the chat index has its lines then) and drops the live rows when that read lands.
+    /// </summary>
+    private void UpdateLive()
+    {
+        if (!feedRead || turnEnded) return;
+        IReadOnlyList<ChatFeedRow> now = LiveRows();
+        if (liveRows.Count > 0 && now.Count == 0)
+        {
+            (turnEnded, reindex) = (true, [.. liveRows.Select(r => r.Chat).Distinct()]);   // the rows stay until the read of the finished turn lands: nothing flickers away
+            Refresh();
+            return;
+        }
+        if (liveRows.Count == now.Count && liveRows.Zip(now).All(p => p.First.Key == p.Second.Key && p.First.Text == p.Second.Text && p.First.Status == p.Second.Status && p.First.Output == p.Second.Output && p.First.Pending?.Id == p.Second.Pending?.Id)) return;
+        liveRows = now;
+        days = MergeLive(baseDays, now);
+        PublishDays();
+        StateHasChanged();
+    }
+
+    /// <summary>A chat row's version for its <see cref="RenderBoundary"/>: the feed's, and what a streaming turn changes in it (its text, a command's status and output, a permission answered), and for an ask what its menu offers (how many replies the filter hides, Show replies chosen).</summary>
+    private long ChatVersion(Row r) =>
+        feedVersion * 1_000_003 + HashCode.Combine(HashCode.Combine(r.Chat!.Text.Length, r.Chat.Status, r.Chat.Output?.Length ?? 0, r.Chat.Pending is null, r.Chat.Kind == ChatFeedRow.Ask ? HiddenRepliesOf(r.Chat) : 0, repliesShown.Contains(AskKey(r.Chat))), expanded.Contains(r.Chat.Chat), renaming == r.Chat.Chat, OnlyThread);
+
+    private static string ChatTag(ChatFeedRow c) => c.Kind switch
+    {
+        ChatFeedRow.Ask => "Ask", ChatFeedRow.Injected => "Context", ChatFeedRow.Reply => "Reply", ChatFeedRow.Command => "Command", ChatFeedRow.Permission => "Permission", ChatFeedRow.Run => "Run", _ => "Thread",
+    };
+
+    private string ChatRoot => Root ?? Workspace.Root ?? "";
+
+    /// <summary>#wi280: a command row's head is the tool's own title (its first line, cut), not its ACP kind ("execute", "other"), which stays as the fallback; the body shows the whole title.</summary>
+    private static string CommandHead(ChatFeedRow c) =>
+        c.Title?.Split('\n', 2)[0].Trim() is { Length: > 0 } title ? Cut(title, 80) : ChatToolBody.ToolName(ToolOf(c));
+
+    /// <summary>A chat's tool call as the chat pane draws it: the command, its output folded, the files it names.</summary>
+    private static ToolPart ToolOf(ChatFeedRow c) => new(c.Key, c.Title is { Length: > 0 } ? c.Title : null, c.ToolKind, c.Status, c.Paths ?? [], [], c.Output, null);
+
+    /// <summary>A row a chat gave, in the feed's own look (its colour and mark from the filter that shows it) with the chat pane's pieces: replies as markdown, commands as the tool bubble's body (output folded), the permission's options.</summary>
+    private RenderFragment ChatLine(Row r) => @<article class="wk-e wk-chat kind-@r.Chat!.Group wk-@r.Chat.Kind @(r.Chat.Pending is not null ? "wk-waiting" : null) @(r.Chat.Thread is not null && r.Chat.Kind != ChatFeedRow.ThreadRow ? "wk-in-thread" : null)" data-kind="@r.Chat.Kind" data-chat="@r.Chat.Chat" data-chat-key="@r.Chat.Key" data-entry="@r.Key" tabindex="0">
+        <span class="wk-mark" aria-hidden="true"></span>
+        <div class="wk-main">
+            <div class="wk-line">
+                @Meta(r)
+                <span class="wk-tag">@ChatTag(r.Chat)</span>
+                @if (r.Chat.Kind == ChatFeedRow.Command)
+                {
+                    <span class="wk-chat-tool" data-hint="@r.Chat.Title">@CommandHead(r.Chat)</span> <span class="tool-status muted">· @(r.Chat.Status ?? "pending")</span>
+                }
+                @if (r.Chat.Kind == ChatFeedRow.Run)
+                {
+                    <span class="tool-status muted">· @(r.Chat.Exit is int exit ? $"exit {exit}" : r.Chat.Status ?? "running")</span>
+                }
+                @if (r.Chat.Kind == ChatFeedRow.ThreadRow)
+                {
+                    @if (renaming == r.Chat.Chat)
+                    {
+                        <input @ref="renameBox" class="wk-rename-in" value="@renameText" aria-label="Thread name" @oninput="e => renameText = e.Value?.ToString() ?? string.Empty" @onkeydown="RenameKey" @onfocusout="CommitRename" />
+                    }
+                    else { <b class="wk-title">@r.Chat.Text</b> }
+                }
+                @if (r.Chat.Label.Length > 0) { <span class="muted wk-chat-id mono" data-hint="@r.Chat.Name">@r.Chat.Label</span> }
+                @if (r.Chat.Thread is not null && r.Chat.Kind != ChatFeedRow.ThreadRow) { <span class="muted wk-from wk-thread-mark" data-hint="@r.Chat.Name">@ShortThread(r.Chat)</span> }
+                @if (r.Chat.Kind == ChatFeedRow.ThreadRow && r.Chat.Anchor is { } anchor)
+                {
+                    <span class="muted wk-thread-anchor">from @(AnchorRow(anchor) is { At: DateTime anchorAt } anchored ? $"{PromptFinder.When(anchorAt)}: {Cut(StripHead(anchored), 64)}" : anchor)</span>
+                }
+            </div>
+            @switch (r.Chat.Kind)
+            {
+                case ChatFeedRow.Ask or ChatFeedRow.Injected:
+                    <div class="wk-ask-text">@r.Chat.Text</div>
+                    break;
+                case ChatFeedRow.Reply:
+                    <div class="desc wk-body"><ChatReplyBody Text="@r.Chat.Text" Root="@ChatRoot" /></div>
+                    break;
+                case ChatFeedRow.Command:
+                    <div class="wk-body"><ChatToolBody Tool="ToolOf(r.Chat)" /></div>
+                    break;
+                case ChatFeedRow.Run:
+                    <div class="wk-body">
+                        <ChatToolBody Tool="ToolOf(r.Chat)" />
+                        <div class="muted wk-run-hint">Run by you@(r.Chat.Where is { Length: > 0 } where ? " in " + where : ""): no agent ran it, so the harness's rules did not apply.</div>
+                    </div>
+                    break;
+                case ChatFeedRow.Permission:
+                    <div class="wk-body">
+                        <div class="wk-perm-text">The agent asks to: @r.Chat.Text</div>
+                        @if (r.Chat.Pending is { } ask && r.Chat.Live is { } chat)
+                        {
+                            <div class="perm-options">
+                                @foreach (TaskManager.Agents.Acp.PermissionOption option in ask.Options)
+                                {
+                                    <button type="button" class="perm-option" data-option="@option.OptionId" @onclick="() => chat.AnswerAsync(ask, option.OptionId)">@option.Name</button>
+                                }
+                            </div>
+                        }
+                    </div>
+                    break;
+            }
+        </div>
+    </article>;
 
     private static bool SameHash(string a, string b) => a.Length > 0 && b.Length > 0 && (a.StartsWith(b, StringComparison.OrdinalIgnoreCase) || b.StartsWith(a, StringComparison.OrdinalIgnoreCase));
     private static string TestKey(TestLink t) => $"{t.Suite} / {t.Test}";
@@ -493,9 +791,9 @@
             else if (Choices(r) is { Count: > 0 } choices)
             {
                 @* an entry is drawn when the feed's version moved (a read, a flash, an editor opened or closed), not whenever the worklog draws: a fold, a filter or a keystroke elsewhere leaves it *@
-                <RenderBoundary @key="r.Key" Version="feedVersion">
+                <RenderBoundary @key="r.Key" Version="r.Chat is not null ? ChatVersion(r) : feedVersion">
                     <Menu @ref="entryMenus[r.Key]" Label="@choices[0]" Class="wk-menu" DoubleClick RightClick>
-                        <Activator>@Line(r)</Activator>
+                        <Activator>@(r.Chat is not null ? ChatLine(r) : Line(r))</Activator>
                         <Items>
                             @foreach (string choice in choices)
                             {
@@ -505,11 +803,12 @@
                     </Menu>
                 </RenderBoundary>
             }
+            else if (r.Chat is not null) { <RenderBoundary @key="r.Key" Version="ChatVersion(r)">@ChatLine(r)</RenderBoundary> }   @* a chat's row is drawn again when its own text moved (a streaming reply), not for every other entry's change *@
             else { <RenderBoundary @key="r.Key" Version="feedVersion">@Line(r)</RenderBoundary> }
         }
     </text>;
 
-    private RenderFragment Line(Row r) => @<article class="wk-e kind-@FilterOf(r) @(r.Note is not null ? "wk-note " + NoteClass(r.Note) : Choices(r).Count > 0 ? "wk-ev hov" : "wk-ev") @(r.Note is null && r.Kind == "decision" ? "wk-decision" : null) @((r.Note is not null && r.Note.Id == flashNote) || (r.Note is null && r.EventId is not null && r.EventId == flashEvent) ? "flash" : null)" data-note="@r.Note?.Id" data-event="@(r.Note is null ? r.EventId : null)" data-kind="@(r.Note is not null ? NoteName(r.Note) : r.Kind)" tabindex="0" data-sk="@(Choices(r).Count == 0 ? null : "")"
+    private RenderFragment Line(Row r) => @<article class="wk-e kind-@FilterOf(r) @(r.Note is not null ? "wk-note " + NoteClass(r.Note) : Choices(r).Count > 0 ? "wk-ev hov" : "wk-ev") @(r.Note is null && r.Kind == "decision" ? "wk-decision" : null) @((r.Note is not null && r.Note.Id == flashNote) || (r.Note is null && r.EventId is not null && r.EventId == flashEvent) ? "flash" : null)" data-entry="@r.Key" data-note="@r.Note?.Id" data-event="@(r.Note is null ? r.EventId : null)" data-kind="@(r.Note is not null ? NoteName(r.Note) : r.Kind)" tabindex="0" data-sk="@(Choices(r).Count == 0 ? null : "")"
                  data-hint="@(r.Note is not null ? "Double-click to edit or convert" : r.Unlink is not null ? "Double-click to unlink" : Choices(r).Count > 0 ? "Double-click to convert" : null)" @onkeydown="e => EntryKey(e, r)">
         @if (r.Note is Note t && StateOf(t) is bool done)
         {
@@ -936,6 +1235,7 @@
                 descCaret = null;
                 await Js.InvokeVoidAsync("rtm.setCaret", editorBox, caret);
             }
+            if (focusRename && renaming is not null) { focusRename = false; await renameBox.FocusAsync(); }
             if (focusEditor && (editId is not null || editDesc))
             {
                 focusEditor = false;
@@ -978,6 +1278,13 @@
     /// </summary>
     private IReadOnlyList<string> Choices(Row r)
     {
+        if (r.Chat is { } chat) return ChatChoices(chat);   // #wi280 F
+        if (r.At is not null && Choices0(r) is { Count: > 0 } own) return [.. own, AskFromChoice];   // any other entry: a thread can start from it
+        return Choices0(r);
+    }
+
+    private IReadOnlyList<string> Choices0(Row r)
+    {
         if (r.Note is Note n)
         {
             List<string> choices = [EditChoice];
@@ -1006,6 +1313,8 @@
 
     private async Task Act(Row r, string choice)
     {
+        if (r.Chat is { } chat) { await ActChat(r, chat, choice); return; }
+        if (choice == AskFromChoice) { await StartThread(r); return; }
         if (choice == UnlinkChoice) { if (r.Unlink is string spec) await Unlink(spec); return; }
         if (choice == ReportChoice) { await AddNote(Today, NoteKinds.Bug, EventText(r)); return; }
         if (r.Note is Note n)
@@ -1024,6 +1333,171 @@
             await Linked(() => { (bool ok, string why, _) = NotesApi.ConvertSubtask(itemId, s.Number, kind, me); return (ok, why); }, what: "NotesApi.ConvertSubtask(");
         }
     }
+
+    // ── #wi280 F: the menus of the chat rows ──
+
+    private const string ExpandChoice = "Expand here", CollapseChoice = "Collapse", OpenPaneChoice = "Open in a new pane", RenameChoice = "Rename", AskInThreadChoice = "Ask in this thread";
+    private const string ShowRepliesChoice = "Show replies", HideRepliesChoice = "Hide replies", EditAskChoice = "Edit and ask again", AskFromChoice = "Ask from here";
+    private const string IntoNote = "Turn into a note", IntoDecision = "Turn into a decision", IntoBug = "Turn into a bug", IntoQuestion = "Turn into a question";
+    private static readonly string[] Conversions = [IntoNote, IntoDecision, IntoBug, IntoQuestion];
+
+    private readonly HashSet<string> repliesShown = [];   // the asks whose "Show replies" was chosen (their chat and prompt number): this view's own, never saved
+
+    private static string AskKey(ChatFeedRow c) => c.Chat + "#" + c.Turn;
+
+    /// <summary>What a chat row's double-click offers: an ask Show or Hide replies (when the filter hides some of them), the four conversions, Edit and ask again and Ask from here; a reply or a command the conversions and Ask from here; a line the app injected or a permission Ask from here; a thread nothing yet.</summary>
+    private IReadOnlyList<string> ChatChoices(ChatFeedRow c)
+    {
+        switch (c.Kind)
+        {
+            case ChatFeedRow.Ask:
+                List<string> choices = [];
+                if (HiddenRepliesOf(c) > 0) choices.Add(repliesShown.Contains(AskKey(c)) ? HideRepliesChoice : ShowRepliesChoice);
+                return [.. choices, .. Conversions, EditAskChoice, AskFromChoice];
+            case ChatFeedRow.Reply or ChatFeedRow.Command: return [.. Conversions, AskFromChoice];
+            case ChatFeedRow.Injected or ChatFeedRow.Permission: return [AskFromChoice];
+            case ChatFeedRow.ThreadRow:   // #wi280 H
+                List<string> thread = [];
+                if (OnlyThread is null) thread.AddRange([expanded.Contains(c.Chat) ? CollapseChoice : ExpandChoice, OpenPaneChoice]);
+                thread.Add(RenameChoice);
+                if (sessions is not null) thread.Add(AskInThreadChoice);
+                return thread;
+            default: return [];
+        }
+    }
+
+    /// <summary>How many of the ask's replies and commands the filter itself hides (not counting what Show replies brought back). Counted once for the days and the filter drawn, not for every ask.</summary>
+    private int HiddenRepliesOf(ChatFeedRow ask)
+    {
+        WorklogFilters filter = Popups.WorklogFilterOf(actions);
+        if (hidden is not { } h || !ReferenceEquals(h.Days, days) || h.Filter != filter)
+        {
+            Dictionary<string, int> counts = [];
+            foreach (Row x in days.SelectMany(d => d.Rows))
+                if (x.Chat is { Group: "replies" or "commands" } c && !ThreadHides(x) && !FilterShows(x)) counts[AskKey(c)] = counts.GetValueOrDefault(AskKey(c)) + 1;
+            hidden = h = (days, filter, counts);
+        }
+        return h.Counts.GetValueOrDefault(AskKey(ask));
+    }
+
+    private (List<Day> Days, WorklogFilters Filter, Dictionary<string, int> Counts)? hidden;
+
+    private async Task ActChat(Row r, ChatFeedRow c, string choice)
+    {
+        if (choice is ShowRepliesChoice or HideRepliesChoice)
+        {
+            if (!repliesShown.Remove(AskKey(c))) repliesShown.Add(AskKey(c));
+            feedVersion++;
+            PublishDays();   // a day can come back (or go) with them
+            return;
+        }
+        if (choice is EditAskChoice or AskFromChoice) { await StartThread(r, choice == EditAskChoice ? c.Text : null); return; }
+        if (c.Kind == ChatFeedRow.ThreadRow) { await ActThread(c, choice); return; }
+        if (!Conversions.Contains(choice)) return;
+        string? kind = choice == IntoDecision ? NoteKinds.Decision : choice == IntoBug ? NoteKinds.Bug : choice == IntoQuestion ? NoteKinds.Question : null;
+        (string text, string title) = c.Kind == ChatFeedRow.Command ? CommandNote(c) : (c.Text, ChatSession.TitleOf(c.Text));
+        (int itemId, string me, string root) = (item.Id, Workspace.Me, ChatRoot);
+        string? via = TaskManager.Mcp.BoardMcp.ViaOf((c.Chat, c.Turn)), agent = c.ByOwner ? null : ChatSession.AgentName;   // a reply is stamped as the agent's, as the chat pane's Turn into note does; an ask is the owner's own words
+        int note = 0;
+        bool ok = await RunInBackground(() => { (bool made, string why, note) = ChatSession.NoteFromChat(text, title, itemId, kind, root, me, via, agent); return (made, why); }, null, $"#wi{itemId}", what: "ChatSession.NoteFromChat(");
+        if (!ok) return;
+        Popups.Toast($"{(kind is null ? "Note" : char.ToUpperInvariant(kind[0]) + kind[1..])} #n{note} on #wi{itemId}", ToastKind.Success);
+        await OnChanged.InvokeAsync();
+    }
+
+    /// <summary>A command's note: the command, then its output (what the chat index kept of it) in a code block.</summary>
+    private static (string Text, string Title) CommandNote(ChatFeedRow c)
+    {
+        string command = c.Title ?? c.Text;
+        string text = "`" + command.Replace("`", "'") + "`" + (string.IsNullOrWhiteSpace(c.Output) ? "" : "\n\n```\n" + c.Output.TrimEnd() + "\n```");
+        return (text, ChatSession.TitleOf(command));
+    }
+
+    /// <summary>
+    /// "Ask from here" and "Edit and ask again" (#wi280 F): a thread chat is begun for the item, anchored at the entry. Only that: the thread's row shows in the feed; asking in it, expanding and opening it are the threads chunk's (H).
+    /// </summary>
+    private Task StartThread(Row r, string? prefill = null) => StartThread(AnchorOf(r), prefill);
+
+    /// <summary>"New thread" (Add entry and the day menu): a thread anchored at now, at no entry (<paramref name="anchor"/> null); the first ask goes into it.</summary>
+    private async Task StartThread(string? anchor, string? prefill)
+    {
+        if (Services.GetService(typeof(ChatStore)) is not ChatStore store || (Root ?? Workspace.Root) is not string root) return;
+        (int itemId, string chat) = (item.Id, "");
+        if (!await RunInBackground(() => { chat = store.StartThread(root, sessions?.AgentLabel ?? ChatSession.AgentName, null, null, itemId, anchor).Id; return (true, ""); }, null, $"#wi{itemId}", what: "ChatStore.StartThread(")) return;
+        if (ChatIndex.Kept(root)) await Workspace.Writer(root).IndexChats([chat]);   // the feed reads the chat index: it takes the new chat first
+        await StartAskIn(chat, prefill);   // #wi280 H: the Ask input opens on the thread's own session (where the window keeps chats); its rows show as they stream
+        Refresh();
+    }
+
+    // ── #wi280 H: a thread row's menu ──
+
+    private async Task ActThread(ChatFeedRow c, string choice)
+    {
+        switch (choice)
+        {
+            case ExpandChoice or CollapseChoice:
+                if (!expanded.Remove(c.Chat)) expanded.Add(c.Chat);
+                feedVersion++;
+                PublishDays();   // a day can come back (or go) with them
+                break;
+            case OpenPaneChoice:
+                if (Pane is { } here) Popups.Panes.Activate(here);   // the new pane goes right of the pane the click was in
+                Popups.Panes.OpenThread(item.Id, c.Chat);
+                break;
+            case RenameChoice:
+                (renaming, renameFrom, renameText, focusRename) = (c.Chat, ShortThread(c), ShortThread(c), true);
+                feedVersion++;
+                break;
+            case AskInThreadChoice:
+                await StartAskIn(c.Chat, null);
+                break;
+        }
+    }
+
+    /// <summary>A thread's own name, the part after <c>-feed-</c> in its chat's name (<c>&lt;item title&gt;-feed-&lt;name&gt;</c>); its original thread name where the chat has none.</summary>
+    private static string ShortThread(ChatFeedRow c)
+    {
+        int at = c.Name.LastIndexOf("-feed-", StringComparison.Ordinal);
+        return at >= 0 && at + 6 < c.Name.Length ? c.Name[(at + 6)..] : c.Thread ?? c.Name;
+    }
+
+    private void RenameKey(KeyboardEventArgs e)
+    {
+        if (e.Key == "Enter") _ = InvokeAsync(CommitRename);
+        else if (e.Key == "Escape") { renaming = null; feedVersion++; }
+    }
+
+    /// <summary>The thread's chat is named <c>&lt;item title&gt;-feed-&lt;the new name&gt;</c> (ChatStore.Rename, or the open chat's own file when a session has it open); an empty or unchanged name leaves it.</summary>
+    private async Task CommitRename()
+    {
+        if (renaming is not { } chat) return;
+        string name = renameText.Trim(), was = renameFrom ?? "";
+        renaming = null;
+        feedVersion++;
+        StateHasChanged();
+        if (name.Length == 0 || name == was || Services.GetService(typeof(ChatStore)) is not ChatStore store || (Root ?? Workspace.Root) is not string root) return;
+        (int itemId, string full, ChatLog? open) = (item.Id, $"{item.Title.Trim()}-feed-{name}", sessions?.Find(chat)?.StoredLog);
+        bool ok = await RunInBackground(() =>
+        {
+            if (open is not null) { open.Rename(full); return (true, ""); }
+            return store.Rename(root, chat, full) ? (true, "") : (false, "The chat could not be renamed: another computer ran it, or its file is gone.");
+        }, null, $"#wi{itemId}", what: "ChatStore.Rename(");
+        if (!ok) return;
+        if (ChatIndex.Kept(root)) await Workspace.Writer(root).IndexChats([chat]);
+        Refresh();
+    }
+
+    /// <summary>The feed entry a thread starts from, as the row that is it (its time and head), for the thread's row; null when the feed has no such entry.</summary>
+    private Row? AnchorRow(string? anchor)
+    {
+        if (anchor is null) return null;
+        if (anchors is not { } a || !ReferenceEquals(a.Days, baseDays))
+            anchors = a = (baseDays, baseDays.SelectMany(d => d.Rows).Where(r => r.At is not null && r.Chat is not { Kind: ChatFeedRow.ThreadRow }).GroupBy(AnchorOf).ToDictionary(g => g.Key, g => g.First()));
+        return a.ByAnchor.GetValueOrDefault(anchor);
+    }
+
+    /// <summary>The id of the feed entry a thread starts from: a note's <c>n&lt;id&gt;</c>, a chat row's key, an event's id, else the row's own key.</summary>
+    private static string AnchorOf(Row r) => r.Chat?.Key ?? (r.Note is not null ? "n" + r.Note.Id : r.EventId ?? r.Key);
 
     /// <summary>A <c>converted</c> event's text as a line: <c>note #n12 -&gt; subtask 2.3</c> is "promoted note #n12 to subtask 2.3", <c>subtask 2.3 -&gt; bug #n9</c> "converted subtask 2.3 to a bug #n9".</summary>
     private static string ConvertedLine(string text)
@@ -1233,6 +1707,9 @@
         base.Dispose();
         Popups.WorklogChanged -= OnFilters;
         Popups.FeedEntryAsked -= OnFeedEntryAsked;
+        if (sessions is not null) sessions.Changed -= OnSessionsChanged;
+        foreach (ChatSession s in listening) s.Changed -= OnLiveChanged;
+        listening.Clear();
         if (actions is not null) Popups.CloseWorklog(actions);   // the side menu's Worklog block goes
         Popups.ClearOutline(this);
         SaveEdit(leaving: true);   // leaving the view with the editor open keeps what was typed (no page left to draw first)

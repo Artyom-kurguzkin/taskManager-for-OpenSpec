@@ -83,3 +83,22 @@ A work item just made with New work item SHALL open with the focus in its title,
 #### Scenario: Title, then description
 - **WHEN** the user presses Ctrl+N on the board, types a title and presses Tab
 - **THEN** the description's editor is open with the caret in it
+
+### Requirement: Popup menu entries are picked by their letters
+Every popup list SHALL show a key on each enabled entry, the shortest start of its text that no other entry shares after the leading words entries share (an entry's own letter wins), and typed letters SHALL add up until they equal one key, which picks that entry. Lists with a filter box SHALL keep typing for the filter.
+
+#### Scenario: Keys come from the text
+- **WHEN** a list holds Settings, Change and carbon
+- **THEN** their keys are s, ch and ca, and typing c waits while Settings dims, then h picks Change
+
+#### Scenario: Typed letters are forgotten
+- **WHEN** the user types c and then waits a second or presses Esc
+- **THEN** the c is forgotten and the dimmed entries are lit again
+
+#### Scenario: Shared leading words are skipped
+- **WHEN** an entry's menu offers Make it a note, Make it a decision and Make it a bug
+- **THEN** their keys are n, d and b
+
+#### Scenario: A list with a filter box has no keys
+- **WHEN** a picker with a filter box opens and the user types a letter
+- **THEN** the letter goes to the filter and no entry is picked

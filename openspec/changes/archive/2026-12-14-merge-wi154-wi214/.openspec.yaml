@@ -9,7 +9,8 @@ x-rtm:
   features: [general-ux]
   label: enhancement
   started: 2026-11-23
-  moved: 2026-11-23
+  due: 2026-12-14
+  moved: 2026-12-14
   plan: DevResources/plans/in-progress-wi215-wi219-2026-11-23.md
   commits: [9d9c208]
   docs: [DevResources/plans/user-settings-per-machine.excalidraw.svg]

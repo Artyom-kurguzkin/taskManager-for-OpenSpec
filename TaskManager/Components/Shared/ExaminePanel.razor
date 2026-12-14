@@ -4,6 +4,7 @@
 @implements IDisposable
 @inject Workspace Workspace
 @inject UiService Popups
+@inject IServiceProvider Services
 @inject SettingsStore Settings
 @* The side menu while a work item is examined (a click on a card or row with the menu expanded): its metadata and a count of what hangs on it, in
    plain lines, in place of the Organise, Filters and Hidden blocks. Opening the item is a double click on it, so the panel has no Open or Done links (#wi265 1.2).
@@ -73,7 +74,7 @@
         long mine = ++reads;
         if (Popups.Examined is not (string root, int id)) { view = null; return; }
         if (shown != (root, id)) { shown = (root, id); showDone = false; view = null; }
-        _ = Task.Run(() =>   // carries the window's ambient state (a test's module state)
+        _ = Ui.BackgroundOf(Services)(() =>   // carries the window's ambient state (a test's module state)
         {
             View? read;
             try

@@ -1,0 +1,11 @@
+schema: spec-driven
+skip_specs: true
+created: 2026-12-15
+x-rtm:
+  id: 287
+  title: New work item
+  status: Backlog
+  contributors: [Artyom-kurguzkin]
+  started: 2026-12-15
+  due: 2026-12-15
+  moved: 2026-12-15

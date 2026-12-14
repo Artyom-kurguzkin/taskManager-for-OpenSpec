@@ -1,0 +1,63 @@
+@using TaskManager.Agents
+@inject ChatSessions Sessions
+@inject ChatStore Store
+@inject IJSRuntime Js
+@* #wi280 I, Add entry, Run command: one line where a new note opens. Enter runs it where the item's feed-chat's agent would run (that chat's own sandbox, in the item's worktree when that switch is on, else PowerShell on this computer) as a row of the
+   item's feed-chat; the box stays for the next one. Esc closes it, and so does the focus leaving it empty. No agent runs it: the harness's rules do not apply (the row says so). *@
+@if (Session is not null)
+{
+<div class="wk-askbox wk-runbox" data-kind="run-input" @ref="wrap" @onfocusout="FocusOut">
+    <span class="wk-tag">Run</span>
+    <input @ref="box" class="wk-run-in" type="text" aria-label="Command to run" placeholder="A command, run for this item (Enter runs it, Esc closes)" autocomplete="off" spellcheck="false"
+           @bind="text" @bind:event="oninput" @onkeydown="OnKey" />
+</div>
+}
+
+@code {
+    /// <summary>The work item whose feed the command is run for.</summary>
+    [Parameter, EditorRequired] public int Item { get; set; }
+    /// <summary>The project's folder.</summary>
+    [Parameter] public string? Root { get; set; }
+    /// <summary>The line closed itself (Esc, or a blur with nothing typed).</summary>
+    [Parameter] public EventCallback OnClose { get; set; }
+
+    private ElementReference box, wrap;
+    private bool focused;
+    private string text = "";
+    /// <summary>#wi280 H: the thread (its chat's id) the command is run in; null: the item's feed-chat.</summary>
+    [Parameter] public string? Chat { get; set; }
+    private ChatSession? Session;
+
+    protected override async Task OnInitializedAsync()
+    {
+        ChatSession session = Chat is null ? Sessions.ForFeed(Item) : Sessions.ForThread(Item, Chat);
+        if (Root is { } root) await ChatSessions.ContinueAsync(session, Store, root, Item, Chat);   // after a restart the run goes in the chat the item already has, not a new one
+        Session = session;
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (focused || Session is null) return;   // the line is drawn once the chat it continues is adopted
+        focused = true;
+        try { await box.FocusAsync(); }
+        catch (Exception e) when (e is JSException or JSDisconnectedException or InvalidOperationException or TaskCanceledException) { }
+    }
+
+    private async Task OnKey(KeyboardEventArgs e)
+    {
+        if (e.Key == "Escape") { await OnClose.InvokeAsync(); return; }
+        if (e.Key != "Enter" || e.ShiftKey || Root is not { } root || text.Trim().Length == 0) return;
+        string command = text.Trim();
+        text = "";
+        _ = Session!.RunAsync(command, root);   // streams into the feed as its row; never throws
+    }
+
+    private async Task FocusOut()
+    {
+        if (text.Length > 0) return;
+        bool stays = false;
+        try { stays = await Js.InvokeAsync<bool>("rtm.focusStays", wrap); }
+        catch (Exception e) when (e is JSException or JSDisconnectedException or InvalidOperationException or TaskCanceledException) { }
+        if (!stays) await OnClose.InvokeAsync();
+    }
+}

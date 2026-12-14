@@ -82,23 +82,21 @@ public sealed class ShowingTheExaminedItemTests : IDisposable
 
         foreach (string field in new[] { "feature", "contributors", "status", "priority", "label", "dates" })
             Assert.Contains(panel.FindAll(".examine .item-details .kv > label"), l => l.TextContent.Trim() == field);
-        panel.WaitForAssertion(() => Assert.Contains("Exports", panel.Find(".examine .item-details .kv[data-line=feature]").TextContent), Wait);   // the feature's name comes with the pool read's choices
+        panel.WaitForAssertion(() => Assert.Contains("Exports", panel.Find(".examine .item-details .kv[data-line=feature]").TextContent), Wait);   // the feature's name comes with the details' read's choices
         Assert.Single(panel.FindAll(".examine .item-details .status-field"));
         Assert.Equal(["Summary", "Subtasks"], panel.FindAll(".examine .ex-sec").Select(h => h.TextContent.Trim()));   // the sections after the fields, each behind a divider
     }
 
     [Fact(DisplayName = "A field changed in the examined item's details is written to the work item")]
-    public void EditingTheExaminedItemWrites()
+    public async Task EditingTheExaminedItemWrites()
     {
         using BunitContext ctx = new();
         IRenderedComponent<ExaminePanel> panel = Examine(ctx, Nothing);
         int id = int.Parse(panel.Find(".ex-title .muted").TextContent.Trim()[3..]);
 
-        // the details' pool read re-renders the panel on its own, and a click on a handler that render replaced fails the test (bUnit keeps the error):
-        // click only once the read has landed (its feature choices bring "+ New feature…")
-        panel.WaitForAssertion(() => Assert.Contains("New feature", panel.Markup), Wait);
-        panel.InvokeAsync(() => panel.Find(".examine .contributors span.chip.x").Click()).GetAwaiter().GetResult();
-
+        // the details' read runs inline: the feature's name (it comes with that read's choices) says the panel is drawn from it, and no render is left to replace the handler under the click
+        panel.WaitForAssertion(() => Assert.Contains("Exports", panel.Find(".examine .item-details .kv[data-line=feature]").TextContent), Wait);
+        await panel.InvokeAsync(() => panel.FindComponent<ItemDetails>().Find(".contributors span.chip.x").Click());   // found in the details' own drawing, inside the dispatcher
         panel.WaitForAssertion(() =>
         {
             using IDisposable repo = OpenSpecStoreApi.InRepo(this.repo.Path);

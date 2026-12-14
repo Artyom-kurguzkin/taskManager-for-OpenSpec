@@ -33,6 +33,48 @@ public sealed partial class ChatSession(IAgentLauncher launcher, BoardBridge? bo
     public string Id { get => chat?.Id ?? adopted?.Summary.Id ?? ownId; init => ownId = value; }
     private readonly string ownId = Guid.NewGuid().ToString("N")[..12];
 
+    /// <summary>
+    /// #wi280: the key of this chat's own sandbox (<see cref="Sandbox.SandboxLauncher.SandboxName(string, string)"/>), stable from the moment the session exists, before the first send (the chat file is made then, and keeps it in its head). A stored chat
+    /// adopted brings its own, so a chat continued after a restart finds its sandbox; a new chat (after something was sent or adopted) gets a new one, never another chat's.
+    /// </summary>
+    public string SandboxKey => keyKept ? key : spare ?? key;
+    private string key = Sandbox.SandboxLauncher.NewChatKey();   // the chat's own key: a worktree chat's sandbox is made for it, and the key of the spare it took
+    private string? spare;       // the spare sandbox a new chat that mounts the repository looks at until its first send takes it (<see cref="SandboxKeyFor"/>)
+    private bool keyKept;        // a chat file carries the key (or an adopted chat brought it): it is that chat's, no other may take it
+    private string? agentKey;    // the key the running agent was started with
+    private bool? chatWorktree;  // whether the chat's first prompt ran in the item's worktree: from then on the worktree switch does not change it
+
+    /// <summary>
+    /// #wi280: the key of the sandbox the chat is in or will be in: its own once it is kept, else the project's spare (a new chat that mounts the repository takes it at its first send) looked at now, else the key made for it.
+    /// </summary>
+    public string SandboxKeyFor(string cwd)
+    {
+        if (!keyKept) spare = SandboxItem(cwd) is null ? launcher.SpareKey(cwd) : null;
+        return SandboxKey;
+    }
+
+    /// <summary>The first send (or run) of a new chat: it takes the spare sandbox when it mounts the repository, and keeps its worktree choice. Nothing for a chat that has its key.</summary>
+    private void TakeSandbox(string cwd)
+    {
+        chatWorktree ??= InWorktree(cwd);
+        if (keyKept) return;
+        if (SandboxItem(cwd) is null && launcher.TakeSpare(cwd) is { } taken) key = taken;
+        (spare, keyKept) = (null, true);
+    }
+
+    /// <summary>Once the chat's first prompt went: whether it ran in the item's worktree (the worktree switch no longer changes where this chat runs); null before.</summary>
+    public bool? FixedWorktree => chatWorktree;
+
+    /// <summary>The chat's file names its sandbox: written in its head when it was not there yet (a chat of before sandboxes were the chat's).</summary>
+    private ChatLog Keyed(ChatLog file)
+    {
+        file.Sandbox(key, chatWorktree is true);
+        return file;
+    }
+
+    /// <summary>The clock the chat's waits run on (a cancelled turn's 10 s to end); a test moves it by hand.</summary>
+    public TimeProvider Clock { get; init; } = TimeProvider.System;
+
     /// <summary>The board tools this chat's agent may use (null: all). Read at each call; C7's Settings will set it per project.</summary>
     public IReadOnlySet<string>? BoardTools { get; set; }
 
@@ -40,10 +82,15 @@ public sealed partial class ChatSession(IAgentLauncher launcher, BoardBridge? bo
     public sealed class Turn(string prompt)
     {
         public string Prompt { get; } = prompt;
+        /// <summary>#wi280 H: no prompt, only commands the owner ran from the feed before the chat's first prompt: the column draws their bubbles alone, and it is no prompt of the file's numbering.</summary>
+        public bool RunsOnly { get; internal init; }
         /// <summary>When the prompt was sent (a stored chat's: its line's <c>at</c>).</summary>
         public DateTime At { get; internal set; } = DateTime.Now;
         /// <summary>The files sent with the prompt, by reference (a stored chat's: its line's <c>att</c>).</summary>
         public IReadOnlyList<ChatAttachment> Attachments { get; internal set; } = [];
+        /// <summary>#wi280 C: the line the app put before the prompt (<see cref="FeedHint"/>) and when; null when none. Shown muted, labelled injected, and sent to the agent with the prompt.</summary>
+        public string? Injected { get; internal set; }
+        public DateTime? InjectedAt { get; internal set; }
         /// <summary>What the turn holds, in the order it happened: one bubble each.</summary>
         public IReadOnlyList<ChatPart> Parts { get; internal set; } = [];
         /// <summary>The reply so far: the turn's messages joined.</summary>
@@ -51,7 +98,7 @@ public sealed partial class ChatSession(IAgentLauncher launcher, BoardBridge? bo
         public StopReason? StopReason { get; internal set; }
         /// <summary>Why the turn ended without an answer ("The agent stopped: ..."), or null.</summary>
         public string? Error { get; internal set; }
-        /// <summary>The turn failed because Claude is not logged in inside the project's sandbox: the line offers Log in (false when unsandboxed, or any other failure).</summary>
+        /// <summary>The turn failed because Claude is not logged in inside the chat's sandbox: the line offers Log in (false when unsandboxed, or any other failure).</summary>
         public bool CanLogIn { get; internal set; }
         /// <summary>The project the turn was sent for: its sandbox is the one to log in to.</summary>
         public string? Repo { get; internal set; }
@@ -79,6 +126,15 @@ public sealed partial class ChatSession(IAgentLauncher launcher, BoardBridge? bo
     private readonly Dictionary<string, (Turn Turn, TaskCompletionSource<PermissionOutcome> Answer)> asks = [];   // permissions waiting, by part id
     private string? agentName, agentVersion;
 
+    /// <summary>
+    /// #wi280 D: the work item whose feed this chat is in (its chat file's head names it, <see cref="ChatStore.Start"/>); null for a chat of the chat pane's own. The item's feed listens to the chats
+    /// that name it, and shows a running turn's rows as they stream. A stored chat adopted keeps the item its file names.
+    /// </summary>
+    public int? FeedItem { get => FeedOfChat()?.Item; set { if (FeedItem == value) return; Feed = value is int item ? new FeedLink(item) : null; } }   // one source of truth: Feed (item, title, thread, anchor); the hint and the chat file's head read it too
+
+    /// <summary>The chat file this chat writes (null before its first prompt): the feed names a running turn's chat by its head.</summary>
+    internal ChatLog? StoredLog => chat;
+
     public IReadOnlyList<Turn> Turns { get { lock (turns) return [.. turns]; } }
     /// <summary>What the chat panel's column shows (the live chat or a stored one, and its filters): kept here with the chat, so it outlives the panel.</summary>
     public Components.Chat.PromptFinder Finder { get; } = new();
@@ -97,17 +153,27 @@ public sealed partial class ChatSession(IAgentLauncher launcher, BoardBridge? bo
         if (!BelongsTo(cwd)) await NewChatAsync();   // a prompt for another project starts that project's chat: never the old project's session
         if (current is not null) return;
         project ??= cwd;
+        TakeSandbox(cwd);
         turnEnded = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         log.LogInformation("Sending a message ({Chars} characters, {Attachments} attachments) in {Repo}", text.Length, attachments?.Count ?? 0, cwd);   // never the text itself
         Turn turn = new(text) { Repo = cwd, Attachments = [.. (attachments ?? []).Select(a => a.Reference)] };
-        lock (turns) { turns.Add(turn); currentNo = turns.Count; }
+        bool learn = NeedsToLearnCanContinue;   // #wi280 H: a chat adopted lazily decides its hint once it knows whether its agent session continues
+        if (!learn) (turn.Injected, turn.InjectedAt) = HintFor(cwd);   // #wi280 C: before the turn is added: it looks at the turns before it
+        lock (turns) { turns.Add(turn); currentNo = turns.Count(t => !t.RunsOnly); }
         current = turn;
         Raise();
+        if (learn)
+        {
+            await LearnCanContinueAsync(cwd, turn);
+            (turn.Injected, turn.InjectedAt) = HintFor(cwd, turn);
+            Raise();
+        }
         (AgentLine, AgentFailed, failedCwd) = (null, false, null);   // the bar's line about the agent gives way to the turn's own
         if (store is not null)
         {   // the prompt is kept as it is sent, before the agent is reached (a sandbox start can take long, and the app could close meanwhile); the rest of the turn is appended
             bool live = connection is not null && Same(sessionCwd, cwd);
-            turnLog = chat ??= store.Start(cwd, AgentLabel, agentVersion, live ? sessionId : null, from: adopted?.Summary.Id);   // #wi263: another computer's chat continued here names it
+            turnLog = Keyed(chat ??= StartChat(store, cwd, live));   // #wi263: another computer's chat continued here names it; a stored chat of before sandboxes were the chat's gets its key here
+            if (turn.Injected is { } hint) turnLog.Injected(hint);
             currentNo = turnLog.Prompt(text, attachments?.Select(a => a.Reference));
             (turn.Log, turn.No, turn.ChatId) = (turnLog, currentNo, Id);
         }
@@ -129,6 +195,7 @@ public sealed partial class ChatSession(IAgentLauncher launcher, BoardBridge? bo
             Raise();
             List<ContentBlock> content = [ContentBlock.FromText(text)];
             if (context is { } c) content.Insert(0, c.Block);
+            if (turn.Injected is { } injected) content.Insert(0, ContentBlock.FromText(injected));   // #wi280 C: a block of the prompt, not a turn of its own
             foreach (PromptAttachment a in attachments ?? [])
             {
                 (ContentBlock? block, string? why) = BlockOf(a, cwd);
@@ -152,6 +219,7 @@ public sealed partial class ChatSession(IAgentLauncher launcher, BoardBridge? bo
         {
             foreach (string waiting in AsksOf(turn)) Settle(waiting, null);   // the agent ended with a question open: it was not approved
             Edit(turn, Flush);   // the last message
+            EndTools(turn);
             turnLog?.End(turn.StopReason is { } reason ? ChatStore.StopReasonName(reason) : "error", turn.StopReason is null ? null : Usage, turn.Error);
             turn.Status = null;
             turn.Waiting = null;
@@ -163,6 +231,28 @@ public sealed partial class ChatSession(IAgentLauncher launcher, BoardBridge? bo
             Raise();
         }
     }
+
+    /// <summary>The tool states that are not an end: never reported, or still waiting or running.</summary>
+    private static bool Unfinished(ToolPart t) => t.Status is null or "pending" or "in_progress";
+
+    /// <summary>
+    /// #wi280 fix2: the turn is over, so no tool of it is still pending or running: each one the agent did not report as completed or failed is marked ended (a tool call the agent left, a permission it did not get).
+    /// The chat file gets the same line, so the feed and a stored chat read it back the same.
+    /// </summary>
+    private void EndTools(Turn turn)
+    {
+        List<ToolPart> open = [.. turn.Parts.OfType<ToolPart>().Where(Unfinished)];
+        if (open.Count == 0) return;
+        Edit(turn, parts =>
+        {
+            for (int i = 0; i < parts.Count; i++)
+                if (parts[i] is ToolPart t && Unfinished(t)) parts[i] = t with { Status = ToolEnded };
+        });
+        foreach (ToolPart t in open) turnLog?.Tool(t.Id, t.Title, t.Kind, ToolEnded, t.Paths, t.Output, t.At);
+    }
+
+    /// <summary>The status of a tool whose turn ended with no report that it completed or failed.</summary>
+    public const string ToolEnded = "ended";
 
     // ── the chat belongs to one project ──
 
@@ -187,13 +277,28 @@ public sealed partial class ChatSession(IAgentLauncher launcher, BoardBridge? bo
     public bool BelongsTo(string cwd) => project is null || Same(project, cwd);
 
     /// <summary>
+    /// #wi280: the chat's input closed and nothing was ever sent: an agent opened ahead is closed, and a sandbox made for this chat alone (the item's worktree mode) is removed in the background. The spare of a chat that
+    /// mounts the repository is never this chat's: it stays. Never throws.
+    /// </summary>
+    public async Task DiscardUnusedAsync(string cwd)
+    {
+        if (keyKept || current is not null || Turns.Count > 0 || prompted) return;
+        string used = SandboxKeyFor(cwd);
+        if (SandboxItem(cwd) is not null) _ = launcher.RemoveChat(cwd, used);   // first: closing the agent takes its time
+        if (connection is { } agent && opening is not { IsCompleted: false }) await CloseAsync(agent);
+    }
+
+    /// <summary>
     /// Another project became the active one: the chat starts over, empty, for whichever project comes next. A running turn is cancelled (session/cancel) and given up to
     /// 10 s to end, so its end is written to its own project's chat file; then the old project's agent is closed (which ends a turn that did not answer the cancel).
     /// The old chat stays in the chats list. Never throws.
     /// </summary>
     public async Task NewChatAsync()
     {
+        if (keyKept) (key, keyKept) = (Sandbox.SandboxLauncher.NewChatKey(), false);   // a chat that no file names keeps its key: its sandbox may be built already
+        (spare, chatWorktree) = (null, null);
         project = null;
+        feed = null;   // a new chat is a chat of its own, not the item's feed-chat
         chat = null;   // the next prompt starts its own file: never the old project's, even when its agent was still starting
         (kind, adopted, reread, pendingSession, ContinueLine, lineTurn) = (ChatKind.Live, null, null, null, null, null);
         (AgentLine, AgentFailed, failedCwd) = (null, false, null);
@@ -202,7 +307,7 @@ public sealed partial class ChatSession(IAgentLauncher launcher, BoardBridge? bo
         {
             try { await CancelAsync(); }
             catch (Exception e) { log.LogWarning(e, "Cancelling the turn of the chat left behind failed"); }
-            await Task.WhenAny(ended.Task, Task.Delay(TimeSpan.FromSeconds(10)));
+            await Task.WhenAny(ended.Task, Task.Delay(TimeSpan.FromSeconds(10), Clock));
         }
         await CloseAsync(old);
         lock (turns) turns.Clear();
@@ -302,9 +407,10 @@ public sealed partial class ChatSession(IAgentLauncher launcher, BoardBridge? bo
     {
         if (opening is { IsCompleted: false } running)
         {
-            if (Same(openingCwd, cwd)) return await running;
+            if (Same(openingCwd, cwd) && agentKey == SandboxKey) return await running;
             try { await running; } catch (Exception) { }   // another project's start: let it end, it is closed below
         }
+        if (connection is not null && Same(agentCwd, cwd) && !prompted && (agentInWorktree != InWorktree(cwd) || agentKey != SandboxKey)) await CloseAsync(connection);   // #wi280 K: the worktree switch was flipped after the agent was opened ahead: it starts again where the switch says
         if (connection is not null)
         {
             if (Same(agentCwd, cwd))
@@ -334,6 +440,20 @@ public sealed partial class ChatSession(IAgentLauncher launcher, BoardBridge? bo
         return await StartSessionAsync(cwd, progress, again: true);
     }
 
+    private bool agentInWorktree;   // #wi280 K: the running agent was started in the item's worktree
+
+    /// <summary>#wi280 K: this chat is in an item's feed and the project's "Work in the item's worktree" is on: its agent runs in the item's worktree and sandbox.</summary>
+    private bool InWorktree(string cwd) => FeedItem is not null && (chatWorktree ?? Settings().For(cwd).WorkInItemWorktree);   // #wi280: fixed by the first prompt
+
+    /// <summary>
+    /// #wi280: the work item whose worktree this chat's sandbox mounts, or null (it mounts the repository): what the running agent was started with once it was prompted, else what the worktree switch says now (a switch
+    /// flipped before the first prompt makes the sandbox again with the other mounts).
+    /// </summary>
+    public int? SandboxItem(string cwd) => (connection is not null && prompted ? agentInWorktree : InWorktree(cwd)) ? FeedItem : null;
+
+    /// <summary>The folder the agent's session works in: the item's worktree for a chat that runs there (<paramref name="cwd"/> stays the project, whose board, chat files and sandbox the chat belongs to).</summary>
+    private string AgentCwd(string cwd) => agentInWorktree && FeedItem is int item ? Sandbox.SandboxLauncher.WorktreePath(cwd, item) : cwd;
+
     private string? agentCwd;   // the project the running agent was started for (its sessions are that project's)
 
     /// <summary>Starts the agent for <paramref name="cwd"/> and initializes it (no session yet): what it can do is known from here. A start that fails leaves no process behind.</summary>
@@ -341,7 +461,9 @@ public sealed partial class ChatSession(IAgentLauncher launcher, BoardBridge? bo
     {
         unsandboxedStart = Settings().Unsandboxed;   // as the launcher reads it now: auto-answer never applies to an agent started on the host
         string? started = KnownModel() ?? Settings().Model;   // #wi217 1.9: its commits are by agent [the chosen model, else the one the chat settings kept]
-        IAgentConnection agent = await launcher.StartAsync(cwd, started, CancellationToken.None, progress);
+        agentInWorktree = InWorktree(cwd);
+        agentKey = SandboxKeyFor(cwd);
+        IAgentConnection agent = await launcher.StartAsync(cwd, agentKey, SandboxItem(cwd), started, CancellationToken.None, progress);   // #wi280: the chat's own sandbox, mounting the item's worktree when the chat works there
         identityModel = started;
         if (disposed) { await agent.DisposeAsync(); throw new ObjectDisposedException(nameof(ChatSession)); }   // the app closed while the sandbox was made ready
         agent.Updated += OnUpdate;
@@ -370,13 +492,13 @@ public sealed partial class ChatSession(IAgentLauncher launcher, BoardBridge? bo
     private async Task<bool> SetIdentityAsync(string cwd, string model)
     {
         if (model == identityModel) return true;
-        if (!await launcher.SetCommitIdentityAsync(cwd, model, CancellationToken.None)) return false;
+        if (!await launcher.SetCommitIdentityAsync(cwd, agentKey ?? SandboxKey, model, CancellationToken.None)) return false;
         identityModel = model;
         return true;
     }
 
     /// <summary>The agent as the chat file names it: the name it sent on initialize, else its configured command's file name (claude-agent-acp), never a bare "agent".</summary>
-    private string AgentLabel => agentName is { Length: > 0 } name ? name : Path.GetFileNameWithoutExtension(ChatSettings.Words(Settings().AgentCommand).FirstOrDefault() ?? "") is { Length: > 0 } command ? command : "agent";
+    public string AgentLabel => agentName is { Length: > 0 } name ? name : Path.GetFileNameWithoutExtension(ChatSettings.Words(Settings().AgentCommand).FirstOrDefault() ?? "") is { Length: > 0 } command ? command : "agent";
 
     /// <summary>initialize, and the board declared for the sessions to come (<see cref="mcpServers"/>).</summary>
     private async Task InitializeAsync(IAgentConnection agent, string cwd)
@@ -421,7 +543,7 @@ public sealed partial class ChatSession(IAgentLauncher launcher, BoardBridge? bo
             sessionId = null;   // a loaded session's replay is nobody's: OnUpdate drops it
             try
             {
-                SessionInfo? got = await agent.ResumeSessionAsync(wanted, cwd, mcpServers, CancellationToken.None) ?? await agent.LoadSessionAsync(wanted, cwd, mcpServers, CancellationToken.None);
+                SessionInfo? got = await agent.ResumeSessionAsync(wanted, AgentCwd(cwd), mcpServers, CancellationToken.None) ?? await agent.LoadSessionAsync(wanted, AgentCwd(cwd), mcpServers, CancellationToken.None);
                 if (got is not null)
                 {
                     sessionCwd = cwd;
@@ -440,7 +562,7 @@ public sealed partial class ChatSession(IAgentLauncher launcher, BoardBridge? bo
             sessionId = ahead;
         }
         if (sessionId is not null && Same(sessionCwd, cwd)) return (agent, sessionId);   // the session opened ahead
-        SessionInfo made = await agent.NewSessionAsync(cwd, mcpServers, CancellationToken.None);
+        SessionInfo made = await agent.NewSessionAsync(AgentCwd(cwd), mcpServers, CancellationToken.None);
         sessionCwd = cwd;
         if (made.Raw?["configOptions"] is JsonArray opts) SetOptions(opts);
         sessionId = made.SessionId;
@@ -488,7 +610,17 @@ public sealed partial class ChatSession(IAgentLauncher launcher, BoardBridge? bo
     private void OnUpdate(SessionUpdate u)
     {
         if (OnSessionState(u)) return;   // the bottom bar's: they come between turns too
-        if (current is not { } turn || u.SessionId != sessionId) return;
+        if (u.SessionId != sessionId) return;
+        if (current is not { } turn)
+        {   // #wi280 fix2: a tool's last report that came after its turn ended settles that tool in the turn it belongs to (an agent may answer the prompt first)
+            if (u.Kind == "tool_call_update" && (string?)u.Raw["toolCallId"] is { Length: > 0 } id)
+            {
+                Turn? last;
+                lock (turns) last = turns.Count > 0 && !turns[^1].RunsOnly ? turns[^1] : null;
+                if (last is not null && last.Parts.OfType<ToolPart>().Any(t => t.Id == id)) OnTool(last, u.Raw, late: true);
+            }
+            return;
+        }
         switch (u.Kind)
         {
             case "agent_message_chunk" when u.Text is { } text:
@@ -507,16 +639,20 @@ public sealed partial class ChatSession(IAgentLauncher launcher, BoardBridge? bo
         }
     }
 
-    private static readonly Regex BoardTool = new(@"(?:^|__|[^A-Za-z0-9_])board_[a-z]+", RegexOptions.CultureInvariant);
+    /// <summary>A board tool's whole name (<c>board_get</c>, or <c>mcp__repo-tasks__board_get</c>): a command line that only mentions one is not a board call.</summary>
+    private static readonly Regex BoardTool = new(@"^(?:mcp__.+?__)?board_[a-z]+$", RegexOptions.CultureInvariant);
 
     /// <summary>A tool call or its update: a bubble in its place, a <c>tool</c> line when it appears and when it finishes. Board calls are left to their events.</summary>
-    private void OnTool(Turn turn, JsonObject u)
+    private void OnTool(Turn turn, JsonObject u, bool late = false)
     {
         if ((string?)u["toolCallId"] is not { Length: > 0 } id) return;
-        lock (gate)
+        bool known;
+        lock (gate) known = boardCalls.Contains(id);
+        if (known) return;
+        if (BoardTool.IsMatch((string?)u["title"] ?? "") || BoardTool.IsMatch((string?)u["_meta"]?["claudeCode"]?["toolName"] ?? ""))
         {
-            if (boardCalls.Contains(id)) return;
-            if (BoardTool.IsMatch((string?)u["title"] ?? "") || BoardTool.IsMatch((string?)u["_meta"]?["claudeCode"]?["toolName"] ?? "")) { boardCalls.Add(id); return; }
+            HideTool(turn, id);   // a row shown earlier for this call (as "Terminal") goes; its events stand in
+            return;
         }
         ToolPart? before = null, after = null;
         Edit(turn, parts =>
@@ -526,8 +662,8 @@ public sealed partial class ChatSession(IAgentLauncher launcher, BoardBridge? bo
             after = Merge(before, id, u);
             if (at >= 0) parts[at] = after; else Add(parts, after);
         });
-        if (turnLog is { } file && after is { } now && (before is null || (now.Status != before.Status && now.Status is "completed" or "failed")))
-            file.Tool(now.Id, now.Title, now.Kind, now.Status, now.Paths, Output(u));
+        if ((late ? chat : turnLog) is { } file && after is { } now && (before is null || (now.Status != before.Status && now.Status is "completed" or "failed")))
+            file.Tool(now.Id, now.Title, now.Kind, now.Status, now.Paths, Output(u), now.At, index: late);
     }
 
     /// <summary>The tool call as this update leaves it: a field the update does not carry keeps its value.</summary>
@@ -567,7 +703,7 @@ public sealed partial class ChatSession(IAgentLauncher launcher, BoardBridge? bo
         if (AutoAllow(part) is { } allow)
         {   // the project's auto-answer, inside the sandbox: shown and kept as answered, never asked
             Edit(turn, parts => Add(parts, part with { Answer = allow.OptionId }));
-            turnLog?.Perm(part.Title, part.Options.Select(o => o.Name), allow.Name + " (auto-answer)");
+            turnLog?.Perm(part.Title, part.Options.Select(o => o.Name), allow.Name + " (auto-answer)", part.At);
             return Task.FromResult(new PermissionOutcome(allow.OptionId));
         }
         TaskCompletionSource<PermissionOutcome> answer = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -597,7 +733,7 @@ public sealed partial class ChatSession(IAgentLauncher launcher, BoardBridge? bo
         });
         if (AsksOf(ask.Turn).Length == 0) ask.Turn.Waiting = null;
         if (answered is not null)
-            turnLog?.Perm(answered.Title, answered.Options.Select(o => o.Name), answered.Options.FirstOrDefault(o => o.OptionId == optionId)?.Name ?? PermissionPart.Cancelled);
+            turnLog?.Perm(answered.Title, answered.Options.Select(o => o.Name), answered.Options.FirstOrDefault(o => o.OptionId == optionId)?.Name ?? PermissionPart.Cancelled, answered.At);
         if (tell) ask.Answer.TrySetResult(optionId is null ? PermissionOutcome.Cancelled : new PermissionOutcome(optionId));
         Raise();
         return ask.Answer;
@@ -628,7 +764,7 @@ public sealed partial class ChatSession(IAgentLauncher launcher, BoardBridge? bo
     private void Flush(List<ChatPart> parts)
     {
         if (parts.Count > 0 && parts[^1] is ReplyPart { Index: null, Text.Length: > 0 } open && turnLog is { } file)
-            parts[^1] = open with { Index = file.Reply(open.Text) };
+            parts[^1] = open with { Index = file.Reply(open.Text, open.At) };
     }
 
     private void OnEnded(string reason)
@@ -650,6 +786,7 @@ public sealed partial class ChatSession(IAgentLauncher launcher, BoardBridge? bo
         IAgentConnection? ended = connection;
         connection = null;
         agentCwd = null;
+        agentInWorktree = false;
         sessionId = null;
         chat = null;
         prompted = false;
@@ -678,7 +815,8 @@ public sealed partial class ChatSession(IAgentLauncher launcher, BoardBridge? bo
 
     public async ValueTask DisposeAsync()
     {
-        disposed = true;   // a start still waiting for the sandbox ends its agent as soon as it has one
+        disposed = true;
+        runsEnd.Cancel();   // #wi280 I: a command run from the feed is stopped with the window   // a start still waiting for the sandbox ends its agent as soon as it has one
         if (connection is not { } agent) return;
         agent.Ended -= OnEnded;
         if (sessionId is { } s && current is not null)

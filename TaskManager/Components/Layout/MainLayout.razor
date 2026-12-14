@@ -79,7 +79,7 @@ else
     @* #wi255 1.2: the command palette (Alt+\): what the NEW pane beside the tracked one shows. A plain list for now; its look is to be worked out later. *@
     <div class="menu-backdrop" @onclick="ClosePalette"></div>
     @* #wi255 1.17: its keys are the shared MenuList's: the first option focused on open, Up/Down and Tab move over the disabled Search, Enter picks, Esc closes *@
-    <MenuList Class="palette" Role="listbox" Label="Command palette: open a new pane" OnEscape="ClosePalette" tabindex="-1">
+    <MenuList Class="palette" Role="listbox" Label="Command palette: open a new pane" AutoKeys="false" OnEscape="ClosePalette" tabindex="-1">
         <MenuItem Role="option" Look="pal-opt" OnClick="() => OpenPane(Panes.BrowserKind)"><span class="pal-name">Browser view</span></MenuItem>
         <MenuItem Role="option" Look="pal-opt" Disabled aria-disabled="true" data-hint="Search is not there yet"><span class="pal-name">Search</span><span class="pal-note">not yet</span></MenuItem>
         <MenuItem Role="option" Look="pal-opt" OnClick="() => OpenPane(Panes.ChatKind)"><span class="pal-name">Chat</span></MenuItem>

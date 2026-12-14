@@ -21,11 +21,7 @@
                     <Activator>
                         <div class="bubble chat-entry reply desc" tabindex="0" aria-haspopup="menu" data-reply="@reply.Index" @onkeydown="Key">
                             <div class="bubble-kind">@When(reply)<span class="kind-tag">reply</span></div>
-                            @foreach ((string text, bool code) in Segments(reply.Text))
-                            {
-                                if (code) { <ChatFold Text="@text" Class="mono reply-code" /> }
-                                else { @Ui.Markdown(text, Root) }
-                            }
+                            <ChatReplyBody Text="@reply.Text" Root="@Root" />
                         </div>
                     </Activator>
                     <Items>@EntryItems(reply, reply.Text)</Items>
@@ -59,26 +55,18 @@
             <Activator>
                 <div class="bubble chat-entry tool" tabindex="0" aria-haspopup="menu" aria-label="@($"Tool call: {ToolName(tool)}, {tool.Title ?? "no command"}, {tool.Status ?? "pending"}")" @onkeydown="Key">
                     <div class="bubble-kind">@When(tool)<span class="kind-tag">tool</span> @ToolName(tool) <span class="tool-status">· @(tool.Status ?? "pending")</span></div>
-                    <pre class="tool-cmd mono">@(tool.Title ?? tool.Kind ?? "A tool")</pre>
-                    @if (tool.Output is { Length: > 0 } output)
-                    {
-                        <ChatFold Text="@output" Class="tool-out mono" Label="Output" />
-                    }
-                    @if (tool.Paths.Count > 0)
-                    {
-                        <ul class="tool-paths">@foreach (string path in tool.Paths) { <li class="mono">@path</li> }</ul>
-                    }
-                    @foreach (ToolDiff diff in tool.Diffs)
-                    {
-                        <details class="tool-diff">
-                            <summary>Diff of @System.IO.Path.GetFileName(diff.Path)</summary>
-                            <ChatFold Text="@DiffText(diff)" Class="mono" />
-                        </details>
-                    }
+                    <ChatToolBody Tool="tool" />
                 </div>
             </Activator>
             <Items>@EntryItems(new ReplyPart(ToolText(tool)), ToolText(tool))</Items>
         </Menu>
+        break;
+    case RunPart run:   @* #wi280 H: a command the owner ran from the item's feed, drawn like a tool call: the command, where it ran, its exit code, its output folded *@
+        <div class="bubble chat-entry tool run" tabindex="0" aria-label="@($"Command run by you: {run.Command}, {(run.Exit is int code ? $"exit {code}" : "running")}")">
+            <div class="bubble-kind">@When(run)<span class="kind-tag">run</span> <span class="tool-status">· @(run.Exit is int exit ? $"exit {exit}" : "running")</span></div>
+            <ChatToolBody Tool="@(new ToolPart(run.Id, run.Command, "run", run.Exit is null or 0 ? "completed" : "failed", [], [], run.Output))" />
+            <div class="muted wk-run-hint">Run by you@(run.Where.Length > 0 ? " in " + run.Where : ""): no agent ran it, so the harness's rules did not apply.</div>
+        </div>
         break;
     case PlanPart plan:
         <div class="bubble chat-entry plan" tabindex="0" role="group" aria-label="The agent's plan">
@@ -227,27 +215,8 @@
         <time class="bubble-when" datetime="@part.At.ToString("s", System.Globalization.CultureInfo.InvariantCulture)">@PromptFinder.When(part.At)</time>
     };
 
-    /// <summary>
-    /// #wi255 n1008: a reply cut at its long fenced code blocks (more lines than a fold shows), each drawn folded; the text between them, short code blocks included, stays markdown.
-    /// </summary>
-    private static IEnumerable<(string Text, bool Code)> Segments(string text)
-    {
-        int cut = 0;
-        foreach (Match m in Fence.Matches(text))
-        {
-            string code = m.Groups["code"].Value;
-            if (ChatFold.LineCount(code) <= ChatFold.Shown) continue;
-            if (m.Index > cut) yield return (text[cut..m.Index], false);
-            yield return (code, true);
-            cut = m.Index + m.Length;
-        }
-        if (cut < text.Length) yield return (cut == 0 ? text : text[cut..], false);
-    }
-
-    private static readonly Regex Fence = new(@"^[ ]{0,3}(?<f>`{3,}|~{3,})[^\n]*\n(?<code>.*?)\r?\n?^[ ]{0,3}\k<f>[ \t]*\r?$", RegexOptions.Multiline | RegexOptions.Singleline);
-
     /// <summary>Which tool: the agent's name for it (Bash, Edit), else its kind (execute, edit), else "tool".</summary>
-    private static string ToolName(ToolPart t) => t.Tool ?? t.Kind ?? "tool";
+    private static string ToolName(ToolPart t) => ChatToolBody.ToolName(t);
 
     /// <summary>A tool call as text (Copy, a note, a new chat): its command, then its output.</summary>
     private static string ToolText(ToolPart t) => t.Output is { Length: > 0 } output ? $"{t.Title ?? ToolName(t)}\n\n{output}" : t.Title ?? ToolName(t);
@@ -272,9 +241,6 @@
         string prefix = $"n{note}: ";
         return say.StartsWith(prefix, StringComparison.Ordinal) ? $"{say[prefix.Length..]} (#n{note})" : say;
     }
-
-    private static string DiffText(ToolDiff d) =>
-        string.Join("\n", (d.OldText ?? "").Split('\n').Where(_ => d.OldText is { Length: > 0 }).Select(l => "- " + l).Concat(d.NewText.Split('\n').Select(l => "+ " + l)));
 
     private async Task Copy(string text)
     {

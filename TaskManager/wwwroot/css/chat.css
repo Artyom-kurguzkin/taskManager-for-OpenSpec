@@ -1,6 +1,7 @@
 /* The agent chat (#wi247): the panel (C1, ChatPanel), its column of entries (C4, ChatStream and ChatBubble). Colours are the theme's tokens (app.css), which each theme sets for light and dark.
-   #wi255 n1010: no bubbles: each entry is plain text on the pane, apart from the next by a straight line as the feed's entries are; its kind is a small tag filled with the kind's
-   colour (--bub, with --on-fill text, as the app's tags and chips are) and a solid mark of that colour on its left. The kind is said in words by the tag, never by colour alone. */
+   #wi255 n1010, #wi280 fix2: no bubbles and no boxes: each entry is plain text on the pane with free space round it (no card, background, border, shadow or corner; the owner's word); its kind is a small
+   tag filled with the kind's colour (--bub, with --on-fill text, as the app's tags and chips are) and a round mark of that colour on the entry's left, as the feed's entries have on their rail. The kind is
+   said in words by the tag, never by colour alone. Code (a command, its output, a diff) is quiet monospace text. */
 
 /* the panel: the turns scroll, the input stays at the bottom */
 aside.right-panel:has(> .chat) { overflow: hidden; }
@@ -22,13 +23,13 @@ main:has(> .chat-pane) { overflow: hidden; }
 .chat-retry:disabled { opacity: .5; cursor: default; }
 .chat-input { width: 100%; padding: 4px 2px; border: 0; border-radius: 0; background: transparent; box-shadow: none; outline: none; color: var(--ink); font: inherit; resize: none; }   /* plain text on the panel, as drawn: no box, no grip; the drag line above sizes it */
 .chat-input::placeholder { color: var(--ink-2); opacity: 1; }
-.chat-split:has(+ .chat-compose .chat-input:focus)::after { background: var(--accent); }   /* keyboard focus: the drag line above lights up (no frame round the input) */
+.chat-split:has(+ .chat-compose .chat-input:focus)::after, .chat-compose:has(.chat-input:focus) > .chat-split::after { background: var(--accent); }   /* the feed's line is the box's bottom edge, inside .chat-compose */   /* keyboard focus: the drag line above lights up (no frame round the input) */
 
 /* entries: the prompt, then one per part of a turn, in the order it happened; a straight line between them (#wi255 n1010) */
 .bubble-wrap { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .bubble-menu, .bubble-menu .menu-activator { display: block; min-width: 0; }
-.chat-entry { --bub: var(--stone); min-width: 0; padding: 6px 8px 8px 10px; border: 0; border-top: 1px solid var(--line-soft); border-left: 3px solid var(--bub); border-radius: 0; background: transparent; color: var(--ink); overflow-wrap: anywhere; }
-.chat-turns > .chat-turn:first-child > .chat-entry:first-child { border-top-color: transparent; }
+.chat-entry { --bub: var(--stone); position: relative; min-width: 0; padding: 12px 8px 12px 24px; border: 0; border-radius: 0; background: transparent; color: var(--ink); overflow-wrap: anywhere; }
+.chat-entry::before { content: ""; position: absolute; left: 6px; top: 1.05em; width: 10px; height: 10px; border-radius: 50%; background: var(--bub); }   /* the kind's mark, as the feed's rail has */
 .chat-entry:focus-visible { outline: 2px dashed var(--accent); outline-offset: -2px; }
 .bubble { font-size: var(--t-sm); }
 .bubble-kind { font-size: var(--t-xs); font-weight: 700; letter-spacing: .01em; }
@@ -38,11 +39,13 @@ main:has(> .chat-pane) { overflow: hidden; }
 
 /* the owner's prompt and the agent's reply, its own text on the page */
 .chat-entry.prompt { --bub: var(--peach); }
+.chat-entry.prompt.injected { --bub: var(--stone); opacity: .7; }   /* #wi280 C: the feed hint the app put before a prompt: a muted prompt, labelled injected */
+.chat-injected { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--ink-2); font-size: var(--t-xs); }
 .chat-entry.reply { --bub: var(--mint); font-size: inherit; }
 .bubble.reply.desc { min-height: 0; }
 .thought { margin: 0 4px; color: var(--ink-2); font-size: var(--t-xs); }
 .thought summary { cursor: pointer; width: fit-content; }
-.thought-text { white-space: pre-wrap; padding: 2px 0 2px 10px; border-left: 2px solid var(--line-soft); }
+.thought-text { white-space: pre-wrap; padding: 2px 0 2px 10px; }
 
 /* board events (plan 2.2): made an item blue, a note yellow, a decision red, any other board change the app's neutral grey */
 .bubble.ev-created { --bub: var(--sky); }
@@ -55,13 +58,13 @@ main:has(> .chat-pane) { overflow: hidden; }
 .bubble.perm { --bub: var(--lilac); }
 .tool-title { font-weight: 600; }
 /* #wi255 n991: a tool call's command and its output as code, apart; long lines wrap. n1008: nothing scrolls, a long output is folded to its first lines (ChatFold) */
-.tool-cmd, .tool-out { margin: 4px 0 0; padding: 4px 0 4px 8px; border-left: 2px solid var(--line-soft); background: transparent; color: var(--ink); font-family: var(--f-mono); font-size: var(--t-xs); white-space: pre-wrap; overflow-wrap: anywhere; }
+.tool-cmd, .tool-out { margin: 6px 0 0; padding: 2px 0; background: transparent; color: var(--ink); font-family: var(--f-mono); font-size: var(--t-xs); white-space: pre-wrap; overflow-wrap: anywhere; }
 .tool-out { color: var(--ink-2); }
 .fold { min-width: 0; }
 .fold pre { margin: 4px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
-.reply-code { padding: 4px 0 4px 8px; border-left: 2px solid var(--line-soft); font-family: var(--f-mono); font-size: var(--t-xs); }
+.reply-code { padding: 2px 0; font-family: var(--f-mono); font-size: var(--t-xs); }
 .fold.folded pre { -webkit-mask-image: linear-gradient(to bottom, #000 60%, transparent); mask-image: linear-gradient(to bottom, #000 60%, transparent); }   /* the cut shows: the last lines fade */
-.fold-toggle { margin: 2px 0 0 8px; padding: 0 4px; border: 0; background: none; color: var(--accent); font: inherit; font-size: var(--t-xs); font-weight: 600; cursor: pointer; }
+.fold-toggle { margin: 2px 0 0 0; padding: 0 4px; border: 0; background: none; color: var(--accent); font: inherit; font-size: var(--t-xs); font-weight: 600; cursor: pointer; }
 .fold-toggle:hover { text-decoration: underline; }
 .fold-toggle:focus-visible { outline: 2px dashed var(--accent); outline-offset: 2px; }
 /* #wi255 n991: each entry's day and time, as the feed and the strip say it ("Fri 14:58") */
@@ -72,7 +75,7 @@ main:has(> .chat-pane) { overflow: hidden; }
 .tool-paths li { overflow-wrap: anywhere; }
 .tool-diff { margin-top: 4px; font-size: var(--t-xs); }
 .tool-diff summary { cursor: pointer; width: fit-content; }
-.tool-diff pre { padding: 4px 0 4px 8px; border-left: 2px solid var(--line-soft); color: var(--ink); }
+.tool-diff pre { padding: 2px 0; color: var(--ink); }
 .perm-options { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
 .perm-option { padding: 4px 12px; border: 1px solid var(--line); border-radius: 999px; background: var(--card); color: var(--ink); font: inherit; font-size: var(--t-sm); font-weight: 600; cursor: pointer; }
 .perm-option:hover, .perm-option:focus-visible { background: var(--accent); color: var(--on-accent); }
@@ -106,6 +109,11 @@ main:has(> .chat-pane) { overflow: hidden; }
 .strip-dot { position: absolute; left: 50%; width: 12px; height: 12px; padding: 0; transform: translateX(-50%); border: 2px solid var(--ink-2); border-radius: 50%; background: var(--card); cursor: pointer; }
 .strip-dot:hover, .strip-dot:focus-visible { background: var(--ink-2); }
 .strip-dot.marked { width: 14px; height: 14px; border-color: var(--alert); background: var(--alert); }
+/* #wi280 G: the strip in a work item's feed, in place of its scrollbar: fixed at the right edge of the pane that scrolls it (chat.js sets its top, height and right), the pane's own scrollbar hidden; a dot is filled with its entry's kind colour */
+.feed-strip { position: fixed; z-index: 4; top: 0; right: 0; height: 100vh; background: var(--paper); }
+.feed-strip-host { scrollbar-width: none; padding-right: 28px; }
+.feed-strip .strip-dot { border-color: var(--kind, var(--ink-2)); background: var(--kind, var(--card)); }
+.feed-strip .strip-dot:hover, .feed-strip .strip-dot:focus-visible { background: var(--card); }
 .strip-mark { display: block; color: var(--on-alert); font-size: 9px; font-weight: 800; line-height: 10px; text-align: center; }
 
 .chat-overlay { grid-column: 1; grid-row: 1 / -1; z-index: 5; position: relative; display: flex; flex-direction: column; min-height: 0; padding: 8px 10px;
@@ -131,6 +139,7 @@ main:has(> .chat-pane) { overflow: hidden; }
 .ov-chat.on .ov-text { font-weight: 700; }
 .ov-text { flex: 1 1 12ch; min-width: 0; overflow-wrap: anywhere; }
 .ov-when { color: var(--ink-2); font-size: var(--t-xs); white-space: nowrap; }
+.ov-no { color: var(--ink-2); font-size: var(--t-xs); font-weight: 700; white-space: nowrap; }   /* #wi280 B: the chat's number, c41 */
 .ov-prompt.on .ov-when, .ov-chat.on .ov-when { color: inherit; }
 .ov-tag { padding: 0 6px; border: 1px solid currentColor; border-radius: 999px; font-size: var(--t-xs); white-space: nowrap; }
 .ov-chips { display: flex; flex-wrap: wrap; gap: 4px; flex-basis: 100%; }
@@ -143,6 +152,8 @@ main:has(> .chat-pane) { overflow: hidden; }
 .ov-kind.on { border-color: var(--line); background: var(--sky); color: var(--on-fill); font-weight: 600; }
 .ov-kind.on::before { content: "✓ "; }
 .ov-search { width: 100%; padding: 5px 8px; border: 1px solid var(--line-soft); border-radius: 8px; background: var(--card); color: var(--ink); font: inherit; }
+.ov-group { display: flex; flex-direction: column; gap: 4px; }
+.ov-group-head { margin: 4px 0 0; color: var(--ink-2); font-size: var(--t-xs); font-weight: 700; text-transform: uppercase; letter-spacing: .04em; }   /* #wi280 J: Feed chats, Thread chats, Chats */
 .ov-hint, .ov-empty { margin: 0; color: var(--ink-2); font-size: var(--t-xs); }
 .ov-new { align-self: flex-start; }
 
@@ -191,9 +202,9 @@ body.is-splitting-rows { cursor: row-resize; user-select: none; }
 /* #wi255 1.17: open (ChatBottomBar: the pointer came, it closes 300 ms after it left), the dock's pointer area reaches past it, so a slightly missed pointer keeps the tray up */
 .chat-bar-dock.open::before { content: ""; position: absolute; inset: -16px -16px -8px; }
 .chat-bar-tray, .chat-bar-foot { position: relative; }   /* above that margin, so their buttons take the clicks */
-.chat-bar-tray { max-height: 0; opacity: 0; overflow: hidden; visibility: hidden; transition: max-height .2s ease, opacity .2s ease, visibility 0s linear .2s; }
+.chat-bar-tray { max-height: 0; opacity: 0; overflow: hidden; transition: max-height .2s ease, opacity .2s ease; }   /* not visibility: hidden: Tab must reach the buttons (the focus inside then opens it) */
 .chat-bar-dock.open .chat-bar-tray, .chat-bar-dock:focus-within .chat-bar-tray, .chat-bar-dock:has(.menu-pop) .chat-bar-tray {
-  max-height: 12em; opacity: 1; visibility: visible; transition: max-height .2s ease, opacity .2s ease, visibility 0s; }
+  max-height: 12em; opacity: 1; }
 .chat-bar-foot { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; min-width: 0; font-size: var(--t-xs); }
 .chat-bar-foot .chat-settings-btn { padding: 0 4px; color: var(--ink-2); }
 .chat-bar-foot .chat-sandbox { flex: 1 1 auto; }

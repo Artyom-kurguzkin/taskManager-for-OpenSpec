@@ -4,11 +4,11 @@ created: 2026-12-06
 x-rtm:
   id: 271
   title: feed items and notes linking
-  status: Research
+  status: Planning
   priority: high
   contributors: [Artyom-kurguzkin]
   features: [work-feed]
   label: feature
   started: 2026-12-06
   due: 2026-12-06
-  moved: 2026-12-08
+  moved: 2026-12-14

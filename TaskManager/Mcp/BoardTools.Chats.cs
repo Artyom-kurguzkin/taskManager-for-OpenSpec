@@ -43,7 +43,7 @@ public sealed partial class BoardTools
                 }
                 return new ChatsResult(Turns: turns, Next: next);
             }
-            return new ChatsResult(Chats: [.. ChatIndex.Rows(root, item, Math.Clamp(limit, 1, 100)).Select(c => new ChatListRow(c.Id, Stamp(c.Created) ?? "", c.Computer, c.Agent, c.Prompts, c.FirstPrompt is { Length: > 200 } p ? p[..200] + "…" : c.FirstPrompt, c.Items))]);
+            return new ChatsResult(Chats: [.. ChatIndex.Rows(root, item, Math.Clamp(limit, 1, 100)).Select(c => new ChatListRow(c.Id, Stamp(c.Created) ?? "", c.Computer, c.Agent, c.Prompts, c.FirstPrompt is { Length: > 200 } p ? p[..200] + "…" : c.FirstPrompt, c.Items, c.No > 0 ? "c" + c.No.ToString(CultureInfo.InvariantCulture) : null, c.Name, c.Item, c.Thread, Stamp(c.LastActive)))]);
         });
 
     private static string? Stamp(DateTime? at) => at?.ToString("yyyy-MM-dd'T'HH:mm:ss", CultureInfo.InvariantCulture);

@@ -20,6 +20,8 @@
     <PackageReference Include="Avalonia.Controls.WebView" Version="12.1.2" />
     <PackageReference Include="Avalonia.Desktop" Version="12.0.0" />   <!-- the platform backends + UsePlatformDetect the dialog needs; the dialog is an Avalonia Window under the native web view -->
 
+    <PackageReference Include="Microsoft.Extensions.Validation" Version="10.0.16" />   <!-- pins Photino.Blazor's transitive 10.0.13 past GHSA-rqwp-67g9-2w53 -->
+    <PackageReference Include="Tmds.DBus.Protocol" Version="0.92.0" />   <!-- pins Avalonia's transitive 0.90.3 past GHSA-xrw6-gwf8-vvr9 -->
     <PackageReference Include="Markdig" Version="1.4.1" />
     <PackageReference Include="Radzen.Blazor" Version="12.1.6" />
     <PackageReference Include="ModelContextProtocol" Version="2.4.0" />

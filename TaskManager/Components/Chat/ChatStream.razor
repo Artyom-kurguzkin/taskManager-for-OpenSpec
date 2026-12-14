@@ -10,6 +10,15 @@
     @foreach (ChatSession.Turn turn in Turns)
     {
         <div class="chat-turn">
+            @if (turn.Injected is { } injected)
+            {   @* #wi280 C: the line the app put before the prompt (the feed hint): shown, never hidden, muted and labelled injected *@
+                <div class="chat-entry prompt injected">
+                    <div class="bubble-kind"><time class="chat-when" datetime="@((turn.InjectedAt ?? turn.At).ToString("s", System.Globalization.CultureInfo.InvariantCulture))">@PromptFinder.When(turn.InjectedAt ?? turn.At)</time><span class="kind-tag">injected</span></div>
+                    <div class="chat-injected">@injected</div>
+                </div>
+            }
+            @if (!turn.RunsOnly)
+            {
             <div class="chat-entry prompt">   @* #wi255 n1010: the owner's prompt is an entry like the others, tagged prompt *@
                 <div class="bubble-kind"><time class="chat-when" datetime="@turn.At.ToString("s", System.Globalization.CultureInfo.InvariantCulture)">@PromptFinder.When(turn.At)</time><span class="kind-tag">prompt</span></div>   @* #wi255 n991: its day and time *@
                 <div class="chat-prompt">@turn.Prompt</div>
@@ -18,6 +27,7 @@
                     <div class="chat-prompt-att">attached: @string.Join(", ", turn.Attachments.Select(a => a.Name))</div>
                 }
             </div>
+            }
             @foreach (ChatPart part in turn.Parts)
             {
                 <ChatBubble Part="part" Root="@Root" OnAnswer="OnAnswer" Live="Live" />
@@ -56,6 +66,6 @@
     [Parameter] public EventCallback<(PermissionPart Part, string? OptionId)> OnAnswer { get; set; }
     /// <summary>Try again on a failed turn: send its prompt again.</summary>
     [Parameter] public EventCallback<ChatSession.Turn> OnRetry { get; set; }
-    /// <summary>Log in on a turn that needs Claude's login (a visible terminal in the project's sandbox).</summary>
+    /// <summary>Log in on a turn that needs Claude's login (a visible terminal in the chat's sandbox).</summary>
     [Parameter] public EventCallback<ChatSession.Turn> OnLogIn { get; set; }
 }

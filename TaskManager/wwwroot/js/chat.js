@@ -3,7 +3,8 @@
 //  - the strip's thumb (the column's scrollbar, #wi255 n1018) sits where the column is scrolled to, again on every scroll;
 //  - while a turn runs (the column shows its status line) the column follows the newest bubble, unless the owner has scrolled up;
 //  - a dot's click (or the overlay's Jump) scrolls the column to that prompt;
-//  - in the overlay (the prompts browser), Esc closes it.
+//  - in the overlay (the prompts browser), Esc closes it;
+//  - the same strip in a work item's feed (#wi280 G): it stands at the right edge of the pane that scrolls the feed, whose scrollbar is hidden; the dots sit where their entries are, the thumb follows the pane's scroll.
 window.rtmChat = (() => {
   // the column of the chat holding el
   const columnOf = (el) => el?.closest?.(".chat-main")?.querySelector(".chat-turns");
@@ -80,6 +81,64 @@ window.rtmChat = (() => {
     });
   }
 
+  // ── the feed's strip (#wi280 G): the pane that scrolls the feed is the column; its entries are the articles marked data-entry ──
+  const feeds = new WeakMap();
+
+  /** The feed strip at the pane's right edge, over its full visible height; each dot at its entry's place in the pane's content; the thumb at the pane's scroll position. */
+  function feedPlace(strip, host) {
+    const r = host.getBoundingClientRect(), total = Math.max(1, host.scrollHeight), view = host.clientHeight;
+    strip.style.top = `${r.top + host.clientTop}px`;
+    strip.style.height = `${view}px`;
+    strip.style.right = `${document.documentElement.clientWidth - r.right + host.clientLeft}px`;
+    strip.querySelectorAll(".strip-dot[data-entry]").forEach((dot) => {
+      const entry = host.querySelector(`article[data-entry="${CSS.escape(dot.dataset.entry)}"]`);
+      if (!entry) return;
+      const p = Math.min(100, (100 * (entry.getBoundingClientRect().top - r.top - host.clientTop + host.scrollTop)) / total);
+      dot.style.top = `min(${p.toFixed(1)}%, calc(100% - 14px))`;
+    });
+    const thumb = strip.querySelector(".strip-thumb");
+    if (thumb) {
+      thumb.hidden = host.scrollHeight <= view + 1;
+      thumb.style.top = `${((100 * host.scrollTop) / total).toFixed(1)}%`;
+      thumb.style.height = `${((100 * view) / total).toFixed(1)}%`;
+    }
+  }
+
+  /** Called after each render of the feed's strip: it is placed now, and again whenever the pane scrolls, resizes or its content changes. */
+  function feedStrip(strip) {
+    const host = strip.closest("section.pane, main");
+    if (!host) return;
+    let f = feeds.get(strip);
+    if (!f) {
+      f = { host, queued: false };
+      feeds.set(strip, f);
+      host.classList.add("feed-strip-host");
+      const run = () => {
+        f.queued = false;
+        if (strip.isConnected) feedPlace(strip, host);
+        else { f.mo.disconnect(); f.ro.disconnect(); host.removeEventListener("scroll", f.update); window.removeEventListener("resize", f.update); host.classList.remove("feed-strip-host"); }
+      };
+      f.update = () => { if (!f.queued) { f.queued = true; requestAnimationFrame(run); } };
+      host.addEventListener("scroll", f.update, { passive: true });
+      window.addEventListener("resize", f.update);
+      f.mo = new MutationObserver(f.update);
+      f.mo.observe(host, { childList: true, subtree: true });
+      f.ro = new ResizeObserver(f.update);
+      f.ro.observe(host);
+    }
+    feedPlace(strip, host);
+  }
+
+  /** A dot's click: the feed scrolls to its entry, which is marked for a moment (the flash a link to an entry makes). */
+  function feedJump(strip, key) {
+    const host = strip.closest("section.pane, main");
+    const entry = host?.querySelector(`article[data-entry="${CSS.escape(key)}"]`);
+    if (!entry) return;
+    entry.scrollIntoView({ block: "center", behavior: "smooth" });
+    entry.classList.remove("flash"); void entry.offsetWidth; entry.classList.add("flash");
+    setTimeout(() => entry.classList.remove("flash"), 2500);
+  }
+
   return {
     /** Called after each render of the strip: places its dots and starts following its column. */
     strip(el) {
@@ -95,6 +154,8 @@ window.rtmChat = (() => {
       // the column is found now (the prompts browser that asked goes away); the prompt on the next frame, after a filter the jump cleared is drawn away
       requestAnimationFrame(() => go(col, i));
     },
+    feedStrip,
+    feedJump,
     overlay,
   };
 

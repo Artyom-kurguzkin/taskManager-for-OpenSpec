@@ -5,8 +5,8 @@
 @inject IServiceProvider Services
 @implements IDisposable
 @* The chat's Settings (#wi247 C7, plan 2.6 and 2.8): the form of the chat settings page (#wi255 1.16: ChatSettingsPage, opened from the bottom bar's label in a pane). Everything here stays on this computer (chat-settings.json; per project for the security ones):
-   - Connection: the agent command; the project's sandbox, its state and image read on request (sbx inspect, sbx template ls); Log in (a visible terminal running
-     `sbx exec -it <sandbox> claude auth login`); Remove and Rebuild of this project's sandbox, each after a confirmation, since a remove loses the login.
+   - Connection: the agent command; this chat's sandbox (each chat has one of its own), its state and the image read on request (sbx inspect, sbx template ls); Log in (a visible terminal running
+     `sbx exec -it <sandbox> claude auth login`); Remove and Rebuild of every sandbox of this project, each after a confirmation.
    - "Run agents without a sandbox": only this click turns it on, after a confirmation.
    - The board tools the agent may use: a checkbox per board_* tool, all on by default, kept per project; the session reads them at each call.
    - Auto-answer: allow file edits and commands without asking inside the sandbox (off by default; never unsandboxed).
@@ -26,14 +26,21 @@
         {
             <div class="chat-set-row">
                 <span>Sandbox</span>
-                <span class="mono chat-set-name" data-hint="@SandboxLauncher.SandboxName(Root)">@SandboxLauncher.SandboxName(Root)</span>
+                @if (Mine is { } mine)
+                {
+                    <span class="mono chat-set-name" data-hint="@mine">@mine</span>
+                }
+                else
+                {
+                    <span class="chat-set-name" data-hint="@($"Named {SandboxLauncher.SandboxName(Root)}-c<key>: one for each chat")">Each chat has a sandbox of its own, made when its input opens.</span>
+                }
             </div>
             <p class="chat-set-note" role="status">@(say ?? (state is not null ? StateText(state) : Live?.Line ?? "Not checked yet."))</p>
             @if (Launcher is not null)
             {
                 <div class="chat-set-actions">
                     <button type="button" class="chat-set-btn" disabled="@busy" @onclick="Check">Check</button>
-                    <button type="button" class="chat-set-btn" disabled="@(busy || settings.Unsandboxed)" @onclick="LogIn" data-hint="Opens a terminal: sbx exec -it @SandboxLauncher.SandboxName(Root) claude auth login">Log in</button>
+                    <button type="button" class="chat-set-btn" disabled="@(busy || settings.Unsandboxed)" @onclick="LogIn" data-hint="Opens a terminal in this chat's sandbox: sbx exec -it @SandboxLauncher.SandboxName(Root, Chat.SandboxKeyFor(Root)) claude auth login">Log in</button>
                     <button type="button" class="chat-set-btn" disabled="@(busy || Chat.Running)" @onclick="Remove">Remove</button>
                     <button type="button" class="chat-set-btn" disabled="@(busy || Chat.Running)" @onclick="Rebuild">Rebuild</button>
                 </div>
@@ -70,7 +77,37 @@
             </label>
             <p class="chat-set-note" id="chat-set-auto-note">Answers "allow once" for edits and commands only; anything else still asks. @(settings.Unsandboxed ? "Off while the agent runs unsandboxed." : "")</p>
         </section>
+
+        <section class="chat-set-group" aria-labelledby="chat-set-wt">
+            <h3 id="chat-set-wt">Worktrees</h3>
+            <label class="chat-set-check">
+                <input type="checkbox" class="chat-set-worktree" checked="@project.WorkInItemWorktree" disabled="@ReadOnly" aria-describedby="chat-set-wt-note" @onchange="e => SaveProject(project with { WorkInItemWorktree = (bool)e.Value! })" />
+                <span>Work in the item's worktree</span>
+            </label>
+            <p class="chat-set-note" id="chat-set-wt-note">An item's chats then work in the item's git worktree on the branch wi&lt;N&gt;/work, made beside the repository, each chat in a sandbox of its own. The app never deletes a worktree or its branch.</p>
+        </section>
     }
+
+    @* #wi280 L: the agent's rules at two levels, shown apart. A push is refused at both. *@
+    <section class="chat-set-group chat-set-harness" aria-labelledby="chat-set-harness">
+        <h3 id="chat-set-harness">Harness (Claude Code)</h3>
+        <p class="chat-set-note">The rules Claude Code itself follows in the sandbox (its managed settings, part of the sandbox image). Read only here.</p>
+        <ul class="chat-set-rules">
+            @foreach ((string kind, string rule) in SandboxLauncher.HarnessRules())
+            {
+                <li><span class="chat-set-kind">@kind</span> <span class="mono">@rule</span></li>
+            }
+        </ul>
+    </section>
+
+    <section class="chat-set-group chat-set-sandbox" aria-labelledby="chat-set-sandbox">
+        <h3 id="chat-set-sandbox">Sandbox</h3>
+        <label class="chat-set-row">
+            <span>Git hosts the sandbox may reach</span>
+            <input class="chat-set-githosts mono" value="@string.Join(' ', settings.AllowedGitHosts)" disabled="@ReadOnly" aria-label="Git hosts the sandbox may reach" @onchange="SetGitHosts" />
+        </label>
+        <p class="chat-set-note">Fetch and clone work from these hosts. A push to any of them is refused by the sandbox's network policy (<span class="mono">/**/git-receive-pack</span> and <span class="mono">/**/info/refs?service=git-receive-pack</span>), whatever Claude Code does. Port 22 (ssh) is never allowed. Separate hosts with spaces; a change applies to sandboxes created after it (Rebuild removes the project's sandboxes; each chat makes its own again).</p>
+    </section>
 
     <section class="chat-set-group" aria-labelledby="chat-set-keep">
     <h3 id="chat-set-keep">Chats</h3>
@@ -106,8 +143,11 @@
     private SandboxLauncher? Launcher => Services.GetService(typeof(IAgentLauncher)) as SandboxLauncher;
     private IReadOnlyList<string> Tools => (Services.GetService(typeof(BoardBridge)) as BoardBridge)?.ToolNames ?? [];
 
-    /// <summary>What the app is doing about this project's sandbox (it starts it when the project opens), live.</summary>
-    private SandboxStatus? Live => Root is null ? null : Launcher?.StatusOf(Root);
+    /// <summary>What the app is doing about this chat's own sandbox (its input starts it when it opens), live; never another chat's.</summary>
+    private SandboxStatus? Live => Root is null ? null : Launcher?.StatusOf(Root, Chat.SandboxKeyFor(Root));
+
+    /// <summary>The name of this chat's sandbox once there is one to speak of (something was asked of it, or the chat has begun); null before.</summary>
+    private string? Mine => Root is not null && (Live is not null || Chat.Started) ? SandboxLauncher.SandboxName(Root, Chat.SandboxKeyFor(Root)) : null;
 
     protected override void OnInitialized() { if (Launcher is { } launcher) launcher.StatusChanged += Changed; }
 
@@ -135,6 +175,13 @@
     {
         string command = (e.Value?.ToString() ?? "").Trim();
         return Save(settings with { AgentCommand = command.Length > 0 ? command : ChatSettings.DefaultCommand });
+    }
+
+    /// <summary>#wi280 L: the hosts as typed (spaces or commas); what is not a plain host name (a port, a wildcard, an ssh address) is left out.</summary>
+    private Task SetGitHosts(ChangeEventArgs e)
+    {
+        string[] typed = (e.Value?.ToString() ?? "").Split([' ', ',', ';', '\n', '\t'], StringSplitOptions.RemoveEmptyEntries);
+        return Save(settings with { GitHosts = new ChatSettings { GitHosts = typed }.AllowedGitHosts });
     }
 
     private Task SaveProject(ProjectChatSettings next) => Root is null ? Task.CompletedTask : Save(settings.With(Root, next));
@@ -177,31 +224,31 @@
         if (Launcher is not { } launcher || Root is null) return;
         busy = true;
         say = null;
-        try { state = await launcher.StateAsync(Root, CancellationToken.None); }
+        try { state = await launcher.StateAsync(Root, Chat.SandboxKeyFor(Root), CancellationToken.None); }
         finally { busy = false; }
     }
 
-    /// <summary>Log in: the sandbox is made first when there is none (the live status line says how far it is; the buttons wait), then the terminal opens; a terminal that did not open is said in the status line.</summary>
+    /// <summary>Log in, in this chat's sandbox: it is made first when there is none (the live status line says how far it is; the buttons wait), then the terminal opens; a terminal that did not open is said in the status line.</summary>
     private async Task LogIn()
     {
         if (Launcher is not { } launcher || Root is null) return;
         LoginTerminal open = Services.GetService(typeof(LoginTerminal)) as LoginTerminal ?? SandboxLauncher.OpenLoginTerminal;
         busy = true;
         say = null;
-        try { say = await launcher.LogInAsync(Root, open, null, CancellationToken.None); }
+        try { say = await launcher.LogInAsync(Root, Chat.SandboxKeyFor(Root), Chat.SandboxItem(Root), open, null, CancellationToken.None); }
         finally { busy = false; }
     }
 
-    private Task Remove() => Act("Remove", "Remove this project's sandbox? Its Claude login is lost; the next chat creates the sandbox again and you log in again.",
+    private Task Remove() => Act("Remove", "Remove every sandbox of this project, one for each chat? Your chats stay; each chat makes a sandbox of its own again when it is next used.",
         (launcher, root) => launcher.RemoveAsync(root, CancellationToken.None));
 
-    private Task Rebuild() => Act("Rebuild", "Rebuild this project's sandbox? It is removed with its Claude login and created again from the current image; you log in again.",
+    private Task Rebuild() => Act("Rebuild", "Remove every sandbox of this project and build the image again if it changed? Each chat makes a fresh sandbox of its own when it is next used.",
         (launcher, root) => launcher.RebuildAsync(root, CancellationToken.None));
 
     private async Task Act(string what, string text, Func<SandboxLauncher, string, Task<(bool Success, string Message)>> run)
     {
         if (Launcher is not { } launcher || Root is not { } root) return;
-        if (!await Popups.Confirm($"{what} the sandbox {SandboxLauncher.SandboxName(root)}?", text, what)) return;
+        if (!await Popups.Confirm($"{what} the sandboxes of {SandboxLauncher.SandboxName(root)}?", text, what)) return;
         busy = true;
         StateHasChanged();
         try

@@ -243,24 +243,37 @@ public sealed partial class ChatSession
     public (bool Success, string Message, int NoteId) TurnIntoNote(ReplyPart reply, int item, bool decision, string root, string owner)
     {
         Turn? turn = TurnOf(p => ReferenceEquals(p, reply)) ?? TurnOf(p => p == reply);
-        int id;
-        using (OpenSpecStoreApi.InRepo(root))
-        using (WorkItemsApi.ActingAs(owner))
-        using (WorkItemsApi.Via(ViaOf(turn)))
-        {
-            (bool made, string why, id) = NotesApi.Create(item, owner, DateTime.Now, decision ? NoteKinds.Decision : null);
-            if (!made) return (false, why, 0);
-            (bool saved, string notSaved, _) = NotesApi.SaveEdit(id, reply.Text, TitleOf(reply.Text));
-            if (!saved) { NotesApi.Delete(id); return (false, notSaved, 0); }
-            (bool stamped, string notStamped) = NotesApi.StampAgent(id, AgentName);
-            if (!stamped) log.LogWarning("Note n{Note} made from a chat reply could not be stamped as the agent's: {Why}", id, notStamped);
-        }
+        (bool made, string why, int id) = NoteFromChat(reply.Text, TitleOf(reply.Text), item, decision ? NoteKinds.Decision : null, root, owner, ViaOf(turn), AgentName, log);
+        if (!made) return (false, why, 0);
         if (turn is not null)
         {
             Edit(turn, parts => { int at = parts.FindIndex(p => p is ReplyPart r && (ReferenceEquals(r, reply) || r == reply)); if (at >= 0) parts[at] = reply with { Note = id }; });
             turn.Log?.Note(reply.Index ?? 0, $"n{id}", item);
         }
         return (true, $"#n{id}", id);
+    }
+
+    /// <summary>
+    /// A note made of chat text on <paramref name="item"/> (#wi280 F, and "Turn into note" of a reply): <paramref name="owner"/> makes it, of <paramref name="kind"/> (null: a plain note; a decision, bug or question);
+    /// its note-added event carries <paramref name="via"/> (<c>chat:&lt;id&gt;#p&lt;n&gt;</c>). With <paramref name="agent"/> it is stamped as that agent's and unreviewed (agentBy, agentAt), as a reply's is.
+    /// </summary>
+    public static (bool Success, string Message, int NoteId) NoteFromChat(string text, string title, int item, string? kind, string root, string owner, string? via, string? agent = null, ILogger? warn = null)
+    {
+        using (OpenSpecStoreApi.InRepo(root))
+        using (WorkItemsApi.ActingAs(owner))
+        using (WorkItemsApi.Via(via))
+        {
+            (bool made, string why, int id) = NotesApi.Create(item, owner, DateTime.Now, kind);
+            if (!made) return (false, why, 0);
+            (bool saved, string notSaved, _) = NotesApi.SaveEdit(id, text, title);
+            if (!saved) { NotesApi.Delete(id); return (false, notSaved, 0); }
+            if (agent is not null)
+            {
+                (bool stamped, string notStamped) = NotesApi.StampAgent(id, agent);
+                if (!stamped) warn?.LogWarning("Note n{Note} made from chat text could not be stamped as the agent's: {Why}", id, notStamped);
+            }
+            return (true, $"#n{id}", id);
+        }
     }
 
     /// <summary>Undo of <see cref="TurnIntoNote"/>: the note is deleted, the bubble loses its link, and the chat file says so (it is append-only).</summary>

@@ -205,6 +205,9 @@
   .dd { position: relative; display: inline-flex; align-items: center; gap: 8px; padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
   .dd .rz-dropdown-label { display: inline-flex; align-items: center; gap: 8px; padding: 0; white-space: nowrap; }
   .dd .rz-dropdown-trigger { display: inline-flex; opacity: .65; }
+  .dd .rz-dropdown-trigger svg { width: 12px; height: 12px; }
+  .dd:disabled { cursor: default; opacity: .6; }
+  .dd-wrap { max-width: 100%; }   /* the menu around a dropdown's trigger (Dropdown.razor) */
   .dd.mini, .box.mini { min-height: 0; border: 1.5px solid var(--line); background: var(--card); color: var(--ink); cursor: pointer; }
   .dd.mini:hover, .box.mini:hover { background: var(--hover); color: var(--on-fill); }
   .box { display: inline-flex; align-items: center; padding: 3px 12px; min-height: 35px; }
@@ -744,6 +747,11 @@
   /* #wi215 1.39: a shortcut letter (MenuItem Letter) is a muted key label at the right of the row, [n]; the entry's own text stays its label */
   .menu-item[data-key]::after { content: "[" attr(data-key) "]"; margin-left: auto; padding-left: 18px; color: var(--ink-2); font: 500 12px var(--f-mono); }
   .menu-item[data-key]:hover::after, .menu-item[data-key]:focus::after { color: inherit; }
+  .menu-item.cur[data-key]::after { content: "[" attr(data-key) "]  ✓"; }   /* #wi215 1.41: the current choice keeps its tick beside its key */
+  /* #wi215 1.41: the keys of the project chooser's rows (a MenuList of buttons in a dialog), and the rows the letters typed so far rule out */
+  .choices .choice[data-key] { display: flex; align-items: center; }
+  .choice[data-key]::after { content: "[" attr(data-key) "]"; margin-left: auto; padding-left: 18px; font: 500 12px var(--f-mono); opacity: .7; }
+  .key-miss { opacity: .35; }
   .menu-filter { position: sticky; top: -6px; z-index: 1; margin: 0 0 4px; padding: 6px 10px; border: 0; border-bottom: 2px solid var(--line-soft); background: var(--card); color: var(--ink); font: 500 14px var(--f-body); outline: none; }
   /* Radzen popups (a dropdown's list, a column's filter), drawn like the menus. Radzen moves an open popup under <body>. */
   .rz-dropdown-panel, .rz-overlaypanel { position: absolute; z-index: 60; min-width: 160px; padding: 6px; background: var(--card); color: var(--ink);
@@ -1022,6 +1030,34 @@ body.is-splitting { cursor: col-resize; user-select: none; }
   .kind-events { --kind: var(--sky); }
   .kind-links { --kind: var(--lilac); }
   .kind-edits { --kind: var(--stone); }
+  /* the chats' rows in an item's feed (#wi280 D): teal asks, mint replies (the chat pane's reply colour), orchid commands and permissions, sage threads: none is a colour of the kinds above */
+  .kind-asks { --kind: var(--teal); }
+  .kind-replies { --kind: var(--mint); }
+  .kind-commands { --kind: var(--orchid); }
+  .kind-threads { --kind: var(--sage); }
+  .wk-chat .wk-chat-id { margin-left: 4px; font-size: var(--t-xs); }
+  .wk-chat .wk-tag { font-size: var(--t-xs); font-weight: 800; letter-spacing: .08em; text-transform: uppercase; color: var(--ink-2); }
+  .wk-chat .wk-ask-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+  .wk-chat .wk-body { padding: 6px 0 0; min-height: 0; font-size: var(--t-sm); }
+  .wk-chat .wk-body > :last-child { margin-bottom: 0; }
+  .wk-chat.wk-injected .wk-ask-text { color: var(--ink-2); font-style: italic; }
+  .wk-chat { padding-top: 9px; padding-bottom: 9px; }   /* free space between the chat's rows: no card, so nothing but room sets them apart */
+  .wk-chat.wk-waiting .wk-mark { background: var(--rose); }   /* a permission waiting for its answer: its mark on the rail, not a frame */
+  .wk-chat .tool-status { margin-left: 2px; }
+  .wk-chat .wk-run-hint { font-size: var(--t-xs); margin-top: 2px; }
+  /* #wi280 H: a thread's row says where it starts from; its rows, when expanded, carry its name and a rule at the left; its name is renamed in place; the Ask bound to a thread says so */
+  .wk-chat .wk-thread-anchor { display: block; font-size: var(--t-xs); margin-top: 2px; }
+  .wk-chat .wk-thread-mark { padding: 0 2px; }
+  .wk-chat.wk-in-thread { margin-left: 12px; }
+  .wk-chat .wk-rename-in { min-width: 16ch; padding: 1px 4px; font: inherit; font-weight: 700; color: var(--ink); background: var(--card); border: 1px solid var(--line); border-radius: var(--r-sm, 4px); }
+  .wk-askbox > .wk-askbox-in { font-size: var(--t-xs); }
+  .chat-entry .wk-run-hint { font-size: var(--t-xs); margin-top: 2px; }
+  /* #wi280 E and I: the Ask's input and Run command's line, where a new note opens: a yellow mark on the rail, no box (the owner, 14 Dec: no bubbles), its message box sized by the drag line as in the chat pane */
+  .wk-askbox { position: relative; display: flex; flex-direction: column; gap: 4px; margin: 8px 0; padding: 6px 0; }   /* no box: its mark on the rail, as an entry's, and the room round it */
+  .wk-askbox::before { content: ""; position: absolute; left: -29px; top: 11px; width: 12px; height: 12px; border-radius: 50%; background: var(--sun); border: 2px solid var(--paper); box-shadow: 0 0 0 1.5px var(--line-soft); }
+  .wk-askbox > .wk-tag { font-size: var(--t-xs); font-weight: 800; letter-spacing: .08em; text-transform: uppercase; color: var(--ink-2); }
+  .wk-askbox .chat-input { display: block; flex: 0 1 var(--chat-input-h, 96px); height: var(--chat-input-h, 96px); min-height: 40px; resize: none; }
+  .wk-askbox .wk-run-in { width: 100%; padding: 4px 2px; border: 0; border-radius: 0; background: transparent; box-shadow: none; outline: none; color: var(--ink); font: var(--mono, ui-monospace, monospace); font-size: var(--t-sm); }
   .wk-mark { position: absolute; left: -29px; top: 11px; width: 12px; height: 12px; border-radius: 50%; background: var(--kind, var(--stone)); border: 2px solid var(--paper); box-shadow: 0 0 0 1.5px var(--line-soft); }
   .wk-e[data-kind="note"] .wk-mark { top: 14px; box-shadow: 0 0 0 1.5px var(--line); }
   .wk-main { display: flow-root; min-width: 0; }   /* holds the floated author and time inside its entry */
@@ -1275,12 +1311,13 @@ body.is-splitting { cursor: col-resize; user-select: none; }
   .nav-arr-btn.menu-open, .nav-arr-btn:focus-visible { outline: 2px solid var(--ink); outline-offset: 1px; }
   /* the colour dropdown and the icon that shows its legend share the field's value column; the icon takes the menu's right padding so the pill keeps its width */
   .field-ctl { display: flex; align-items: center; gap: 2px; min-width: 0; margin-right: -6px; }
-  .field-ctl > .dd { flex: 0 1 auto; min-width: 0; }
+  .field-ctl > .dd, .field-ctl > .dd-wrap { flex: 0 1 auto; min-width: 0; }
   .nav-legend-btn.is-sel { background: var(--sun); color: var(--on-fill); }
   .arr-row { display: grid; grid-template-columns: minmax(0, 1fr) 24px; align-items: center; gap: 2px; padding: 1px 2px; border-radius: 8px; align-self: stretch; }
   .arr-row:hover { background: color-mix(in srgb, var(--hover) 45%, transparent); }
   .arr-open { padding: 0 0 0 6px; border: 0; background: none; color: var(--ink); font: 500 14px var(--f-body); text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
   .arr-open:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+  .arr-open[data-key]::after { content: "[" attr(data-key) "]"; margin-left: 12px; color: var(--ink-2); font: 500 12px var(--f-mono); }   /* #wi215 1.41 */
   .arr-new { display: flex; align-items: center; gap: 4px; align-self: stretch; padding-top: 4px; }
   .arr-new .arr-name { flex: 1 1 0; width: auto; min-width: 0; min-height: 28px; padding: 3px 8px; font-size: 14px; }
   .nav-filters { display: flex; flex-direction: column; align-items: flex-start; align-self: stretch; gap: 8px; }
@@ -1382,8 +1419,14 @@ body.is-splitting { cursor: col-resize; user-select: none; }
 @layer nav {
   /* a value can be long (a contributor, a commit's hash and subject): its pill shrinks to its column and the text ends in an ellipsis inside it */
   nav.side .field .dd.nav-dd { min-width: 0; max-width: 100%; justify-self: start; }
+  nav.side .field .dd-wrap, nav.side .field .dd-wrap .menu-activator { display: inline-flex; min-width: 0; max-width: 100%; justify-self: start; }
   nav.side .field .dd .rz-dropdown-label { min-width: 0; max-width: 100%; }
   nav.side .field .dd .rz-dropdown-label > * { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  /* the same in the item's details (the feature dropdown: a long feature name ends in an ellipsis inside the side menu, #wi215 1.41) */
+  .item-details .kv .dd-wrap, .item-details .kv .dd-wrap .menu-activator { display: inline-flex; min-width: 0; max-width: 100%; justify-self: start; }
+  .item-details .kv .dd { min-width: 0; max-width: 100%; }
+  .item-details .kv .dd .rz-dropdown-label { min-width: 0; max-width: 100%; }
+  .item-details .kv .dd .rz-dropdown-label > * { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 }
 
 /* ───────────────────────────────────────────── list pills ───────────────────────────────────────────── */

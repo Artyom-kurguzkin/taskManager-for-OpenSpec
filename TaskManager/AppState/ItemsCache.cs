@@ -1011,7 +1011,7 @@ public static partial class ItemsCache
         CacheState s = Caches.S;
         string key = IndexDb.Key(root);
         long ticket = s.SearchTickets.AddOrUpdate(key, 1, (_, n) => n + 1);
-        if (s.SearchDebounce > TimeSpan.Zero) await Task.Delay(s.SearchDebounce).ConfigureAwait(false);
+        if (s.SearchDebounce > TimeSpan.Zero) await Task.Delay(s.SearchDebounce, s.Time).ConfigureAwait(false);
         if (s.SearchTickets.TryGetValue(key, out long now) && now != ticket) return [];   // a newer search took its place
         return await Task.Run(() => IndexDb.Of(key)?.Search(query, limit) ?? []).ConfigureAwait(false);
     }

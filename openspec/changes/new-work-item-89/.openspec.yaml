@@ -1,0 +1,14 @@
+schema: spec-driven
+skip_specs: true
+created: 2026-12-15
+x-rtm:
+  id: 286
+  title: when wi feed gets long, it gets luggy
+  status: Backlog
+  priority: high
+  contributors: [Artyom-kurguzkin]
+  features: [work-item-details]
+  label: bug
+  started: 2026-12-15
+  due: 2026-12-15
+  moved: 2026-12-15

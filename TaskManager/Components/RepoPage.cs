@@ -205,7 +205,7 @@ public abstract class RepoPage : RtmComponent, IDisposable
         string? root = OpenSpecStoreApi.RepoRoot;
         long writesBefore = ownWrites;
         bool writing = ownWritesRunning > 0;
-        _ = Task.Run(() =>   // carries the caller's ambient state: the window's scope, the test's module state
+        _ = Ui.BackgroundOf(PageServices)(() =>   // carries the caller's ambient state: the window's scope, the test's module state
         {
             T result = default!;
             Exception? error = null;
@@ -246,7 +246,7 @@ public abstract class RepoPage : RtmComponent, IDisposable
     {
         if (!readsByKey.Add(key)) return;
         string? root = OpenSpecStoreApi.RepoRoot;
-        _ = Task.Run(() =>
+        _ = Ui.BackgroundOf(PageServices)(() =>
         {
             T result = default!;
             Exception? error = null;

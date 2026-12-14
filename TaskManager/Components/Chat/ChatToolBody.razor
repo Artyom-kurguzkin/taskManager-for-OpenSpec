@@ -1,0 +1,51 @@
+@using TaskManager.Agents
+@using System.Text.RegularExpressions
+@* A tool call's body as the chat draws it (#wi255 n991, n1008), shared by the chat's bubble and the work item's feed (#wi280 D): the command, its output folded (ChatFold), the files it names and its diffs. *@
+<pre class="tool-cmd mono">@(Tool.Title ?? Tool.Kind ?? "A tool")</pre>
+@if (Tool.Output is { Length: > 0 } output)
+{
+    <ChatFold Text="@Plain(output)" Class="tool-out mono" Label="Output" />
+}
+@if (Tool.Paths.Count > 0)
+{
+    <ul class="tool-paths">@foreach (string path in Tool.Paths) { <li class="mono">@path</li> }</ul>
+}
+@foreach (ToolDiff diff in Tool.Diffs)
+{
+    <details class="tool-diff">
+        <summary>Diff of @System.IO.Path.GetFileName(diff.Path)</summary>
+        <ChatFold Text="@DiffText(diff)" Class="mono" />
+    </details>
+}
+
+@code {
+    [Parameter, EditorRequired] public ToolPart Tool { get; set; } = default!;
+
+    /// <summary>Which tool: the agent's name for it (Bash, Edit), else its kind (execute, edit), else "tool".</summary>
+    public static string ToolName(ToolPart t) => t.Tool ?? t.Kind ?? "tool";
+
+    private static readonly Regex FenceLine = new(@"^[ ]{0,3}(?<f>`{3,}|~{3,})[\w+.#-]*[ \t]*$", RegexOptions.CultureInvariant);
+
+    /// <summary>
+    /// #wi280 fix2: the output as the terminal gave it. The adapter hands a command's output over inside markdown fences ("```console" ... "```"), which are not part of it: drawn here as a code block, they would show
+    /// as text. Only an output that begins with a fence line is unfenced (each fenced block loses its two lines); any other keeps every character.
+    /// </summary>
+    public static string Plain(string output)
+    {
+        string[] lines = output.Replace("\r\n", "\n").Split('\n');
+        int first = Array.FindIndex(lines, l => l.Trim().Length > 0);
+        if (first < 0 || !FenceLine.IsMatch(lines[first])) return output;
+        List<string> kept = [];
+        string? open = null;   // the fence that opened the block being read
+        foreach (string line in lines)
+        {
+            if (open is null && FenceLine.Match(line) is { Success: true } opens) open = opens.Groups["f"].Value;
+            else if (open is not null && line.Trim() is { Length: > 0 } t && t.All(c => c == open[0]) && t.Length >= open.Length) open = null;
+            else kept.Add(line);
+        }
+        return string.Join("\n", kept);
+    }
+
+    private static string DiffText(ToolDiff d) =>
+        string.Join("\n", (d.OldText ?? "").Split('\n').Where(_ => d.OldText is { Length: > 0 }).Select(l => "- " + l).Concat(d.NewText.Split('\n').Select(l => "+ " + l)));
+}

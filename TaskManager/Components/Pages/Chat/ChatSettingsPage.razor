@@ -15,8 +15,9 @@
 
     /// <summary>#wi257 1.2: the form's sections go to the side menu as the page's outline (ChatSettingsForm gives their headings the ids).</summary>
     protected override void OnAfterRender(bool firstRender) => Popups.SetOutline(this, Pane, Workspace.Root is null
-        ? [new(3, "Connection", "chat-set-conn"), new(3, "Chats", "chat-set-keep")]
-        : [new(3, "Connection", "chat-set-conn"), new(3, "Board tools", "chat-set-tools"), new(3, "Auto-answer", "chat-set-auto"), new(3, "Chats", "chat-set-keep")]);
+        ? [new(3, "Connection", "chat-set-conn"), new(3, "Harness (Claude Code)", "chat-set-harness"), new(3, "Sandbox", "chat-set-sandbox"), new(3, "Chats", "chat-set-keep")]
+        : [new(3, "Connection", "chat-set-conn"), new(3, "Board tools", "chat-set-tools"), new(3, "Auto-answer", "chat-set-auto"), new(3, "Worktrees", "chat-set-wt"),
+                                                  new(3, "Harness (Claude Code)", "chat-set-harness"), new(3, "Sandbox", "chat-set-sandbox"), new(3, "Chats", "chat-set-keep")]);
 
     public void Dispose() => Popups.ClearOutline(this);
 }

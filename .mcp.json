@@ -1,10 +1,5 @@
 {
   "mcpServers": {
-    "repo-tasks": {
-      "type": "http",
-      "url": "http://127.0.0.1:7431/mcp",
-      "headers": { "Authorization": "Bearer ${RTM_TOKEN}" }
-    },
     "excalidraw": {
       "type": "http",
       "url": "https://mcp.excalidraw.com/mcp"

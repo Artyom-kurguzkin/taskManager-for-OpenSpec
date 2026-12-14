@@ -1,4 +1,5 @@
 @implements IAsyncDisposable
+@using TaskManager.Helpers
 @inject IJSRuntime Js
 @* #wi255 1.17: the one keyboard mechanism of every popup list (Menu's list, the command palette, the chat's Settings tray). Its MenuItems are a roving focus: the current one has
    tabindex 0 and the window's focus (rtm.focusFirst), the others -1. It opens on the first enabled item (a "cur" one first); Up/Down (Left/Right when horizontal) and Tab/Shift+Tab
@@ -20,6 +21,10 @@
     /// <summary>An item was picked (Menu closes).</summary>
     [Parameter] public EventCallback OnPicked { get; set; }
     [Parameter] public EventCallback OnEscape { get; set; }
+    /// <summary>#wi215 1.41: every enabled item without a Letter gets a key from its text (typed letters pick it). False for a list whose typing is something else (a filter box, the command palette).</summary>
+    [Parameter] public bool AutoKeys { get; set; } = true;
+    /// <summary>The clock the typed keys' one-second memory runs on (a test passes its own).</summary>
+    [Parameter] public TimeProvider? Clock { get; set; }
     [Parameter(CaptureUnmatchedValues = true)] public Dictionary<string, object>? Attributes { get; set; }
 
     private ElementReference el;
@@ -28,12 +33,56 @@
     private MenuItem? active;
     private bool focus, opening, gentle, focusedOnce;
 
-    internal void Register(MenuItem item) => items.Add(item);
+    internal void Register(MenuItem item)
+    {
+        items.Add(item);
+        keys = null;
+    }
 
     internal void Unregister(MenuItem item)
     {
         items.Remove(item);
+        keys = null;
         if (active == item) active = null;
+    }
+
+    // ---- keys (#wi215 1.41) ----
+
+    private Dictionary<MenuItem, string?>? keys;
+    private string typed = "";
+    private ITimer? forget;
+
+    /// <summary>The key an item shows: its own Letter, else (AutoKeys) one worked out from the texts of the whole list; null for none.</summary>
+    internal string? KeyOf(MenuItem item)
+    {
+        if (keys is null)
+        {
+            List<MenuItem> all = [.. items];
+            string?[] worked = AutoKeys ? MenuKeys.Compute([.. all.Select(i => new MenuKeys.Entry(i.Text, i.Explicit?.ToLowerInvariant(), !i.IsDisabled))]) : [.. all.Select(i => i.Explicit)];
+            keys = [];
+            for (int n = 0; n < all.Count; n++) keys[all[n]] = string.IsNullOrEmpty(worked[n]) ? null : (all[n].Explicit is { Length: > 0 } own ? own : worked[n]);
+        }
+        return keys.GetValueOrDefault(item);
+    }
+
+    /// <summary>True while letters are typed and this item's key no longer fits them (drawn dimmed).</summary>
+    internal bool Rules(MenuItem item) => typed.Length > 0 && !(KeyOf(item) is { } k && k.StartsWith(typed, StringComparison.OrdinalIgnoreCase));
+
+    private void ClearTyped()
+    {
+        forget?.Dispose();
+        forget = null;
+        if (typed.Length == 0) return;
+        typed = "";
+        Refresh();
+    }
+
+    /// <summary>The typing paused for a second: what was typed picks the entry whose key it equals (one a longer key continues), else is forgotten.</summary>
+    private async Task PauseAsync()
+    {
+        MenuItem? waiting = typed.Length == 0 ? null : Enabled.FirstOrDefault(i => string.Equals(KeyOf(i), typed, StringComparison.OrdinalIgnoreCase));
+        ClearTyped();
+        if (waiting is not null) await waiting.Pick();
     }
 
     /// <summary>The enabled items in keyboard order: by Order, then as they were made (OrderBy is stable).</summary>
@@ -47,6 +96,7 @@
     internal void Focused(MenuItem item)
     {
         if (item.Disabled || item == Current) return;
+        Moved = true;
         active = item;
         Refresh();
     }
@@ -57,10 +107,14 @@
     public void FocusFirst(bool gently = false)
     {
         active = null;
+        Moved = false;
         focus = opening = true;
         gentle = gently;
         Refresh();
     }
+
+    /// <summary>The focus was moved inside the list by its own keys or by the browser's (Tab, a click on another item) since <see cref="FocusFirst"/> put it on the first: it is the owner's now.</summary>
+    public bool Moved { get; private set; }
 
     /// <summary>Gives the focus back where it was before the list took it, if it is still in the list.</summary>
     public async Task GiveFocusBack()
@@ -78,14 +132,31 @@
     {
         if (e.Key == "Escape")
         {
+            ClearTyped();
             await OnEscape.InvokeAsync();
             return;
         }
-        // a shortcut letter (MenuItem.Letter) picks its entry while this list has the key; with a modifier it is some other chord (Ctrl+N), and a disabled entry never picks
-        if (!e.CtrlKey && !e.AltKey && !e.MetaKey && Enabled.FirstOrDefault(i => i.Answers(e.Key)) is { } lettered)
+        // a key (an explicit MenuItem.Letter, or one worked out from the entry's text) picks its entry while this list has the key: the typed letters add up until they equal one
+        // key, and start over from the last one when no key starts with them; with a modifier it is some other chord (Ctrl+N), and a disabled entry never picks
+        if (!e.CtrlKey && !e.AltKey && !e.MetaKey && e.Key.Length == 1)
         {
-            await lettered.Pick();
-            return;
+            List<(MenuItem Item, string Key)> named = [.. Enabled.Select(i => (Item: i, Key: KeyOf(i)!)).Where(n => n.Key is not null)];
+            if (named.Count > 0)
+            {
+                string was = typed;
+                typed = MenuKeys.Typed(typed, e.Key[0], named.Select(n => n.Key));
+                // a key that a longer key continues (Opus 5 under Opus 5.5) waits: it is picked after the pause below unless more is typed
+                if (named.FirstOrDefault(n => string.Equals(n.Key, typed, StringComparison.OrdinalIgnoreCase)) is { Item: { } lettered } && !MenuKeys.Continues(typed, named.Select(n => n.Key)))
+                {
+                    ClearTyped();
+                    await lettered.Pick();
+                    return;
+                }
+                forget?.Dispose();
+                forget = typed.Length == 0 ? null : (Clock ?? TimeProvider.System).CreateTimer(_ => _ = InvokeAsync(PauseAsync), null, TimeSpan.FromSeconds(1), Timeout.InfiniteTimeSpan);
+                if (typed != was) Refresh();
+                if (typed.Length > 0) return;
+            }
         }
         string prev = Horizontal ? "ArrowLeft" : "ArrowUp", next = Horizontal ? "ArrowRight" : "ArrowDown";
         int step = e.Key == next || (e.Key == "Tab" && !e.ShiftKey) ? 1 : e.Key == prev || e.Key == "Tab" ? -1 : 0;
@@ -93,6 +164,7 @@
         if (step == 0 || on.Count == 0) return;
         int at = Current is { } c ? on.IndexOf(c) : -1;
         active = on[((at + step) % on.Count + on.Count) % on.Count];
+        Moved = true;
         focus = true;
         opening = gentle = false;
         Refresh();
@@ -101,7 +173,8 @@
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
         if (firstRender && FocusOnOpen) focus = opening = true;
-        foreach (MenuItem item in items.ToList()) item.Refresh();   // items drawn before a sibling registered
+        keys = null;
+        foreach (MenuItem item in items.ToList()) item.Refresh();   // items drawn before a sibling registered, or whose text or state changed (their keys depend on the whole list)
         if (!focus) return;
         focus = false;
         focusedOnce = true;
@@ -110,6 +183,7 @@
 
     public async ValueTask DisposeAsync()
     {
+        forget?.Dispose();
         if (!focusedOnce) return;
         try { await Js.InvokeVoidAsync("rtm.focusBack"); } catch (Exception e) when (e is JSException or InvalidOperationException or JSDisconnectedException or TaskCanceledException) { }
     }

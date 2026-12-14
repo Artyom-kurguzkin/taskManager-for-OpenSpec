@@ -50,8 +50,7 @@
         Workspace.Changed += OnBoardChanged;   // another project became the active one: an empty chat follows it; the caches landed: a stored chat's decisions are looked up again
         if (Launcher is { } launcher)
         {
-            launcher.StatusChanged += OnReady;   // the sandbox became ready
-            if (ChatRoot is { } root) launcher.Recheck(root);   // the panel opened: is the sandbox still running?
+            launcher.StatusChanged += OnReady;   // the chat's sandbox became ready
         }
         OpenAhead();
     }
@@ -71,15 +70,20 @@
     public static string? RootOf(ChatSession chat, Workspace workspace) => chat.Turns.Count > 0 ? chat.Project ?? workspace.ViewRoot : workspace.ViewRoot;
 
     /// <summary>
-    /// The agent's session is opened ahead of the first prompt, as soon as an empty chat's project has its launcher ready (its sandbox ready, or unsandboxed), so model and mode can
-    /// be picked before anything is sent. Only for an empty chat (a chat with turns keeps its own session; after its agent died the next prompt starts one); ChatSession.CanOpen keeps it to one session. An empty chat whose session was opened for another project gives that session up and opens the chosen project's.
+    /// The chat's own sandbox is built as its input opens (#wi280: <c>Recheck</c> starts it, at most once a minute); the agent's session is opened ahead of the first prompt as soon as it is ready (or unsandboxed), so model and mode can
+    /// be picked before anything is sent and the send finds nothing left to start. Only for an empty chat (a chat with turns keeps its own session; after its agent died the next prompt starts one); ChatSession.CanOpen keeps it to one session. An empty chat whose session was opened for another project gives that session up and opens the chosen project's.
     /// </summary>
     private void OpenAhead()
     {
         if (Chat.Turns.Count > 0 || Workspace.ViewRoot is not { } root) return;
         if (!Chat.BelongsTo(root)) { _ = Chat.NewChatAsync(); return; }   // nothing was sent: the unused session goes, and its Changed brings us back here for the chosen project
         if (!Chat.CanOpen(root)) return;
-        if (Launcher is { } launcher && !Chat.Settings().Unsandboxed && launcher.StatusOf(root)?.Phase != TaskManager.Agents.Sandbox.SandboxPhase.Ready) return;
+        if (Launcher is { } launcher && !Chat.Settings().Unsandboxed)
+        {
+            string key = Chat.SandboxKeyFor(root);   // the project's spare, or the item's own sandbox
+            _ = launcher.Recheck(root, key, Chat.SandboxItem(root));
+            if (launcher.StatusOf(root, key)?.Phase != TaskManager.Agents.Sandbox.SandboxPhase.Ready) return;
+        }
         _ = Chat.OpenAsync(root);
     }
 
@@ -91,14 +95,14 @@
         if (ChatRoot is { } root) await Chat.SendAsync(turn.Prompt, root);
     }
 
-    /// <summary>Log in on a turn the agent refused for login: the visible terminal of this project's sandbox (the same as Settings' Log in; the app never sees the credential).</summary>
+    /// <summary>Log in on a turn the agent refused for login: the visible terminal of this chat's sandbox (the same as Settings' Log in; the app never sees the credential).</summary>
     private async Task LogIn(ChatSession.Turn turn)
     {
         if ((turn.Repo ?? ChatRoot) is not { } root) return;   // the project the turn was sent for (the open one may have changed since)
         TaskManager.Agents.Sandbox.LoginTerminal open = Services.GetService(typeof(TaskManager.Agents.Sandbox.LoginTerminal)) as TaskManager.Agents.Sandbox.LoginTerminal ?? TaskManager.Agents.Sandbox.SandboxLauncher.OpenLoginTerminal;
         string? why = Services.GetService(typeof(TaskManager.Agents.IAgentLauncher)) is TaskManager.Agents.Sandbox.SandboxLauncher launcher   // the sandbox is made first when there is none
-            ? await launcher.LogInAsync(root, open, null, CancellationToken.None)
-            : TaskManager.Agents.Sandbox.SandboxLauncher.Open(open, root);
+            ? await launcher.LogInAsync(root, Chat.SandboxKey, Chat.SandboxItem(root), open, null, CancellationToken.None)
+            : TaskManager.Agents.Sandbox.SandboxLauncher.Open(open, root, Chat.SandboxKey);
         if (why is not null) Popups.Toast(why, ToastKind.Warning);
     }
 

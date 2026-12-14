@@ -32,10 +32,11 @@ public sealed class SendingAndKeepingAnswersTests : IDisposable
         try { Directory.Delete(temp, recursive: true); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
     }
 
-    private BunitContext NewContext(ChatSession chat, BoardBridge? bridge = null)
+    private BunitContext NewContext(ChatSession chat, BoardBridge? bridge = null, TimeProvider? clock = null)
     {
         BunitContext ctx = new();
         ctx.JSInterop.Mode = JSRuntimeMode.Loose;
+        if (clock is not null) ctx.Services.AddSingleton<TimeProvider>(clock);   // the tray's close delay runs on it
         ctx.Services.AddSingleton(new UiService { ToastLifetime = Timeout.InfiniteTimeSpan });
         ctx.Services.AddRadzenComponents();
         ctx.Services.AddSingleton(new SettingsStore(AppSettings));
@@ -268,6 +269,39 @@ public sealed class SendingAndKeepingAnswersTests : IDisposable
         }
     }
 
+    [Fact(DisplayName = "The model list's keys come from the models' names: picking another model, which marks it current, changes no entry's key")]
+    public async Task ModelKeysDoNotFollowTheCurrentChoice()
+    {
+        await using FakeAcpAgent agent = new("reply");
+        await using ChatSession chat = new(agent) { SettingsPath = ChatSettingsFile };
+        await using BunitContext ctx = NewContext(chat);
+        IRenderedComponent<ChatBottomBar> bar = ctx.Render<ChatBottomBar>(p => p.Add(c => c.Root, repo.Path));
+        await chat.OpenAsync(repo.Path).WaitAsync(Wait);
+        async Task Options(string current)
+        {
+            JsonObject option = JsonNode.Parse(LaterModelOption)!.AsObject();
+            option["currentValue"] = current;
+            await agent.SendUpdateAsync(new JsonObject { ["sessionUpdate"] = "config_option_update", ["configOptions"] = new JsonArray(option) });
+        }
+        async Task<Dictionary<string, string?>> Keys()
+        {
+            await bar.InvokeAsync(() => bar.Find("button.chat-model").Click());
+            Dictionary<string, string?> keys = MenuItems(bar, "Model").ToDictionary(i => i.QuerySelector(".choice-name")!.TextContent.Trim(), i => i.GetAttribute("data-key"));
+            await bar.InvokeAsync(() => bar.Find(".menu-backdrop").Click());
+            return keys;
+        }
+
+        await Options("default");
+        bar.WaitForAssertion(() => Assert.Equal("Sonnet 5.5 (default)", bar.Find("button.chat-model").TextContent.Trim()), Wait);
+        Dictionary<string, string?> before = await Keys();
+        Assert.All(before, k => Assert.False(string.IsNullOrEmpty(k.Value), $"{k.Key} has no key"));
+
+        // seen in the running app (14 Dec): with Opus 5 current, its " (current)" was read as a word, and "o" picked Opus 5.5
+        await Options("claude-opus-5");
+        bar.WaitForAssertion(() => Assert.Equal("Opus 5", bar.Find("button.chat-model").TextContent.Trim()), Wait);
+        Assert.Equal(before, await Keys());
+    }
+
     [Fact(DisplayName = "The bar has no separator text to dangle at a wrapped line, and a menu backdrop stands only while its menu is shown")]
     public async Task BarHasNoSeparatorTextAndNoStrayBackdrop()
     {
@@ -280,7 +314,7 @@ public sealed class SendingAndKeepingAnswersTests : IDisposable
         void Wrapped()
         {
             IElement[] items = [.. bar.Find(".chat-bar").Children];
-            Assert.Equal(3, items.Length);   // #wi255: attachments | model | mode; Settings is the label under them
+            Assert.Equal(4, items.Length);   // #wi255: attachments | model | mode, and #wi280 K: worktree; Settings is the label under them
             Assert.All(items.Skip(1), e => Assert.False(e.ClassList.Contains("chat-bar-btn"), e.OuterHtml));
         }
         Wrapped();
@@ -356,13 +390,14 @@ public sealed class SendingAndKeepingAnswersTests : IDisposable
     {
         await using FakeAcpAgent agent = new("reply");
         await using ChatSession chat = new(agent) { SettingsPath = ChatSettingsFile };
-        await using BunitContext ctx = NewContext(chat);
+        FakeClock clock = new();   // the tray's close delay passes when the test says
+        await using BunitContext ctx = NewContext(chat, clock: clock);
         int attached = 0;
         IRenderedComponent<ChatBottomBar> bar = ctx.Render<ChatBottomBar>(p => p.Add(c => c.Root, repo.Path).Add(c => c.OnAttach, () => attached++));
         await chat.SendAsync("hello", repo.Path).WaitAsync(Wait);
         bar.WaitForAssertion(() => Assert.False(bar.Find("button.chat-model").HasAttribute("disabled")), Wait);
 
-        string Focused() => bar.FindAll(".chat-bar [tabindex='0']").Single().ClassList.First(c => c is "chat-attach" or "chat-model" or "chat-mode");
+        string Focused() => bar.FindAll(".chat-bar [tabindex='0']").Single().ClassList.First(c => c is "chat-attach" or "chat-model" or "chat-mode" or "chat-worktree");
         async Task Key(string key, bool shift = false) =>
             await bar.InvokeAsync(() => bar.Find(".chat-bar [tabindex='0']").KeyDown(new Microsoft.AspNetCore.Components.Web.KeyboardEventArgs { Key = key, ShiftKey = shift }));
 
@@ -376,7 +411,7 @@ public sealed class SendingAndKeepingAnswersTests : IDisposable
         await Key("ArrowRight");
         Assert.Equal("chat-mode", Focused());
         await Key("ArrowRight");
-        Assert.Equal("chat-attach", Focused());   // wraps
+        Assert.Equal("chat-attach", Focused());   // wraps: the worktree switch is disabled once a prompt was sent (#wi280), and the keyboard passes it by
         await Key("ArrowDown");
         Assert.Equal("chat-attach", Focused());   // a row: Up/Down do not move
         await Key("Tab", shift: true);
@@ -387,14 +422,45 @@ public sealed class SendingAndKeepingAnswersTests : IDisposable
         Assert.Equal(1, attached);
 
         // leaving by a pixel and coming back keeps it; leaving for good closes it after the delay
-        _ = bar.InvokeAsync(() => bar.Find(".chat-bar-dock").TriggerEventAsync("onmouseleave", new Microsoft.AspNetCore.Components.Web.MouseEventArgs()));
+        Task left = bar.InvokeAsync(() => bar.Find(".chat-bar-dock").TriggerEventAsync("onmouseleave", new Microsoft.AspNetCore.Components.Web.MouseEventArgs()));   // the close waits for its delay
         Assert.Contains("open", bar.Find(".chat-bar-dock").ClassList);
         await bar.InvokeAsync(() => bar.Find(".chat-bar-dock").TriggerEventAsync("onmouseenter", new Microsoft.AspNetCore.Components.Web.MouseEventArgs()));
-        await Task.Delay(500);
+        await left;   // the pointer came back: that close is given up
+        clock.Advance(ChatBottomBar.CloseDelay * 2);   // well past the delay it would have run on
         Assert.Contains("open", bar.Find(".chat-bar-dock").ClassList);
-        _ = bar.InvokeAsync(() => bar.Find(".chat-bar-dock").TriggerEventAsync("onmouseleave", new Microsoft.AspNetCore.Components.Web.MouseEventArgs()));
+        left = bar.InvokeAsync(() => bar.Find(".chat-bar-dock").TriggerEventAsync("onmouseleave", new Microsoft.AspNetCore.Components.Web.MouseEventArgs()));
+        Assert.Contains("open", bar.Find(".chat-bar-dock").ClassList);   // not before the delay
+        clock.Advance(ChatBottomBar.CloseDelay);
+        await left;
         bar.WaitForAssertion(() => Assert.DoesNotContain("open", bar.Find(".chat-bar-dock").ClassList), Wait);
         Assert.Matches(@"\.chat-bar-dock\.open::before\s*\{[^}]*inset:", ChatCss());   // the generous pointer area
+    }
+
+    [Fact(DisplayName = "The Settings tray's buttons can be reached by Tab, and the focus the keyboard put in the tray is not taken back when the pointer leaves it")]
+    public async Task TheTrayIsForTheKeyboardToo()
+    {
+        Assert.DoesNotMatch(@"\.chat-bar-tray\s*\{[^}]*visibility:\s*hidden", ChatCss());   // hidden buttons cannot take the focus: Tab would pass them by
+        foreach (bool keyboard in new[] { false, true })
+        {
+            await using FakeAcpAgent agent = new("reply");
+            await using ChatSession chat = new(agent) { SettingsPath = ChatSettingsFile };
+            FakeClock clock = new();
+            await using BunitContext ctx = NewContext(chat, clock: clock);
+            IRenderedComponent<ChatBottomBar> bar = ctx.Render<ChatBottomBar>(p => p.Add(c => c.Root, repo.Path));
+            await chat.SendAsync("hello", repo.Path).WaitAsync(Wait);
+            bar.WaitForAssertion(() => Assert.False(bar.Find("button.chat-model").HasAttribute("disabled")), Wait);
+            await bar.InvokeAsync(() => bar.Find(".chat-bar-dock").TriggerEventAsync("onmouseenter", new Microsoft.AspNetCore.Components.Web.MouseEventArgs()));   // the pointer opens it and the first option gets the focus, gently
+            if (keyboard)
+                await bar.InvokeAsync(() => bar.Find(".chat-bar [tabindex='0']").KeyDown(new Microsoft.AspNetCore.Components.Web.KeyboardEventArgs { Key = "ArrowRight" }));   // from here the focus is the keyboard's
+
+            Task left = bar.InvokeAsync(() => bar.Find(".chat-bar-dock").TriggerEventAsync("onmouseleave", new Microsoft.AspNetCore.Components.Web.MouseEventArgs()));
+            clock.Advance(ChatBottomBar.CloseDelay);
+            await left;   // the close has run to its end
+            bar.WaitForAssertion(() => Assert.DoesNotContain("open", bar.Find(".chat-bar-dock").ClassList), Wait);
+
+            int back = ctx.JSInterop.Invocations.Count(i => i.Identifier == "rtm.focusBack");
+            Assert.Equal(keyboard ? 0 : 1, back);   // the pointer's own gentle focus goes back to where it came from; the keyboard's stays where the keyboard put it
+        }
     }
 
     [Fact(DisplayName = "The Settings tray keeps the drawn order attachments, model, mode for Left/Right when the model option goes and comes back after the mode")]
@@ -414,10 +480,10 @@ public sealed class SendingAndKeepingAnswersTests : IDisposable
         await agent.SendUpdateAsync(new JsonObject { ["sessionUpdate"] = "config_option_update", ["configOptions"] = all });
         bar.WaitForAssertion(() => Assert.False(bar.Find("button.chat-model").HasAttribute("disabled")), Wait);
 
-        string Focused() => bar.FindAll(".chat-bar [tabindex='0']").Single().ClassList.First(c => c is "chat-attach" or "chat-model" or "chat-mode");
+        string Focused() => bar.FindAll(".chat-bar [tabindex='0']").Single().ClassList.First(c => c is "chat-attach" or "chat-model" or "chat-mode" or "chat-worktree");
         await bar.InvokeAsync(() => bar.Find(".chat-bar-dock").TriggerEventAsync("onmouseenter", new Microsoft.AspNetCore.Components.Web.MouseEventArgs()));
         Assert.Equal("chat-attach", Focused());
-        foreach (string next in new[] { "chat-model", "chat-mode", "chat-attach" })
+        foreach (string next in new[] { "chat-model", "chat-mode", "chat-attach" })   // the worktree switch is disabled once a prompt was sent (#wi280): passed by
         {
             await bar.InvokeAsync(() => bar.Find(".chat-bar [tabindex='0']").KeyDown(new Microsoft.AspNetCore.Components.Web.KeyboardEventArgs { Key = "ArrowRight" }));
             Assert.Equal(next, Focused());
@@ -431,16 +497,7 @@ public sealed class SendingAndKeepingAnswersTests : IDisposable
         return File.ReadAllText(Path.Combine(dir!, "TaskManager", "wwwroot", "css", "chat.css"));
     }
 
-    private static async Task<JsonObject> Received(FakeAcpAgent agent, string method)
-    {
-        DateTime until = DateTime.UtcNow + Wait;
-        while (DateTime.UtcNow < until)
-        {
-            if (agent.Received.LastOrDefault(m => (string?)m["method"] == method) is { } m) return m;
-            await Task.Delay(20);
-        }
-        throw new TimeoutException($"The agent never got {method}.");
-    }
+    private static Task<JsonObject> Received(FakeAcpAgent agent, string method) => agent.ReceivedAsync(method);
 
     /// <summary>A PNG's first bytes: enough to be a picture by name and type.</summary>
     private static readonly byte[] Png = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52];
@@ -504,10 +561,10 @@ public sealed class SendingAndKeepingAnswersTests : IDisposable
 
         await column.InvokeAsync(() => column.Find(".bubble.reply").DoubleClick());
         Assert.Equal(["Turn into note", "Turn into decision", "New chat from this", "Copy"], column.FindAll("[role=menu] [role=menuitem]").Select(i => i.TextContent.Trim()));
-        await column.InvokeAsync(() => column.FindAll("[role=menu] [role=menuitem]")[0].Click());
+        await column.InvokeAsync(() => column.FindAll("[role=menu] [role=menuitem]")[0].ClickAsync(new Microsoft.AspNetCore.Components.Web.MouseEventArgs()));   // the handler ends with its toast: the note is written by the project's writer, on the pool (#wi254 C3), and the click waits for it
 
         string reply = string.Concat(FakeAcpAgent.ReplyChunks("summarise it"));
-        await Until(() => ui.Toasts.Any(t => t.ActionLabel == "Undo"));   // written by the project's writer, on the pool (#wi254 C3)
+        Assert.Contains(ui.Toasts, t => t.ActionLabel == "Undo");
         Note note;
         using (OpenSpecStoreApi.InRepo(repo.Path)) note = Assert.Single(NotesApi.GetAll(), n => n.WorkItemId == item);
         Assert.Contains(reply.Trim(), note.Body);
@@ -525,7 +582,8 @@ public sealed class SendingAndKeepingAnswersTests : IDisposable
 
         // Undo takes it back
         await column.InvokeAsync(() => ui.Toasts.Single(t => t.ActionLabel == "Undo").OnAction!());
-        await Until(() => { using (OpenSpecStoreApi.InRepo(repo.Path)) return NotesApi.Get(note.Id) is null; });
+        await BoardWriter.Idle();   // the undo is a command of the project's writer: its queue is empty once it ran
+        using (OpenSpecStoreApi.InRepo(repo.Path)) Assert.Null(NotesApi.Get(note.Id));
         await BoardWriter.For(repo.Path).Do("after the undo", () => (true, "")).WaitAsync(Wait);   // the writer runs in order: the undo's whole command (the bubble's link too) is done
         column.Render(p => p.Add(c => c.Turns, chat.Turns));
         Assert.Empty(column.FindAll(".bubble-note"));
@@ -533,20 +591,9 @@ public sealed class SendingAndKeepingAnswersTests : IDisposable
         // with no item in the active pane, the examined item takes it; as a decision
         ui.Panes.Navigate(ui.Panes.Active, "board");
         await column.InvokeAsync(() => column.Find(".bubble.reply").DoubleClick());
-        await column.InvokeAsync(() => column.FindAll("[role=menu] [role=menuitem]")[1].Click());
-        await Until(() => { using (OpenSpecStoreApi.InRepo(repo.Path)) return NotesApi.GetAll().Any(n => n.WorkItemId == examined); });
+        await column.InvokeAsync(() => column.FindAll("[role=menu] [role=menuitem]")[1].ClickAsync(new Microsoft.AspNetCore.Components.Web.MouseEventArgs()));   // the handler ends once the writer wrote the note
+        using (OpenSpecStoreApi.InRepo(repo.Path)) Assert.Contains(NotesApi.GetAll(), n => n.WorkItemId == examined);
         using (OpenSpecStoreApi.InRepo(repo.Path)) Assert.True(Assert.Single(NotesApi.GetAll(), n => n.WorkItemId == examined).IsDecision);
-    }
-
-    /// <summary>Waits until <paramref name="done"/> holds, at most <see cref="Wait"/>: a board writer's command lands on the pool, with no render to wait for.</summary>
-    private static async Task Until(Func<bool> done)
-    {
-        System.Diagnostics.Stopwatch waited = System.Diagnostics.Stopwatch.StartNew();
-        while (!done())
-        {
-            Assert.True(waited.Elapsed < Wait, "it did not happen within the wait");
-            await Task.Delay(20);
-        }
     }
 
     [Fact(DisplayName = "Turn into note does not wait on the window's thread for the item folder's write lock another process holds; the note is written once it is free")]
@@ -569,12 +616,13 @@ public sealed class SendingAndKeepingAnswersTests : IDisposable
         FileStream held = new(lockFile, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);   // another process writes in the item's folder
 
         Task<Task> dispatched = Task.Factory.StartNew(() => column.InvokeAsync(() => turn.Click()), CancellationToken.None, TaskCreationOptions.None, TaskScheduler.Default);
-        bool returned = dispatched.Wait(TimeSpan.FromSeconds(3));
+        bool returned = await Task.WhenAny(dispatched, Task.Delay(TimeSpan.FromSeconds(3))) == dispatched;
         held.Dispose();
         await (await dispatched).WaitAsync(Wait);
 
         Assert.True(returned, "Turn into note waited for the folder's write lock on the window's thread");
-        await Until(() => { using (OpenSpecStoreApi.InRepo(repo.Path)) return NotesApi.GetAll().Any(n => n.WorkItemId == item); });
+        await BoardWriter.Idle();   // the click's command waited behind the lock: its queue is empty once the note is written
+        using (OpenSpecStoreApi.InRepo(repo.Path)) Assert.Contains(NotesApi.GetAll(), n => n.WorkItemId == item);
     }
 
     // Workspace.Me (who "Turn into note" stamps as the owner) is git's user.name in the open repository, else the system user: it must not depend on what another test opened.
@@ -589,19 +637,24 @@ public sealed class SendingAndKeepingAnswersTests : IDisposable
         GitHistory.GitHistoryApi.Configure(repo.Path);   // what Workspace.Open does; the next row, and every other class, must not see it
     }
 
-    [Fact(DisplayName = "Settings puts the sandbox name in the value column with its full name as the title")]
+    [Fact(DisplayName = "Settings puts the chat's own sandbox name in the value column with its full name as the title, and before the chat has one says each chat has its own")]
     public async Task SandboxNameInTheValueColumn()
     {
         await using FakeAcpAgent agent = new("reply");
         await using ChatSession chat = new(agent) { SettingsPath = ChatSettingsFile };
         await using BunitContext ctx = NewContext(chat);
 
+        IRenderedComponent<ChatSettingsForm> before = ctx.Render<ChatSettingsForm>(p => p.Add(c => c.Root, repo.Path));
+        IElement none = before.FindAll(".chat-set-row").Single(r => r.QuerySelector("span")!.TextContent.Trim() == "Sandbox").Children[1];
+        Assert.Equal("Each chat has a sandbox of its own, made when its input opens.", none.TextContent);
+
+        await chat.SendAsync("hello", repo.Path).WaitAsync(Wait);
         IRenderedComponent<ChatSettingsForm> settings = ctx.Render<ChatSettingsForm>(p => p.Add(c => c.Root, repo.Path));
 
         IElement row = settings.FindAll(".chat-set-row").Single(r => r.QuerySelector("span")!.TextContent.Trim() == "Sandbox");
         IElement name = row.Children[1];   // the second cell, as the agent command's input is
         Assert.Contains("chat-set-name", name.ClassList);
-        Assert.Equal(TaskManager.Agents.Sandbox.SandboxLauncher.SandboxName(repo.Path), name.GetAttribute("data-hint"));   // cut with an ellipsis on screen, whole in the tooltip
+        Assert.Equal(TaskManager.Agents.Sandbox.SandboxLauncher.SandboxName(repo.Path, chat.SandboxKey), name.GetAttribute("data-hint"));   // cut with an ellipsis on screen, whole in the tooltip
         Assert.Equal(name.GetAttribute("data-hint"), name.TextContent);
         Assert.Equal("Run agents without a sandbox", settings.Find(".chat-set-unsandboxed").ParentElement!.TextContent.Trim());   // short enough to stay one line
     }

@@ -20,6 +20,7 @@ public sealed class RedrawingOnlyForTheOwnProjectTests : IDisposable
     private static readonly TimeSpan Wait = TimeSpan.FromSeconds(20);
     private readonly DemoRepo mine = new(), other = new();
     private readonly string temp = Directory.CreateTempSubdirectory("rtm-own-").FullName;
+    private readonly FakeClock clock = new();   // the workspace's quiet time and the pages' coalescing window pass when the test says
 
     public void Dispose()
     {
@@ -35,6 +36,7 @@ public sealed class RedrawingOnlyForTheOwnProjectTests : IDisposable
     {
         BunitContext ctx = new();
         ctx.JSInterop.Mode = JSRuntimeMode.Loose;
+        ctx.Services.AddSingleton<TimeProvider>(clock);
         ctx.Services.AddSingleton<UiService>();
         ctx.Services.AddRadzenComponents();
         ctx.Services.AddSingleton(new SettingsStore(Path.Combine(temp, "settings.json")));
@@ -54,13 +56,16 @@ public sealed class RedrawingOnlyForTheOwnProjectTests : IDisposable
     }
 
     /// <summary>
-    /// For longer than the workspace's quiet time (300 ms) and the pages' coalescing window: the workspace tells its pages nothing, and the panel draws no more than the chat itself asked
-    /// (its session opened ahead is the chat's news, not the board's).
+    /// After <paramref name="news"/> (if any), the writers have run what it queued and the clock has passed the workspace's quiet time (300 ms) and the pages' coalescing window: the workspace tells its pages
+    /// nothing, and the panel draws no more than the chat itself asked (its session opened ahead is the chat's news, not the board's).
     /// </summary>
-    private async Task StaysQuiet(string why)
+    private async Task StaysQuiet(string why, Func<Task>? news = null)
     {
         int drawn = RenderCounts.Of<ChatPanel>(), toldBefore = Volatile.Read(ref told), chatBefore = Volatile.Read(ref chatChanged);
-        await Task.Delay(800);
+        if (news is not null) await news();
+        await Quiet.WritersAsync();
+        clock.Advance(TimeSpan.FromSeconds(5));   // what a quiet time or a window held back is told now
+        await Quiet.WritersAsync();
         Assert.True(Volatile.Read(ref told) == toldBefore, $"{why}: the workspace told its pages {Volatile.Read(ref told) - toldBefore} time(s) " + string.Join(" ===== ", stacks.Skip(toldBefore).Select(t => string.Join(" | ", t.Split('\n').Where(l => l.Contains("TaskManager.") && !l.Contains("Tests.")).Select(l => l.Trim().Split(" in ")[0])))) + " HISTORY " + string.Join(", ", BoardWriter.For(mine.Path).History.Select(h => $"{h.Name}:{h.Seq}:{h.Wrote}")));
         int more = RenderCounts.Of<ChatPanel>() - drawn, asked = Volatile.Read(ref chatChanged) - chatBefore;
         Assert.True(more <= asked, $"{why}: the panel drew {more} more time(s), the chat asked for {asked}");
@@ -85,17 +90,20 @@ public sealed class RedrawingOnlyForTheOwnProjectTests : IDisposable
         await using ChatSession chat = new(agent);
         await using (BunitContext ctx = await Panel(chat))
         {
-            Task quiet = StaysQuiet("news of a repository this workspace has not open");
-            Assert.True((await BoardWriter.For(other.Path).Do("Write elsewhere", () => WorkItemsApi.Create("Written in the other repository") is var r ? (r.Success, r.Message) : default)).Success);
-            using (OpenSpecStoreApi.InRepo(other.Path)) Caches.RaiseLanded();   // a cache of the other repository brought something new
-            await quiet;
+            await StaysQuiet("news of a repository this workspace has not open", async () =>
+            {
+                Assert.True((await BoardWriter.For(other.Path).Do("Write elsewhere", () => WorkItemsApi.Create("Written in the other repository") is var r ? (r.Success, r.Message) : default)).Success);
+                using (OpenSpecStoreApi.InRepo(other.Path)) Caches.RaiseLanded();   // a cache of the other repository brought something new
+            });
 
             // the control: the same news of the open project draws the panel again
             int drawn = RenderCounts.Of<ChatPanel>(), toldBefore = Volatile.Read(ref told);
             Assert.True((await BoardWriter.For(mine.Path).Do("Write here", () => WorkItemsApi.Create("Written in the open project") is var r ? (r.Success, r.Message) : default)).Success);
-            DateTime until = DateTime.UtcNow + Wait;
-            while ((Volatile.Read(ref told) == toldBefore || RenderCounts.Of<ChatPanel>() == drawn) && DateTime.UtcNow < until) await Task.Delay(20);
-            Assert.True(Volatile.Read(ref told) > toldBefore && RenderCounts.Of<ChatPanel>() > drawn, "a write in the open project must tell the workspace's pages and draw the panel again");
+            await Quiet.WritersAsync();
+            clock.Advance(TimeSpan.FromSeconds(5));   // the quiet time after the write passes: the pages are told
+            await Quiet.WritersAsync();
+            await ctx.Renderer.Dispatcher.InvokeAsync(() => { });   // the draw the news queued on the renderer has run
+            Assert.True(Volatile.Read(ref told) > toldBefore && RenderCounts.Of<ChatPanel>() > drawn, $"a write in the open project must tell the workspace's pages and draw the panel again (told {Volatile.Read(ref told) - toldBefore} time(s), drew {RenderCounts.Of<ChatPanel>() - drawn} more)");
         }
     }
 }

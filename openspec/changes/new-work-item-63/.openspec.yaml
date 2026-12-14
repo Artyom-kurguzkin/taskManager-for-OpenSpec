@@ -3,12 +3,12 @@ created: 2026-12-04
 x-rtm:
   id: 256
   title: Calendar UI fixes
-  status: In Progress
+  status: Blocked
   contributors: [Artyom-kurguzkin]
   features: [organise-work-items]
   started: 2026-12-08
-  moved: 2026-12-08
-  commits: [23f75bb]
-  tests: [{suite: AdjustingTheCalendarTests, test: "The calendar's items column is 340px until it is dragged, and a width is kept between 200px and 900px"}, {suite: AdjustingTheCalendarTests, test: 'The items column has a splitter on its right edge when it is open, none while it is folded, and a saved width is drawn'}, {suite: AdjustingTheCalendarTests, test: A dragged width of the items column is saved with the view options and the calendar opens at it again}, {suite: AdjustingTheCalendarTests, test: "Dragging the items column's splitter widens it live, stays between the limits, and hands the width over on release"}, {suite: AdjustingTheCalendarTests, test: 'A title the column is too narrow for ends in an ellipsis, and the title takes all the width the column gains'}, {suite: AdjustingTheCalendarTests, test: A click on the items column's splitter does not let go of the selected item}, {suite: AdjustingTheCalendarTests, test: 'With a calendar row selected, Arrow Down moves the item one place down in its group and Arrow Up brings it back, as in the list'}, {suite: AdjustingTheCalendarTests, test: "In the calendar the arrow keys move an item by the list's code, and Left and Right are left to the timeline"}]
-  agentBy: Claude dec8
-  agentAt: 2026-12-08T14:33:30
+  moved: 2026-12-14
+  commits: [23f75bb, a469319]
+  tests: [{suite: AdjustingTheCalendarTests, test: "The calendar's items column is 340px until it is dragged, and a width is kept between 200px and 900px"}, {suite: AdjustingTheCalendarTests, test: 'The items column has a splitter on its right edge when it is open, none while it is folded, and a saved width is drawn'}, {suite: AdjustingTheCalendarTests, test: A dragged width of the items column is saved with the view options and the calendar opens at it again}, {suite: AdjustingTheCalendarTests, test: "Dragging the items column's splitter widens it live, stays between the limits, and hands the width over on release"}, {suite: AdjustingTheCalendarTests, test: 'A title the column is too narrow for ends in an ellipsis, and the title takes all the width the column gains'}, {suite: AdjustingTheCalendarTests, test: A click on the items column's splitter does not let go of the selected item}, {suite: AdjustingTheCalendarTests, test: 'With a calendar row selected, Arrow Down moves the item one place down in its group and Arrow Up brings it back, as in the list'}, {suite: AdjustingTheCalendarTests, test: "In the calendar the arrow keys move an item by the list's code, and Left and Right are left to the timeline"}, {suite: AdjustingTheCalendarTests, test: 'In the calendar an item at the bottom of its group moves into the next group with Arrow Down, and the top one into the previous with Arrow Up, as in the list'}, {suite: AdjustingTheCalendarTests, test: "In the calendar with rows an item at the edge of its sub-group moves into the neighbouring sub-group, and past the row's last into the next row, as in the list"}, {suite: AdjustingTheCalendarTests, test: In the calendar Arrow Up and Down inside a group reorder the item whichever group it is in}]
+  agentBy: Claude integrator
+  agentAt: 2026-12-14T17:48:54

@@ -1,0 +1,71 @@
+@using TaskManager.Agents
+@using TaskManager.Agents.Sandbox
+@inject ChatSessions Sessions
+@inject IServiceProvider Services
+@inject ChatStore Store
+@implements IDisposable
+@* #wi280 E, Add entry, Ask: where a new note opens in a work item's feed, the chat's input (ChatInput, resizable by its drag line) with its bottom bar (ChatBottomBar: attachments, model, mode, worktree, Settings), drawn for
+   the item's one feed-chat (ChatSessions.ForFeed). Sending starts or continues that chat; the rows come back through the feed's chat rows (the reply, a command, a permission waiting with its Allow and Reject).
+   Esc closes it (with nothing typed too: a blur does, a text typed and not sent stays in the chat for the next time).
+   #wi280 H: with a thread (Chat) the input is bound to that thread's own session (ChatSessions.ForThread), whose chat hint says "up to <the anchor's time>"; Prefill is the text it opens with (Edit and ask again). A session
+   that has not been used since the app started adopts, lazily (no agent until the first send), the chat it continues: the item's newest feed-chat, or the thread's chat, so Ask goes on in the same chat file. *@
+@if (Session is not null)
+{
+    <div class="wk-askbox" data-kind="ask-input" data-thread="@Chat">
+        <span class="wk-tag">Ask</span>
+        @if (Chat is not null) { <span class="muted wk-askbox-in">in the thread</span> }
+        <CascadingValue Value="Session" IsFixed="true">
+            <ChatInput Root="@Root" InFeed="true" OnClose="OnClose" />
+        </CascadingValue>
+    </div>
+}
+
+@code {
+    /// <summary>The work item whose feed the question is asked in.</summary>
+    [Parameter, EditorRequired] public int Item { get; set; }
+    /// <summary>The project's folder: the chat's project, its cwd.</summary>
+    [Parameter] public string? Root { get; set; }
+    /// <summary>The input closed itself (Esc, or a blur with nothing typed).</summary>
+    [Parameter] public EventCallback OnClose { get; set; }
+
+    /// <summary>#wi280 H: the thread (its chat's id) the question is asked in; null: the item's feed-chat.</summary>
+    [Parameter] public string? Chat { get; set; }
+    /// <summary>#wi280 H: the text the input opens with (Edit and ask again), never sent by itself.</summary>
+    [Parameter] public string? Prefill { get; set; }
+
+    private ChatSession? Session;
+
+    protected override async Task OnInitializedAsync()
+    {
+        ChatSession session = Chat is null ? Sessions.ForFeed(Item) : Sessions.ForThread(Item, Chat);   // names the item (ChatSession.Feed) before the first send: the hint and the chat file's head say it
+        if (Root is { } root) await ChatSessions.ContinueAsync(session, Store, root, Item, Chat);   // after a restart Ask goes on in the chat the item already has
+        if (Prefill is { Length: > 0 } text) session.Seed(text);   // taken by the input as it starts
+        Session = session;
+        if (Services.GetService(typeof(IAgentLauncher)) is SandboxLauncher launcher) launcher.StatusChanged += OnReady;
+        OpenAhead();
+    }
+
+    private void OnReady() => _ = InvokeAsync(OpenAhead);
+
+    public void Dispose()
+    {
+        if (Services.GetService(typeof(IAgentLauncher)) is SandboxLauncher launcher) launcher.StatusChanged -= OnReady;
+        if (Root is { } root && Session is { } session) _ = session.DiscardUnusedAsync(root);   // #wi280: the box closed with nothing sent: no sandbox is left for it
+    }
+
+    /// <summary>
+    /// #wi280: the chat's own sandbox is built as the input opens (also with the worktree switch on: the item's worktree is made then), in the background; as the chat pane does, the agent's session is opened as soon as it is ready, so the bar
+    /// lists the model and the mode before anything is sent and the send has nothing left to start.
+    /// </summary>
+    private void OpenAhead()
+    {
+        if (Root is not { } root || Session is not { } session || session.Turns.Count > 0 || !session.BelongsTo(root) || !session.CanOpen(root)) return;
+        if (Services.GetService(typeof(IAgentLauncher)) is SandboxLauncher launcher && !session.Settings().Unsandboxed)
+        {
+            string key = session.SandboxKeyFor(root);   // the project's spare, or the item's own sandbox
+            _ = launcher.Recheck(root, key, session.SandboxItem(root));
+            if (launcher.StatusOf(root, key)?.Phase != SandboxPhase.Ready) return;
+        }
+        _ = session.OpenAsync(root);
+    }
+}

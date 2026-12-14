@@ -110,7 +110,7 @@ public sealed class OpeningAnItemInAPaneOrWindowTests : IDisposable
             await page.InvokeAsync(() => page.Find("[role=menu]").KeyDown("Escape"));
 
             page.WaitForAssertion(() => Assert.Empty(page.FindAll("[role=menu]")), Wait);
-            Assert.Equal(1, ctx.Services.GetRequiredService<UiService>().Panes.All.Count);
+            Assert.Single(ctx.Services.GetRequiredService<UiService>().Panes.All);
             Assert.Empty(windows);
             Assert.True(Selected(page, view, a));
 
@@ -156,7 +156,7 @@ public sealed class OpeningAnItemInAPaneOrWindowTests : IDisposable
             await page.InvokeAsync(() => page.FindAll("[role=menuitem]").First(i => i.TextContent.Trim() == "Open in new window").Click());
 
             Assert.Equal([(repo.Path, a)], windows);
-            Assert.Equal(1, ctx.Services.GetRequiredService<UiService>().Panes.All.Count);
+            Assert.Single(ctx.Services.GetRequiredService<UiService>().Panes.All);
             page.WaitForAssertion(() => Assert.Empty(page.FindAll("[role=menu]")), Wait);
         }
     }

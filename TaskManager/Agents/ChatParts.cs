@@ -61,6 +61,12 @@ public sealed record EventPart(int Item, string? EventId, string Kind, string Sa
 /// </summary>
 public sealed record ToolPart(string Id, string? Title, string? Kind, string? Status, IReadOnlyList<string> Paths, IReadOnlyList<ToolDiff> Diffs, string? Output = null, string? Tool = null) : ChatPart;
 
+/// <summary>
+/// #wi280 H: a command the owner ran from the item's feed (Add entry, Run command), as the chat pane draws it, like a tool call: the command, where it ran, its exit code (null while it runs) and its output (capped like a tool's).
+/// No agent ran it. <paramref name="Id"/> names the run within the chat.
+/// </summary>
+public sealed record RunPart(string Id, string Command, string Where, int? Exit, string? Output = null) : ChatPart;
+
 public sealed record ToolDiff(string Path, string? OldText, string NewText);
 
 /// <summary>The agent's plan: one per turn, replaced whole by each <c>plan</c> update.</summary>

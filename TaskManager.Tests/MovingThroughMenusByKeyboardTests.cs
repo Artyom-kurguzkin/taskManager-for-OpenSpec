@@ -125,7 +125,8 @@ public sealed class MovingThroughMenusByKeyboardTests : IDisposable
 
         // closed: nothing listens. The letters belong to the open list's own key handler; the activator button has none, so a letter pressed there reaches no entry
         Assert.Empty(nav.FindAll(".nav-add-menu [role=menuitem]"));
-        Assert.Throws<MissingEventHandlerException>(() => nav.Find(".nav-add").KeyDown(new KeyboardEventArgs { Key = "n" }));
+        // awaited: the sync KeyDown drops its task, so when the renderer is busy (the workspace's own draws) the dispatch is queued and its exception is never seen
+        await Assert.ThrowsAsync<MissingEventHandlerException>(() => nav.Find(".nav-add").KeyDownAsync(new KeyboardEventArgs { Key = "n" }));
         Assert.Empty(picked);
 
         foreach ((string key, string entry) in new[] { ("n", "note"), ("d", "decision"), ("b", "bug"), ("q", "question"), ("p", "pending"), ("s", "subtask"), ("l", "document"), ("t", "test"), ("c", "commit") })

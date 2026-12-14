@@ -7,9 +7,12 @@
    the attachments waiting to go, the message box, and the bottom bar. Enter sends, Shift+Enter is a newline, Esc cancels a running turn and, in an empty idle box, gives the focus back
    to the active pane. "/" at the start lists the agent's slash commands (Up / Down, Tab or Enter completes). While a turn runs (a permission waiting included) the box takes text and
    does not send. An attachment goes by what the agent accepts (ChatSession.Refusal): when it cannot, the box says why. *@
-<div class="chat-split" data-split="chat-input" role="separator" aria-orientation="horizontal" aria-label="Height of the message box" tabindex="0"
-     data-hint="Drag to resize the message box; double-click to reset"></div>
-<div class="chat-compose">
+@if (!InFeed)
+{
+    <div class="chat-split" data-split="chat-input" role="separator" aria-orientation="horizontal" aria-label="Height of the message box" tabindex="0"
+         data-hint="Drag to resize the message box; double-click to reset"></div>
+}
+<div class="chat-compose" @ref="compose" @onfocusout="FocusOut">
     @if (attachments.Count > 0)
     {
         <ul class="chat-chips" aria-label="Attachments to send">
@@ -43,9 +46,15 @@
         <textarea @ref="input" class="chat-input" aria-label="Message to the agent" placeholder="@(Root is null ? "Open a project to chat" : "Ask the agent (Enter sends, / for commands)")"
                   disabled="@(Root is null || Chat.Kind == ChatKind.ReadOnly)" data-completing="@(Completions is { Count: > 0 } ? "" : null)" role="combobox" aria-autocomplete="list" aria-expanded="@(Completions is { Count: > 0 } ? "true" : "false")"
                   aria-controls="chat-slash" aria-activedescendant="@(Completions is { Count: > 0 } ? $"chat-slash-{chosen}" : null)"
-                  @bind="text" @bind:event="oninput" @onkeydown="OnKey"></textarea>
+                  @bind="text" @bind:event="oninput" @onkeydown="OnKey" @onfocusin="() => barUsed = false"></textarea>
     </div>
-    <ChatBottomBar Root="@Root" Attachments="attachments.Count" OnAttach="Attach" />
+    <ChatBottomBar Root="@Root" Attachments="attachments.Count" OnAttach="Attach" OnUsed="BarUsed" />
+    @if (InFeed)
+    {
+        @* the feed's box hangs from the top of the feed: its line is its bottom edge (data-grow="down": app.js grows the box as the line is dragged down), inside the compose area so a drag does not count as leaving the box *@
+        <div class="chat-split" data-split="chat-input" data-grow="down" role="separator" aria-orientation="horizontal" aria-label="Height of the message box" tabindex="0"
+             data-hint="Drag to resize the message box; double-click to reset"></div>
+    }
 </div>
 
 @code {
@@ -55,6 +64,15 @@
 
     /// <summary>The open project: the prompt's working folder, and what "inside the repository" means for an attachment. Null: nothing to chat about.</summary>
     [Parameter] public string? Root { get; set; }
+    /// <summary>
+    /// #wi280 E: the input is the feed's Ask (Add entry, Ask), not a chat pane's: Esc (when no turn runs) and leaving it empty close it (<see cref="OnClose"/>), and what was typed and not sent is kept in the chat
+    /// (<see cref="ChatSession.Draft"/>) for when it is opened again.
+    /// </summary>
+    [Parameter] public bool InFeed { get; set; }
+    /// <summary>The feed's Ask closed itself (Esc, or the focus left with nothing typed).</summary>
+    [Parameter] public EventCallback OnClose { get; set; }
+
+    private ElementReference compose;
 
     private ElementReference input;
     private string text = "";
@@ -68,7 +86,7 @@
     {
         Chat.Changed += Invalidate;
         Chat.Changed += Seeded;
-        text = Chat.TakeSeed() ?? text;
+        text = Chat.TakeSeed() ?? (InFeed ? Chat.Draft : text);   // #wi280 E: the feed's input comes back with what was left in it
     }
 
     /// <summary>#wi255 n990: New chat from this left the entry's text for the box: it is the box's text, not sent.</summary>
@@ -122,6 +140,7 @@
         if (e.Key == "Escape")
         {
             if (Chat.Running) await Chat.CancelAsync();
+            else if (InFeed) await OnClose.InvokeAsync();
             else if (text.Length == 0)
                 try { await Js.InvokeVoidAsync("rtm.focusActivePane"); }
                 catch (Exception x) when (x is JSException or JSDisconnectedException or InvalidOperationException) { }
@@ -131,9 +150,34 @@
         string prompt = text.Trim();
         PromptAttachment[] sending = [.. attachments];
         text = "";
+        Chat.Draft = "";
         attachments.Clear();
         why = null;
         await Chat.SendAsync(prompt, root, sending);
+    }
+
+    private bool barUsed;   // a button or menu of the bar was used since the input had the focus: the focus that left the box went with it (a picked entry goes with its menu), not elsewhere
+
+    /// <summary>
+    /// #wi280 fix2: a button or menu of the bar was used (a model picked, the worktree switched, Settings, attach): in the feed's Ask the focus goes back to the input, and the focus that left meanwhile
+    /// (the clicked entry went with its menu) is not the owner leaving the box.
+    /// </summary>
+    private async Task BarUsed()
+    {
+        if (!InFeed) return;
+        barUsed = true;
+        try { await input.FocusAsync(); }
+        catch (Exception e) when (e is JSException or JSDisconnectedException or InvalidOperationException or TaskCanceledException) { }
+    }
+
+    /// <summary>#wi280 E: the focus left the feed's Ask: with nothing typed (and nothing attached) it closes; with text it stays, and keeps it for later.</summary>
+    private async Task FocusOut()
+    {
+        if (!InFeed || barUsed || text.Length > 0 || attachments.Count > 0) return;
+        bool stays = false;
+        try { stays = await Js.InvokeAsync<bool>("rtm.focusStays", compose); }
+        catch (Exception e) when (e is JSException or JSDisconnectedException or InvalidOperationException or TaskCanceledException) { }
+        if (!stays) await OnClose.InvokeAsync();
     }
 
     /// <summary>The attach button: a file from the picker.</summary>
@@ -176,6 +220,7 @@
 
     public async ValueTask DisposeAsync()
     {
+        if (InFeed) Chat.Draft = text;   // #wi280 E: closed with text in it: kept for the next time
         Chat.Changed -= Invalidate;
         Chat.Changed -= Seeded;
         try { await Js.InvokeVoidAsync("rtm.chatInputGone"); }

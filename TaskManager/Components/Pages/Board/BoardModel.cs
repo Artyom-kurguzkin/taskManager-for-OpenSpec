@@ -784,8 +784,10 @@ public static class BoardModel
     /// beyond the first or last row. In the list it is the neighbouring subgroup that has rows, and past the group's last (first) subgroup the neighbouring
     /// group's first (last) one; a group with no rows has no subgroup to enter, so the rows keep theirs, in that group's cell for it. Null when they only step
     /// (inside the cell, or scattered: the step gathers them first) or when there is nothing beyond.
+    /// The list's groups are the columns and its subgroups the rows. The calendar with rows reads the other way (<paramref name="rowGroups"/>): its groups are the rows and
+    /// its subgroups the columns, so the same walk runs along the columns inside a row and on into the next row (#wi256 1.2).
     /// </summary>
-    public static ArrowMove? EdgeMove(IReadOnlyList<BoardCell> cells, BoardCell from, IReadOnlyList<int> moving, int dir, bool list, Func<BoardCell, IReadOnlyList<int>>? shown = null)
+    public static ArrowMove? EdgeMove(IReadOnlyList<BoardCell> cells, BoardCell from, IReadOnlyList<int> moving, int dir, bool list, Func<BoardCell, IReadOnlyList<int>>? shown = null, bool rowGroups = false)
     {
         shown ??= c => [.. c.Items.Items.Select(i => i.Id)];   // the ids of a cell as the user sees them (the list's header sort reorders them); the board's order when not given
         List<int> ids = [.. shown(from)];
@@ -798,10 +800,12 @@ public static class BoardModel
         if (!list) target = cells.FirstOrDefault(c => c.Column == from.Column && c.Row == from.Row + step);
         else
         {
-            target = Shown(cells.Where(c => c.Column == from.Column && (dir < 0 ? c.Row < from.Row : c.Row > from.Row)).OrderBy(c => c.Row));
-            if (target is null && cells.Any(c => c.Column == from.Column + step))
-                target = Shown(cells.Where(c => c.Column == from.Column + step).OrderBy(c => c.Row))
-                    ?? cells.First(c => c.Column == from.Column + step && c.Row == from.Row);
+            // a cell's group and its place in the group: the column and the row in the list, the row and the column in the calendar with rows
+            Func<BoardCell, int> group = rowGroups ? c => c.Row : c => c.Column, within = rowGroups ? c => c.Column : c => c.Row;
+            target = Shown(cells.Where(c => group(c) == group(from) && (dir < 0 ? within(c) < within(from) : within(c) > within(from))).OrderBy(within));
+            if (target is null && cells.Any(c => group(c) == group(from) + step))
+                target = Shown(cells.Where(c => group(c) == group(from) + step).OrderBy(within))
+                    ?? cells.First(c => group(c) == group(from) + step && within(c) == within(from));
         }
         return target is null ? null : new(target, dir < 0 ? null : shown(target).Cast<int?>().FirstOrDefault());
     }

@@ -107,7 +107,7 @@ public sealed class SelectingARangeWithShiftTests : IDisposable
         ctx.Services.AddSingleton<Workspace>();
         Workspace workspace = ctx.Services.GetRequiredService<Workspace>();
         Assert.True(workspace.Open(repo.Path).Success);
-        Assert.True(workspace.Opened.Wait(Wait), "opening did not finish on the pool");
+        await workspace.Opened.WaitAsync(Wait);   // opening finishes on the pool
         IRenderedComponent<BoardPage> page = ctx.Render<BoardPage>();
         page.WaitForElement($".card[data-id='{a}']", Wait);
         AngleSharp.Dom.IElement Card(int id) => page.Find($".card[data-id='{id}']");
@@ -136,7 +136,7 @@ public sealed class SelectingARangeWithShiftTests : IDisposable
         ctx.Services.AddSingleton<Workspace>();
         Workspace workspace = ctx.Services.GetRequiredService<Workspace>();
         Assert.True(workspace.Open(repo.Path).Success);
-        Assert.True(workspace.Opened.Wait(Wait), "opening did not finish on the pool");
+        await workspace.Opened.WaitAsync(Wait);   // opening finishes on the pool
         IRenderedComponent<BoardPage> page = ctx.Render<BoardPage>();
         page.WaitForElement($".card[data-id='{a}']", Wait);
         AngleSharp.Dom.IElement Header() => page.FindAll(".col-h").First(h => h.QuerySelector("h3")!.TextContent.Trim() == "Backlog");

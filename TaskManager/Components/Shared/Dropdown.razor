@@ -1,10 +1,21 @@
-@* Styled select over RadzenDropDown, which brings keyboard navigation and the listbox roles; app.css dresses its trigger and
-   panel the same way as the list's filter dropdowns. Options are (value, label) pairs; an optional swatch colours each. *@
-<RadzenDropDown TValue="string" Data="Opts" TextProperty="Label" ValueProperty="Value" Value="@Value" ValueChanged="v => ValueChanged.InvokeAsync(v)"
-                Placeholder="@Placeholder" Name="@Label" aria-label="@Label" class="@($"dd {Class}")" Style="@Style" PopupStyle="@PopupStyle" Disabled="Disabled">
-    <Template Context="o">@Row((Opt)o)</Template>
-    <ValueTemplate Context="o">@Row((Opt)o)</ValueTemplate>
-</RadzenDropDown>
+@* A styled select: a trigger that shows the current option and the shared Menu for its options (#wi215 1.41: every popup list is a MenuList, so its options take the keyboard
+   and wear the keys of their text like every other menu). The current option is marked (cur) and the list opens on it; app.css dresses the trigger and the list.
+   Options are (value, label) pairs; an optional swatch colours each. *@
+<Menu Class="dd-wrap" Label="@Label" PopupStyle="@PopupStyle">
+    <Activator>
+        <button type="button" class="dd @Class" style="@Style" aria-label="@Label" aria-haspopup="menu" disabled="@Disabled" data-hint="@(string.IsNullOrEmpty(Label) ? null : Label)">
+            <span class="rz-dropdown-label">@if (Current is { } current) { @Row(current) } else { <span class="muted">@Placeholder</span> }</span>
+            <span class="rz-dropdown-trigger" aria-hidden="true">@Ui.Icon("caret")</span>
+        </button>
+    </Activator>
+    <Items>
+        @foreach (Opt o in Opts)
+        {
+            Opt option = o;
+            <MenuItem Class="@(option.Value == Value ? "cur" : "")" OnClick="() => option.Value == Value ? Task.CompletedTask : ValueChanged.InvokeAsync(option.Value)">@Row(option)</MenuItem>
+        }
+    </Items>
+</Menu>
 
 @code {
     [Parameter] public string Label { get; set; } = "";
@@ -32,6 +43,8 @@
     private IEnumerable<Opt> Opts => Options.Any(o => o.Value == Value) || string.IsNullOrEmpty(Value)
         ? Options.Select(o => new Opt(o.Value, o.Label))
         : Options.Select(o => new Opt(o.Value, o.Label)).Append(new Opt(Value, Value));
+
+    private Opt? Current => Opts.FirstOrDefault(o => o.Value == Value);
 
     private RenderFragment Row(Opt o) => __builder =>
     {

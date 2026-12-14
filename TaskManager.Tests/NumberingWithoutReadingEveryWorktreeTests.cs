@@ -24,6 +24,7 @@ namespace TaskManager.Tests;
 public sealed class NumberingWithoutReadingEveryWorktreeTests : IDisposable
 {
     private readonly DemoRepo main = new();
+    private readonly Fakes.TrackedPool pool = new();   // the page reads that run on the pool (NewContext), so a test can wait for them to end
     private readonly string other;
     private readonly string otherIndex;
     private readonly string settingsFile = Path.Combine(Path.GetTempPath(), "rtm-offthread-" + Guid.NewGuid().ToString("N")[..8] + ".json");
@@ -254,6 +255,7 @@ public sealed class NumberingWithoutReadingEveryWorktreeTests : IDisposable
     private BunitContext NewContext()
     {
         BunitContext ctx = new();
+        ctx.Services.AddSingleton<Func<Action, Task>>(pool.Run);   // these tests are of the window's thread never waiting on the disk: the reads run on the pool
         ctx.JSInterop.Mode = JSRuntimeMode.Loose;
         ctx.Services.AddSingleton<UiService>();
         ctx.Services.AddRadzenComponents();
@@ -392,9 +394,8 @@ public sealed class NumberingWithoutReadingEveryWorktreeTests : IDisposable
         finally { release.Set(); }
         UiService ui = ctx.Services.GetRequiredService<UiService>();
         await page!.InvokeAsync(() => ui.FilterWorklog(ui.WorklogFilter with { Who = "all" }));   // the note is someone else's: the feed starts on the app's user (#wi215 1.12)
-        for (int i = 0; i < 400 && !page!.Markup.Contains("A note on disk"); i++) await Task.Delay(50);   // the pool's read arrives and draws (the page's markup is the live one)
-        Assert.Contains("A note on disk", page!.Markup);
-        Assert.DoesNotContain("wk-loading", page.Markup);
+        page!.WaitForAssertion(() => Assert.Contains("A note on disk", page!.Markup), Wait);   // the pool's read arrives and draws (the page's markup is the live one)
+        Assert.DoesNotContain("wk-loading", page!.Markup);
     }
 
     [Fact(DisplayName = "Workspace.Me never waits for git on the window's thread: git's user.name is asked on the pool and kept")]
@@ -604,8 +605,7 @@ public sealed class NumberingWithoutReadingEveryWorktreeTests : IDisposable
         try
         {
             IRenderedComponent<WorkItemPage> page = ctx.Render<WorkItemPage>(p => p.Add(c => c.Id, item));
-            await Eventually(() => !page.Markup.Contains("wk-loading"), 5_000);
-            Assert.DoesNotContain("wk-loading", page.Markup);
+            page.WaitForAssertion(() => Assert.DoesNotContain("wk-loading", page.Markup), Wait);
             Assert.Contains("The disk went away", page.Find(".wk-error").TextContent);
         }
         finally { Caches.S.Notes.Reading = null; }
@@ -641,8 +641,9 @@ public sealed class NumberingWithoutReadingEveryWorktreeTests : IDisposable
         Assert.Equal("new", page.Instance.Shown);
 
         release.Set();   // the old read lands after the save
-        await Task.Delay(500);
-        page.WaitForAssertion(() => Assert.Equal("new", page.Instance.Shown), Wait);
+        await pool.IdleAsync();   // the old read has ended and asked the page to take it in
+        await page.InvokeAsync(() => { });   // the page has dealt with that
+        Assert.Equal("new", page.Instance.Shown);
     }
 
     /// <summary>A clock moved by hand; the watchdog's timer ticks when the test says.</summary>
@@ -1906,7 +1907,7 @@ public sealed class NumberingWithoutReadingEveryWorktreeTests : IDisposable
         int item = main.CreateItem("Before");
         using Workspace workspace = new(new SettingsStore(settingsFile), new UiService());
         Assert.True(workspace.Open(main.Path).Success);
-        Assert.True(workspace.Opened.Wait(Wait));
+        await workspace.Opened.WaitAsync(Wait);
         CommandResult written = await workspace.Writer(main.Path).Do("SetTitle", () => WorkItemsApi.SetTitle(item, "After")).WaitAsync(Wait);
 
         Assert.True(written.Success, written.Message);
@@ -2853,6 +2854,8 @@ public sealed class NumberingWithoutReadingEveryWorktreeTests : IDisposable
         try
         {
             Caches.S.IndexIdleAfter = TimeSpan.FromMilliseconds(400);
+            Fakes.FakeClock clock = new();
+            Caches.S.Time = clock;   // the writer's idle timer fires when the test says
             using Workspace workspace = await StartedWithIndex(data);
             BoardWriter writer = workspace.Writer(main.Path);
             string wal = IndexFileOf(data, main.Path) + "-wal";
@@ -2861,8 +2864,8 @@ public sealed class NumberingWithoutReadingEveryWorktreeTests : IDisposable
             Assert.True((await writer.Do("SetTitle", () => WorkItemsApi.SetTitle(a, "Renamed")).WaitAsync(Wait)).Success);
             Assert.True(new System.IO.FileInfo(wal).Length > 0);
 
-            System.Diagnostics.Stopwatch waited = System.Diagnostics.Stopwatch.StartNew();
-            while ((writer.Ran(BoardWriter.IndexIdle) == idle || new System.IO.FileInfo(wal).Length > 0) && waited.Elapsed < Wait) await Task.Delay(50);
+            clock.Advance(TimeSpan.FromMilliseconds(400));   // the writer has been idle a while: its maintenance is queued
+            await BoardWriter.Idle().WaitAsync(Wait);   // and has run
             Assert.True(writer.Ran(BoardWriter.IndexIdle) > idle);
             Assert.Equal(0, new System.IO.FileInfo(wal).Length);
             Closed(workspace);
@@ -3288,6 +3291,7 @@ public sealed class NumberingWithoutReadingEveryWorktreeTests : IDisposable
         try
         {
             await using BunitContext ctx = new();
+            ctx.Services.AddSingleton<Func<Action, Task>>(Fakes.ThreadPoolSetup.OnThePool);
             ctx.JSInterop.Mode = JSRuntimeMode.Strict;   // a call nobody set up fails, as a call into a page without window.rtm does
             BunitJSInterop js = ctx.JSInterop;
             js.SetupVoid(_ => true).SetVoidResult();   // everything else answers (the pages' own calls); the handlers below, set up later, win for their calls
@@ -3312,7 +3316,7 @@ public sealed class NumberingWithoutReadingEveryWorktreeTests : IDisposable
             IRenderedComponent<MainLayout> layout = ctx.Render<MainLayout>(p => p.Add(c => c.Body, b => b.AddContent(0, "page")));
 
             layout.WaitForAssertion(() => Assert.NotEmpty(js.Invocations["rtm.setTheme"]), Wait);
-            await Task.Delay(200);
+            await layout.InvokeAsync(() => { });   // what the first render and the settings change queued has run
             Assert.Equal("dark", Assert.Single(js.Invocations["rtm.setTheme"]).Arguments[0]);   // once, by the first render, with the changed setting: the change itself sent nothing
             settings.Update(s => s with { Theme = "light" });
             layout.WaitForAssertion(() => Assert.Equal(2, js.Invocations["rtm.setTheme"].Count), Wait);
@@ -3780,6 +3784,7 @@ public sealed class NumberingWithoutReadingEveryWorktreeTests : IDisposable
             await StartLoad(again);
 
             await using BunitContext ctx = new();
+            ctx.Services.AddSingleton<Func<Action, Task>>(Fakes.ThreadPoolSetup.OnThePool);
             ctx.JSInterop.Mode = JSRuntimeMode.Loose;
             ctx.Services.AddSingleton<UiService>();
             ctx.Services.AddRadzenComponents();
@@ -3802,8 +3807,8 @@ public sealed class NumberingWithoutReadingEveryWorktreeTests : IDisposable
             }
             finally { free.Set(); }
             Assert.True(returned, "the board page read the index database on the window's thread for its Completed column");
-            page!.WaitForAssertion(() => Assert.Contains($"data-id=\"{done}\"", page.Markup), Wait);   // read on the pool, then drawn
-            Assert.DoesNotContain("Completed: loading", page.Markup);
+            page!.WaitForAssertion(() => Assert.Contains($"data-id=\"{done}\"", page!.Markup), Wait);   // read on the pool, then drawn
+            Assert.DoesNotContain("Completed: loading", page!.Markup);
             Assert.True(held > 0);
 
             free.Reset();

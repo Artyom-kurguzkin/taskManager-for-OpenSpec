@@ -1,0 +1,13 @@
+schema: spec-driven
+skip_specs: true
+created: 2026-12-15
+x-rtm:
+  id: 288
+  title: alt + [ - resize pane shortcut doesnt work reliably
+  status: Backlog
+  contributors: [Artyom-kurguzkin]
+  features: [general-ux]
+  label: bug
+  started: 2026-12-15
+  due: 2026-12-15
+  moved: 2026-12-15

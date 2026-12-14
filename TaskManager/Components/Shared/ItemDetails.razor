@@ -6,6 +6,7 @@
 @implements IDisposable
 @inject Workspace Workspace
 @inject UiService Popups
+@inject IServiceProvider Services
 @* A work item's Details (#wi252, #wi265 1.1): its fields with the editors, then a Summary of what hangs on it (notes, bugs, a sparkline of its feed per day, dependencies). One
    component for the item page's Details section and for the examine panel beside the board, so the fields are edited from either; every edit is one write in the item's board writer.
    Both show every field, even one the view beside the panel already shows by its columns, rows, colour or a filter (#wi277). *@
@@ -90,7 +91,7 @@
         long mine = ++reads;
         WorkItem item = Item;
         string root = Root, me = Workspace.Me;
-        _ = Task.Run(() =>
+        _ = Ui.BackgroundOf(Services)(() =>
         {
             try
             {

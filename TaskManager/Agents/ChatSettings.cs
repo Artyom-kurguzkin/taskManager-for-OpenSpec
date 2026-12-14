@@ -45,6 +45,20 @@ public sealed record ChatSettings
     /// <summary><see cref="RetentionDays"/> as a span, kept between 1 day and 10 years whatever the file says.</summary>
     [System.Text.Json.Serialization.JsonIgnore] public TimeSpan Retention => TimeSpan.FromDays(Math.Clamp(RetentionDays, 1, 3650));
 
+    public const string DefaultGitHost = "github.com";
+
+    /// <summary>
+    /// #wi280 L: the git hosts the sandboxes may reach (fetch and clone work; the pushes are refused, see <see cref="AllowedGitHosts"/>). Applied when a sandbox is created: a change reaches
+    /// the sandboxes made after it (Rebuild makes the project's again).
+    /// </summary>
+    public IReadOnlyList<string> GitHosts { get; init; } = [DefaultGitHost];
+
+    /// <summary><see cref="GitHosts"/> as the sandbox policy takes them: lower case, no duplicates, only plain host names (a port, a wildcard, a path or a leading dash is left out, so port 22 is never allowed).</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public IReadOnlyList<string> AllowedGitHosts => [.. GitHosts.Select(h => h.Trim().TrimEnd('.').ToLowerInvariant()).Where(h => HostName.IsMatch(h)).Distinct()];
+
+    private static readonly System.Text.RegularExpressions.Regex HostName = new(@"^(?=.{4,253}$)[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
     /// <summary>Each project's own settings, by <see cref="Key"/>.</summary>
     public Dictionary<string, ProjectChatSettings> Projects { get; init; } = [];
 
@@ -107,4 +121,7 @@ public sealed record ProjectChatSettings
 {
     public IReadOnlyList<string> BoardToolsOff { get; init; } = [];
     public bool AutoAnswer { get; init; }
+
+    /// <summary>#wi280 K: "Work in the item's worktree": the item's chats run in a git worktree of their own (wi&lt;N&gt;/work) in a sandbox of their own, not on the project's main checkout. Off by default.</summary>
+    public bool WorkInItemWorktree { get; init; }
 }

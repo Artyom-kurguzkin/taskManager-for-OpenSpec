@@ -94,7 +94,7 @@ public sealed record NoteInput(
     [property: Description("decision, or null.")] string? Kind = null);
 
 // #wi263: board_chats
-public sealed record ChatListRow(string Id, string Created, string Computer, string? Agent, int Prompts, string? FirstPrompt, IReadOnlyList<int> Items);
+public sealed record ChatListRow(string Id, string Created, string Computer, string? Agent, int Prompts, string? FirstPrompt, IReadOnlyList<int> Items, string? Number = null, string? Name = null, int? Item = null, string? Thread = null, string? LastActive = null);
 
 public sealed record ChatHitRow(string Chat, int Turn, string Kind, string? At, string Snippet, double Rank);
 

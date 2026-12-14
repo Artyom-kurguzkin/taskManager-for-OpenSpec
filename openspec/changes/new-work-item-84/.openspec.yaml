@@ -1,0 +1,13 @@
+schema: spec-driven
+skip_specs: true
+created: 2026-12-14
+x-rtm:
+  id: 281
+  title: Browser UI patches
+  status: Planning
+  contributors: [Artyom-kurguzkin]
+  features: [general-ux]
+  label: enhancement
+  started: 2026-12-14
+  due: 2026-12-14
+  moved: 2026-12-14

@@ -143,11 +143,11 @@ public sealed partial class BoardTools(BoardHost? host = null)
     }
 
     /// <summary>The item's notes and events as one feed, newest first (the Notes module's, the one the item page draws); concise keeps the newest 20.</summary>
-    private static (IReadOnlyList<WorklogRow> Rows, int Total) Worklog(int id, bool detailed, bool include = true, DateTime? since = null, int? limit = null)
+    private static (IReadOnlyList<WorklogRow> Rows, int Total) Worklog(int id, bool detailed, bool include = true, DateTime? since = null, int? limit = null, DateTime? until = null)
     {
         IReadOnlyList<WorklogEntry> feed = NotesApi.GetWorklog(id);
         if (!include) return ([], feed.Count);
-        List<WorklogRow> rows = [.. feed.Where(f => since is null || f.At >= since).Select(f => f.Note is { } n
+        List<WorklogRow> rows = [.. feed.Where(f => (since is null || f.At >= since) && (until is null || f.At <= until)).Select(f => f.Note is { } n
             ? new WorklogRow(Stamp(f.At), n.By, "note", n.Title, n.Id, detailed ? n.Body : null)   // a note edited on a later day is at that edit (#wi215 1.37)
             : new WorklogRow(Stamp(f.At), f.By, f.Kind, f.Text))];
         int? cap = limit ?? (detailed ? null : 20);
@@ -171,12 +171,12 @@ public sealed partial class BoardTools(BoardHost? host = null)
         return wanted;
     }
 
-    private static DateTime? Since(string? since)
+    private static DateTime? Since(string? since, string name = "since")
     {
         if (string.IsNullOrWhiteSpace(since)) return null;
         return DateTime.TryParse(since.Trim(), CultureInfo.InvariantCulture, DateTimeStyles.AssumeLocal, out DateTime at)
             ? at
-            : throw new McpException($"`since` must be an ISO date or date-time like 2026-11-09 or 2026-11-09T14:30, not \"{since}\".");
+            : throw new McpException($"`{name}` must be an ISO date or date-time like 2026-11-09 or 2026-11-09T14:30, not \"{since}\".");
     }
 
     private static string Stamp(DateTime at) => at.ToString("s", CultureInfo.InvariantCulture);

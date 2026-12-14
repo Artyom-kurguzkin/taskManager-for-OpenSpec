@@ -5,6 +5,23 @@
    A dot whose turn waits for a permission or failed has a mark, said in its name too. A click anywhere else on the strip opens the prompts browser over the chat (#wi255 n1001:
    no button for it, no double-click); open already, it stays. The column's own scrollbar is hidden (#wi255 n1018): the strip carries a thin muted thumb behind the dots, placed by
    chat.js from the column's scroll position, so the scroller is part of the dots' navigator rather than a bar of its own. *@
+@if (Dots is not null)
+{
+    @* #wi280 G: the work item's feed has the same strip in place of its scrollbar: the thumb, and a dot per entry the owner created (Dots; none when the feed shows more than the owner's own rows), each in its kind's
+       colour (the class kind-...), named by its time and head, a click on it scrolls the feed to the entry (chat.js, rtmChat.feedJump); a click anywhere else on the strip asks for the side menu's Worklog filter (OnBrowse).
+       chat.js fixes the strip to the right edge of the pane that scrolls the feed and hides that pane's scrollbar. *@
+    <div class="prompt-strip feed-strip" @ref="strip" @onclick="Browse" data-chat-strip data-hint="Click to filter the feed">
+        <div class="strip-track">
+            <div class="strip-thumb" aria-hidden="true"></div>
+            @for (int i = 0; i < Dots.Count; i++)
+            {
+                StripDot dot = Dots[i];
+                <button @key="dot.Key" type="button" class="strip-dot kind-@dot.Kind" style="top: @Top(i, Dots.Count)%" aria-label="@dot.Label" data-hint="@dot.Hint" data-entry="@dot.Key" @onclick="() => FeedJump(dot.Key)" @onclick:stopPropagation></button>
+            }
+        </div>
+    </div>
+    return;
+}
 <div class="prompt-strip" @ref="strip" @onclick="Open" data-chat-strip data-hint="Click to browse the prompts">
     <div class="strip-track">
         <div class="strip-thumb" aria-hidden="true"></div>
@@ -24,14 +41,33 @@
 
 @code {
     /// <summary>The turns the column draws, in its order.</summary>
-    [Parameter, EditorRequired] public IReadOnlyList<ChatSession.Turn> Turns { get; set; } = [];
-    [Parameter, EditorRequired] public PromptFinder Finder { get; set; } = default!;
+    [Parameter] public IReadOnlyList<ChatSession.Turn> Turns { get; set; } = [];
+    [Parameter] public PromptFinder Finder { get; set; } = default!;
+
+    /// <summary>#wi280 G: a dot of the feed's strip: the entry's key (its <c>data-entry</c> in the feed), the kind class (<c>notes</c>, <c>asks</c>...) that colours it, its name and the hint shown on hover.</summary>
+    public sealed record StripDot(string Key, string Kind, string Label, string Hint);
+
+    /// <summary>The feed's dots (see <see cref="StripDot"/>); null for the chat pane's strip, which draws one dot per turn.</summary>
+    [Parameter] public IReadOnlyList<StripDot>? Dots { get; set; }
+
+    /// <summary>A click on the feed's strip, not on a dot.</summary>
+    [Parameter] public EventCallback OnBrowse { get; set; }
+
+    private Task Browse() => OnBrowse.InvokeAsync();
 
     /// <summary>The prompt's head cut to fit the window bar's one line (#wi255 1.18).</summary>
     private static string Cut(string text, int max) => text.Length <= max ? text : text[..(max - 1)].TrimEnd() + "…";
     private ElementReference strip;
 
-    private string Top(int i) => (Turns.Count == 0 ? 0 : 100.0 * i / Turns.Count).ToString("0.#", System.Globalization.CultureInfo.InvariantCulture);
+    private string Top(int i) => Top(i, Turns.Count);
+
+    private static string Top(int i, int count) => (count == 0 ? 0 : 100.0 * i / count).ToString("0.#", System.Globalization.CultureInfo.InvariantCulture);
+
+    private async Task FeedJump(string key)
+    {
+        try { await Js.InvokeVoidAsync("rtmChat.feedJump", strip, key); }
+        catch (Exception e) when (e is JSException or JSDisconnectedException or InvalidOperationException) { }
+    }
 
     /// <summary>A click on the strip, not on a dot: the prompts browser opens (open already, it stays).</summary>
     private void Open()
@@ -50,7 +86,7 @@
     /// <summary>chat.js places the dots by where their prompts are in the column, and follows the newest bubble while a turn runs.</summary>
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        try { await Js.InvokeVoidAsync("rtmChat.strip", strip); }
+        try { await Js.InvokeVoidAsync(Dots is null ? "rtmChat.strip" : "rtmChat.feedStrip", strip); }
         catch (Exception e) when (e is JSException or JSDisconnectedException or InvalidOperationException) { }
     }
 }

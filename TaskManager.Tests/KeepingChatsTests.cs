@@ -58,7 +58,7 @@ public sealed class KeepingChatsTests : IDisposable
         await using FakeAcpAgent agent = new("all");
         await using ChatSession chat = new(agent, store: a.Store);
 
-        ChatSession.Turn turn = await ChatTurns.AnsweredAsync(chat, "go", a.Root, Wait);
+        ChatSession.Turn turn = await ChatTurns.AnsweredAsync(chat, "go", a.Root);
 
         string file = Assert.Single(a.Files);
         Assert.Equal(["chat", "prompt", "chat", "reply", "reply", "tool", "perm", "tool", "reply", "end"], Kinds(file));   // the prompt kept as sent, the chat line again once the session is known; a message ends where the plan or the tool call began
@@ -121,12 +121,12 @@ public sealed class KeepingChatsTests : IDisposable
         // Only the fields the plan lists are ever written: no mcpServers, env, headers or anything from authenticate.
         Dictionary<string, string[]> allowed = new()
         {
-            ["chat"] = ["k", "id", "repo", "agent", "created", "computer", "sessionId"],
-            ["prompt"] = ["k", "n", "at", "text", "att"],
-            ["reply"] = ["k", "n", "text"],
-            ["tool"] = ["k", "n", "id", "title", "kind", "status", "paths", "out"],
+            ["chat"] = ["k", "id", "repo", "agent", "created", "computer", "sessionId", "no", "name", "item", "thread", "anchor", "sandbox", "worktree"],   // #wi280 B: the number, the name and where in the feed; the key of the chat's own sandbox, and whether it ran in the item's worktree
+            ["prompt"] = ["k", "n", "at", "text", "att", "injected"],   // #wi280 D: injected marks a line the app wrote
+            ["reply"] = ["k", "n", "at", "text"],   // #wi280 D: every line says when it happened
+            ["tool"] = ["k", "n", "at", "id", "title", "kind", "status", "paths", "out"],
             ["event"] = ["k", "n", "item", "eventId", "kind", "say"],
-            ["perm"] = ["k", "n", "title", "options", "answer"],
+            ["perm"] = ["k", "n", "at", "title", "options", "answer"],
             ["note"] = ["k", "n", "reply", "noteId", "item"],
             ["end"] = ["k", "n", "stopReason", "usage", "error"],
         };
@@ -372,8 +372,8 @@ public sealed class KeepingChatsTests : IDisposable
         await using FakeAcpAgent agent = new("all") { BoardItem = item };
         await using ChatSession chat = new(agent, new BoardBridge(), store);
         PromptAttachment picture = PromptAttachment.FromBytes("pasted.png", [0x89, 0x50, 0x4E, 0x47, 1, 2, 3]);
-        ChatSession.Turn first = await ChatTurns.AnsweredAsync(chat, "first look", repo.Path, Wait, attachments: [picture]);
-        ChatSession.Turn second = await ChatTurns.AnsweredAsync(chat, "second look", repo.Path, Wait);
+        ChatSession.Turn first = await ChatTurns.AnsweredAsync(chat, "first look", repo.Path, attachments: [picture]);
+        ChatSession.Turn second = await ChatTurns.AnsweredAsync(chat, "second look", repo.Path);
         // C7's lines: the first reply turned into a note and kept; the second turned into one and taken back (a note line, then one with "undone")
         (bool kept, string whyNot, int note) = chat.TurnIntoNote(first.Parts.OfType<ReplyPart>().First(), item, decision: false, repo.Path, "Owner");
         Assert.True(kept, whyNot);
@@ -434,6 +434,7 @@ public sealed class KeepingChatsTests : IDisposable
             log.Prompt("p");
             more?.Invoke(log);
             log.End("end_turn", null);
+            File.SetLastWriteTime(Path.Combine(a.Chats, log.Id + ".jsonl"), now);   // #wi280 B: a chat's age is its last write
             now = now.AddMinutes(1);
             return log.Id;
         }
@@ -477,8 +478,7 @@ public sealed class KeepingChatsTests : IDisposable
         await using FakeAcpAgent agent = new("reply") { StartHold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously) };   // the sandbox takes long to start
         await using ChatSession chat = new(agent, store: a.Store);
 
-        Task turn = chat.SendAsync("keep me", a.Root);
-        await Task.Delay(200);
+        Task turn = chat.SendAsync("keep me", a.Root);   // it runs up to the agent's start, which is held: the prompt is kept and the chat running by the time it returns a task
         Assert.True(chat.Running);
 
         // the app could crash now: the prompt is on disk already

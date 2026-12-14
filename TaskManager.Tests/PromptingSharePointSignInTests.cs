@@ -40,14 +40,6 @@ public sealed class PromptingSharePointSignInTests : IDisposable
         try { Directory.Delete(data, true); } catch (IOException) { }
     }
 
-    private static readonly TimeSpan Wait = TimeSpan.FromSeconds(30);
-
-    private static async Task Until(Func<bool> condition)
-    {
-        DateTime end = DateTime.UtcNow + Wait;
-        while (!condition()) { Assert.True(DateTime.UtcNow < end, "timed out"); await Task.Delay(10); }
-    }
-
     [Fact(DisplayName = "A SharePoint project with no session gets a warning toast with a Sign in button, once however often it syncs")]
     public async Task AToastAsksToSignIn()
     {
@@ -63,17 +55,17 @@ public sealed class PromptingSharePointSignInTests : IDisposable
     [Fact(DisplayName = "The Sign in button opens the sign-in for the project's site")]
     public async Task TheButtonSignsIn()
     {
-        string? asked = null;
-        sync.SignIn = site => { asked = site; return Task.CompletedTask; };
+        TaskCompletionSource<string> signedIn = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        sync.SignIn = site => { signedIn.TrySetResult(site); return Task.CompletedTask; };
         await sync.Attach(repo.Path);
         await sync.LastPass(repo.Path);
 
         Toast toast = Assert.Single(ui.Toasts, t => t.ActionLabel == "Sign in");
         toast.OnAction!();
-        await Until(() => asked is not null);
+        string asked = await signedIn.Task;   // the sign-in is asked for: the signal, not a look at it every few milliseconds
 
         Assert.Equal(storage.SignInSite(repo.Path), asked);
-        Assert.Equal("contoso.sharepoint.com", new Uri(asked!).Host);
+        Assert.Equal("contoso.sharepoint.com", new Uri(asked).Host);
     }
 
     [Fact(DisplayName = "No sign-in is asked for while there is a session, or when the project is not connected to SharePoint")]

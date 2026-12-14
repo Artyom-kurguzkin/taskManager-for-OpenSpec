@@ -177,7 +177,7 @@
     private void ResolveLinksLater(string text)
     {
         string? root = Workspace.Root;
-        _ = Task.Run(() =>
+        _ = Ui.BackgroundOf(Services)(() =>
         {
             IReadOnlyList<NoteLink> found;
             try { found = root is null ? DocsIndex.ResolveLinks(text) : Workspace.In(root, () => DocsIndex.ResolveLinks(text)); }

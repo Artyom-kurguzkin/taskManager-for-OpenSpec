@@ -266,7 +266,7 @@ public sealed class FindingPromptsTests : IDisposable
         string[] prompts = ["first look", "second look", "third look"];
         await using FakeAcpAgent agent = new("all") { BoardItem = item };
         await using ChatSession chat = new(agent, new BoardBridge());
-        foreach (string p in prompts) await ChatTurns.AnsweredAsync(chat, p, repo.Path, Wait);
+        foreach (string p in prompts) await ChatTurns.AnsweredAsync(chat, p, repo.Path);
         await using BunitContext ctx = NewContext(chat);
         IRenderedComponent<ChatPanel> panel = ctx.Render<ChatPanel>();
         IRenderedComponent<ChatFilters> filters = ctx.Render<ChatFilters>();
@@ -307,7 +307,7 @@ public sealed class FindingPromptsTests : IDisposable
         int item = repo.CreateItem("Demo item for a stored chat");
         await using (FakeAcpAgent older = new("all") { BoardItem = item })
         await using (ChatSession done = new(older, new BoardBridge(), store))
-            await ChatTurns.AnsweredAsync(done, "the older chat about the readme", repo.Path, Wait);
+            await ChatTurns.AnsweredAsync(done, "the older chat about the readme", repo.Path);
         // a chat another computer ran, with an event that has not reached this one
         string chats = storage.ChatsFolder(repo.Path);
         string otherId = "20261130-091000-beef";
@@ -327,18 +327,18 @@ public sealed class FindingPromptsTests : IDisposable
         IRenderedComponent<ChatList> list = ctx.Render<ChatList>();
         Assert.NotNull(list.Find("button.ov-new"));   // New chat heads the list
 
-        // newest first, each with its first prompt, its day and time, and its item chips
+        // newest activity first (the chat file's last write: the other computer's chat was written after the older one), each with its first prompt, its day and time, and its item chips
         IReadOnlyList<IElement> listed = list.FindAll(".ov-chats .ov-chat");
         Assert.Equal(3, listed.Count);
-        Assert.Contains("the live prompt", listed[0].TextContent);
+        Assert.Contains("the live prompt", listed[0].GetAttribute("title"));   // #wi280 B: the row shows the chat's number and name; the first prompt is its hover hint
         Assert.Contains("this chat", listed[0].TextContent);
-        Assert.Contains("the older chat about the readme", listed[1].TextContent);
-        Assert.Contains($"#wi{item}", listed[1].QuerySelector(".ov-chips")!.TextContent);
-        Assert.Contains(PromptFinder.When(store.List(repo.Path)[1].Created), listed[1].TextContent);
-        Assert.Contains("a chat from the other computer", listed[2].TextContent);
-        Assert.Contains("read only", listed[2].TextContent);
+        Assert.Contains("the older chat about the readme", listed[2].GetAttribute("title"));
+        Assert.Contains($"#wi{item}", listed[2].QuerySelector(".ov-chips")!.TextContent);
+        Assert.Contains(PromptFinder.When(store.List(repo.Path)[1].Created), listed[2].TextContent);
+        Assert.Contains("a chat from the other computer", listed[1].GetAttribute("title"));
+        Assert.Contains("read only", listed[1].TextContent);
 
-        await list.InvokeAsync(() => list.FindAll(".ov-chats .ov-chat")[1].ClickAsync(new MouseEventArgs()));
+        await list.InvokeAsync(() => list.FindAll(".ov-chats .ov-chat")[2].ClickAsync(new MouseEventArgs()));
 
         Assert.Equal(["the older chat about the readme"], PromptsShown(panel));
         Assert.Single(panel.FindAll(".chat-turns .bubble.ev-board"));   // the subtask it added (#wi248: an agent no longer creates items)
@@ -351,11 +351,11 @@ public sealed class FindingPromptsTests : IDisposable
         Assert.Empty(panel.FindAll(".chat-stored"));   // #wi263: the picked chat is the chat, not a view over the live one: no banner
         Assert.Single(panel.FindAll(".strip-dot"));   // the strip follows the column
 
-        Assert.Equal("true", list.FindAll(".ov-chats .ov-chat")[1].GetAttribute("aria-current"));   // the list marks the chat shown
-        Assert.Contains("this chat", list.FindAll(".ov-chats .ov-chat")[1].TextContent);
+        Assert.Equal("true", list.FindAll(".ov-chats .ov-chat")[2].GetAttribute("aria-current"));   // the list marks the chat shown
+        Assert.Contains("this chat", list.FindAll(".ov-chats .ov-chat")[2].TextContent);
 
         // the other computer's chat: read only, and its event greyed with its copy
-        await list.InvokeAsync(() => list.FindAll(".ov-chats .ov-chat")[2].ClickAsync(new MouseEventArgs()));
+        await list.InvokeAsync(() => list.FindAll(".ov-chats .ov-chat")[1].ClickAsync(new MouseEventArgs()));
         Assert.Contains("Read only: this chat ran on beef0000.", panel.Find(".chat-continue").TextContent);
         IElement missing = panel.Find(".chat-turns .bubble.ev");
         Assert.Contains("not-synced", missing.ClassList);
@@ -363,13 +363,13 @@ public sealed class FindingPromptsTests : IDisposable
         Assert.Contains("the copy kept in the chat", missing.TextContent);
 
         // and back to the chat that was live: it is in the list like any other, and picking it brings it back
-        await list.InvokeAsync(() => list.FindAll(".ov-chats .ov-chat").Single(c => c.TextContent.Contains("the live prompt")).ClickAsync(new MouseEventArgs()));
+        await list.InvokeAsync(() => list.FindAll(".ov-chats .ov-chat").Single(c => c.GetAttribute("title")!.Contains("the live prompt")).ClickAsync(new MouseEventArgs()));
         Assert.Empty(panel.FindAll(".chat-continue .chat-back"));
         Assert.Equal(["the live prompt"], PromptsShown(panel));
     }
 
     private static async Task Pick(IRenderedComponent<ChatList> chats, string firstPrompt) =>
-        await chats.InvokeAsync(() => chats.FindAll(".ov-chats .ov-chat").Single(c => c.TextContent.Contains(firstPrompt)).ClickAsync(new MouseEventArgs()));
+        await chats.InvokeAsync(() => chats.FindAll(".ov-chats .ov-chat").Single(c => c.GetAttribute("title")!.Contains(firstPrompt)).ClickAsync(new MouseEventArgs()));
 
     private static string[] MenuItems(IRenderedComponent<ChatPanel> panel) => [.. panel.FindAll(".chat-turns [role=menu] [role=menuitem]").Select(i => i.TextContent.Trim())];
 
@@ -399,8 +399,7 @@ public sealed class FindingPromptsTests : IDisposable
         await Pick(list, "the prompt that failed");
         Assert.Equal(["the prompt that failed over there"], PromptsShown(panel));
         Assert.True(panel.Find("textarea.chat-input").HasAttribute("disabled"));
-        await panel.InvokeAsync(() => panel.FindComponent<ChatStream>().Find(".chat-retry").Click());
-        await Task.Delay(100);
+        await panel.InvokeAsync(() => panel.FindComponent<ChatStream>().Find(".chat-retry").ClickAsync(new MouseEventArgs()));   // the handler has ended when this returns: a send would be running by now
         Assert.False(chat.Running);
         Assert.Equal(["the prompt that failed over there"], PromptsShown(panel));
         Assert.DoesNotContain(agent.Received, m => (string?)m["method"] == "session/prompt");
@@ -418,7 +417,7 @@ public sealed class FindingPromptsTests : IDisposable
         // Enter in the input sends the next turn of the adopted chat
         await panel.InvokeAsync(() => panel.FindComponent<ChatInput>().Find("textarea.chat-input").Input("the next prompt"));
         Task sent = panel.InvokeAsync(() => panel.FindComponent<ChatInput>().Find("textarea.chat-input").KeyDownAsync(new KeyboardEventArgs { Key = "Enter" }));
-        PermissionPart next = await ChatTurns.WaitingPermissionAsync(chat, Wait);
+        PermissionPart next = await ChatTurns.WaitingPermissionAsync(chat);
         panel.WaitForAssertion(() => Assert.Equal(["the older chat", "the next prompt"], PromptsShown(panel)), Wait);
         Assert.Empty(panel.FindAll(".chat-stored"));
         await chat.AnswerAsync(next, "allow").WaitAsync(Wait);
@@ -432,7 +431,7 @@ public sealed class FindingPromptsTests : IDisposable
         int item = repo.CreateItem("Demo item for a filtered column");
         await using FakeAcpAgent agent = new("all") { BoardItem = item };
         await using ChatSession chat = new(agent, new BoardBridge());
-        await ChatTurns.AnsweredAsync(chat, "first look", repo.Path, Wait);
+        await ChatTurns.AnsweredAsync(chat, "first look", repo.Path);
         await using BunitContext ctx = NewContext(chat);
         UiService ui = ctx.Services.GetRequiredService<UiService>();
         ui.Panes.Navigate(ui.Panes.Active, $"item/{item}");
@@ -444,14 +443,13 @@ public sealed class FindingPromptsTests : IDisposable
         // Turn into note on a reply the filter copied: the real turn's reply gets the note, and the filtered bubble shows its link
         await panel.InvokeAsync(() => panel.FindAll(".chat-turns .bubble.reply")[0].DoubleClick());
         await panel.InvokeAsync(() => panel.FindAll(".chat-turns [role=menu] [role=menuitem]").Single(i => i.TextContent.Trim() == "Turn into note").Click());
-        System.Diagnostics.Stopwatch waited = System.Diagnostics.Stopwatch.StartNew();   // the note is written by the project's board writer, on the pool (#wi254 C3)
-        while (chat.Turns[0].Parts.OfType<ReplyPart>().First().Note is null && waited.Elapsed < Wait) await Task.Delay(20);
+        await BoardWriter.Idle();   // the note is written by the project's board writer, on the pool (#wi254 C3): its queue is empty once the note is on the reply
         int note = Assert.IsType<int>(chat.Turns[0].Parts.OfType<ReplyPart>().First().Note);
         panel.WaitForAssertion(() => Assert.Equal($"→ #n{note}", panel.Find(".chat-turns .bubble-note").TextContent.Trim()), Wait);
 
         // a permission the next turn waits on shows through the filter, and its button answers the real turn
         Task second = chat.SendAsync("second look", repo.Path);
-        await ChatTurns.WaitingPermissionAsync(chat, Wait);
+        await ChatTurns.WaitingPermissionAsync(chat);
         panel.WaitForAssertion(() => Assert.NotEmpty(panel.FindAll(".chat-turns .bubble.perm button.perm-option")), Wait);
         await panel.InvokeAsync(() => panel.FindAll(".chat-turns .bubble.perm button.perm-option").Single(b => b.GetAttribute("data-option") == "allow").ClickAsync(new MouseEventArgs()));
         await second.WaitAsync(Wait);
@@ -461,7 +459,7 @@ public sealed class FindingPromptsTests : IDisposable
         chat.Turns[0].Error = "The agent stopped: it broke";
         panel.Render();
         Task again = panel.InvokeAsync(() => panel.FindComponent<ChatStream>().Find(".chat-retry").ClickAsync(new MouseEventArgs()));
-        PermissionPart third = await ChatTurns.WaitingPermissionAsync(chat, Wait);
+        PermissionPart third = await ChatTurns.WaitingPermissionAsync(chat);
         Assert.Equal(3, chat.Turns.Count);
         Assert.Equal("first look", chat.Turns[2].Prompt);
         await chat.AnswerAsync(third, "allow").WaitAsync(Wait);
@@ -502,7 +500,7 @@ public sealed class FindingPromptsTests : IDisposable
         int item = repo.CreateItem("Demo item for the indexed list");
         await using (FakeAcpAgent older = new("all") { BoardItem = item })
         await using (ChatSession done = new(older, new BoardBridge(), store))
-            await ChatTurns.AnsweredAsync(done, "the indexed chat about the readme", repo.Path, Wait);
+            await ChatTurns.AnsweredAsync(done, "the indexed chat about the readme", repo.Path);
         await BoardWriter.Idle().WaitAsync(Wait);
         string file = Assert.Single(Directory.GetFiles(storage.ChatsFolder(repo.Path), "*.jsonl"));
         await using FakeAcpAgent agent = new("reply");
@@ -514,7 +512,7 @@ public sealed class FindingPromptsTests : IDisposable
         IRenderedComponent<ChatList> list = ctx.Render<ChatList>();
 
         IElement listed = Assert.Single(list.FindAll(".ov-chats .ov-chat"));
-        Assert.Contains("the indexed chat about the readme", listed.TextContent);
+        Assert.Contains("the indexed chat about the readme", listed.GetAttribute("title"));
         Assert.Contains($"#wi{item}", listed.QuerySelector(".ov-chips")!.TextContent);
         Assert.DoesNotContain("read only", listed.TextContent);
         Assert.Empty(store.List(repo.Path));   // the files cannot be read now: the list came from the index
@@ -528,7 +526,7 @@ public sealed class FindingPromptsTests : IDisposable
         await using (FakeAcpAgent older = new("all") { BoardItem = item })
         await using (ChatSession done = new(older, new BoardBridge(), store))
         {
-            await ChatTurns.AnsweredAsync(done, "first: log it and edit the readme", repo.Path, Wait);   // a reply "I will log what I find", the tool "Edit README.md", a subtask-added event
+            await ChatTurns.AnsweredAsync(done, "first: log it and edit the readme", repo.Path);   // a reply "I will log what I find", the tool "Edit README.md", a subtask-added event
             older.Script = "reply";
             await done.SendAsync("second: plain talk", repo.Path).WaitAsync(Wait);
         }

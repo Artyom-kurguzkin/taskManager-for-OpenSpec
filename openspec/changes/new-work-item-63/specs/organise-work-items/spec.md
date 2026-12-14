@@ -23,7 +23,7 @@ The width the owner dragged the items column to SHALL be saved with the view opt
 - **THEN** the items column is 520px wide
 
 ### Requirement: Arrow keys move a selected calendar item
-In the calendar, Arrow Up and Arrow Down SHALL move the selected items one place up or down in their group through the same code and the same saved manual order as the list's arrow keys, and at a group's edge into the neighbouring group as the list does; Arrow Left and Arrow Right SHALL keep scrolling the timeline.
+In the calendar, Arrow Up and Arrow Down SHALL move the selected items one place in their group, and at a group's edge into the neighbouring group, by the list's code and its saved manual order; with rows set, the same across the row's sub-groups and on into the next row. Arrow Left and Arrow Right SHALL keep scrolling the timeline.
 
 #### Scenario: Move down
 - **WHEN** one item is selected in a calendar group and the owner presses Arrow Down
@@ -32,3 +32,19 @@ In the calendar, Arrow Up and Arrow Down SHALL move the selected items one place
 #### Scenario: Sideways
 - **WHEN** an item is selected in the calendar and the owner presses Arrow Right
 - **THEN** nothing moves and the timeline scrolls as without a selection
+
+#### Scenario: Down from a group's last item
+- **WHEN** the selected item is the last of its calendar group and the owner presses Arrow Down
+- **THEN** the item moves to the start of the next group, takes that group's value of the field the groups stand for (as a drop there would), and stays selected
+
+#### Scenario: Up from a group's first item
+- **WHEN** the selected item is the first of its calendar group and the owner presses Arrow Up
+- **THEN** the item moves to the end of the previous group and takes that group's value
+
+#### Scenario: Sub-groups of a row
+- **WHEN** the calendar has rows and the selected item is the last of its sub-group, and the owner presses Arrow Down
+- **THEN** the item moves to the start of the next sub-group of the same row and takes that column's value, and the row's value stays
+
+#### Scenario: Past the row's last sub-group
+- **WHEN** the calendar has rows and the selected item is the last of the row's last sub-group that has items, and the owner presses Arrow Down
+- **THEN** the item moves to the start of the first sub-group with items of the next row and takes that row's and that column's values; Arrow Up from the first item of a row's first sub-group does the same the other way, into the end of the previous row

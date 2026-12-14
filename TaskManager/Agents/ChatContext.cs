@@ -41,6 +41,7 @@ public static class ChatContext
             {
                 case ReplyPart { Text.Length: > 0 } r: sb.Append($"**Agent:** {r.Text}\n"); break;
                 case ToolPart tool when (tool.Title ?? tool.Tool) is { Length: > 0 } title: sb.Append($"- tool: {title}\n"); break;
+                case RunPart run: sb.Append($"- ran: {run.Command}\n"); break;
                 case EventPart e: sb.Append($"- #wi{e.Item} {e.Kind}: {e.Say}\n"); break;
             }
         if (t.Error is { } error) sb.Append($"- ended: {error}\n");

@@ -26,11 +26,11 @@
                     <div class="nav-arr">
                     @foreach (string name in arrangements)
                     {
-                        <div class="arr-row"><button type="button" class="arr-open nm" aria-label="Open arrangement @name" data-hint="Open @name" @onclick="() => OpenArrangement(name)">@name</button>
+                        <div class="arr-row"><MenuItem Look="arr-open nm" aria-label="@($"Open arrangement {name}")" data-hint="@($"Open {name}")" OnClick="() => OpenArrangement(name)">@name</MenuItem>
                             <button class="ic" aria-label="Delete arrangement @name" data-hint="Delete" @onclick="() => DeleteArrangement(name)">@Ui.Icon("trash")</button></div>
                     }
                     <div class="arr-new">
-                        <input @key="saves" class="box text-in arr-name" data-sk placeholder="Name…" maxlength="40" aria-label="Arrangement name" @oninput="e => arrName = e.Value?.ToString() ?? string.Empty" @onkeydown="SaveOnEnter" />
+                        <input @key="saves" class="box text-in arr-name" data-sk placeholder="Name…" maxlength="40" aria-label="Arrangement name" @oninput="e => arrName = e.Value?.ToString() ?? string.Empty" @onkeydown="SaveOnEnter" @onkeydown:stopPropagation="true" />   @* typing a name is the box's: the list's keys (letters of the saved names) never see it *@
                         <button type="button" class="nav-pill arr-save" data-hint="Save the arrangement under this name (an existing one is updated)" @onclick="SaveArrangement">save as</button>
                     </div>
                     </div>
@@ -423,6 +423,7 @@
     private void SaveOnEnter(KeyboardEventArgs e)
     {
         if (e.Key == "Enter") SaveArrangement();
+        else if (e.Key == "Escape") arrMenu?.Close();
     }
 
     private Dictionary<string, IReadOnlyList<string>> catValues = [];
@@ -490,7 +491,7 @@
     private void ReadCommitsLater(string? root)
     {
         long mine = ++commitReads;
-        _ = Task.Run(() =>   // carries the window's ambient state
+        _ = Ui.BackgroundOf(Services)(() =>   // carries the window's ambient state
         {
             IReadOnlyList<(string, string)> read;
             try

@@ -66,7 +66,7 @@ public class LinkingBoardEventsToPromptsTests
             await chat.SendAsync("note two", repo.Path).WaitAsync(Wait);
             first.Script = "die";
             await chat.SendAsync("the agent dies here", repo.Path).WaitAsync(Wait);
-            for (int i = 0; i < 100 && !first.Closed; i++) await Task.Delay(50);   // the chat has dropped the dead connection
+            await first.WhenClosed();   // the chat has dropped the dead connection
             Assert.True(first.Closed);
             await chat.SendAsync("note three", repo.Path).WaitAsync(Wait);   // a new agent session: a new chat file
 
@@ -106,7 +106,7 @@ public class LinkingBoardEventsToPromptsTests
         await using FakeAcpAgent agent = new("all") { BoardItem = item };
         await using ChatSession chat = new(agent, new BoardBridge()) { Id = "c4test" };
 
-        ChatSession.Turn turn = await ChatTurns.AnsweredAsync(chat, "log it", repo.Path, Wait);
+        ChatSession.Turn turn = await ChatTurns.AnsweredAsync(chat, "log it", repo.Path);
 
         Assert.Equal([FakeAcpAgent.All.EditId], turn.Parts.OfType<ToolPart>().Select(t => t.Id));   // the three board calls are not tool bubbles: one place per fact
         EventPart[] events = [.. turn.Parts.OfType<EventPart>()];

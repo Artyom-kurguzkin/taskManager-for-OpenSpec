@@ -5,14 +5,15 @@ namespace TaskManager.AppState;
 public enum ToastKind { Info, Success, Warning }
 
 /// <summary>What the open worklog shows: which kinds of entry (notes, decisions, created and status events, links, subtask events, edits) and whose. Set from the side menu.</summary>
-public sealed record WorklogFilters(bool Notes = true, bool Decisions = true, bool Events = true, bool Links = true, bool Subtasks = true, bool Edits = true, string Who = "all", bool Bugs = true, bool Questions = true, bool Pending = true)
+public sealed record WorklogFilters(bool Notes = true, bool Decisions = true, bool Events = true, bool Links = true, bool Subtasks = true, bool Edits = true, string Who = "all", bool Bugs = true, bool Questions = true, bool Pending = true, bool Asks = true, bool Replies = true, bool Commands = true, bool Threads = true)
 {
     /// <summary>The kinds the pills of the side menu switch, in their order.</summary>
-    public static readonly IReadOnlyList<string> Kinds = ["Notes", "Decisions", "Bugs", "Questions", "Pending", "Events", "Links", "Subtasks", "Edits"];
+    public static readonly IReadOnlyList<string> Kinds = ["Notes", "Decisions", "Bugs", "Questions", "Pending", "Events", "Links", "Subtasks", "Edits", "Asks", "Replies", "Commands", "Threads"];   // #wi280 D: the last four are the chats' rows (an item's feed-chat and its threads)
 
     public bool Has(string kind) => kind switch
     {
         "Notes" => Notes, "Decisions" => Decisions, "Bugs" => Bugs, "Questions" => Questions, "Pending" => Pending, "Events" => Events, "Links" => Links, "Subtasks" => Subtasks, "Edits" => Edits,
+        "Asks" => Asks, "Replies" => Replies, "Commands" => Commands, "Threads" => Threads,
         _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, null),
     };
 
@@ -20,13 +21,14 @@ public sealed record WorklogFilters(bool Notes = true, bool Decisions = true, bo
     {
         "Notes" => this with { Notes = on }, "Decisions" => this with { Decisions = on }, "Bugs" => this with { Bugs = on }, "Questions" => this with { Questions = on }, "Pending" => this with { Pending = on }, "Events" => this with { Events = on },
         "Links" => this with { Links = on }, "Subtasks" => this with { Subtasks = on }, "Edits" => this with { Edits = on },
+        "Asks" => this with { Asks = on }, "Replies" => this with { Replies = on }, "Commands" => this with { Commands = on }, "Threads" => this with { Threads = on },
         _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, null),
     };
 
     public bool AllKinds => Kinds.All(Has);
 
     /// <summary>Every kind on again; who stays.</summary>
-    public WorklogFilters ShowAllKinds() => this with { Notes = true, Decisions = true, Bugs = true, Questions = true, Pending = true, Events = true, Links = true, Subtasks = true, Edits = true };
+    public WorklogFilters ShowAllKinds() => this with { Notes = true, Decisions = true, Bugs = true, Questions = true, Pending = true, Events = true, Links = true, Subtasks = true, Edits = true, Asks = true, Replies = true, Commands = true, Threads = true };
 
     /// <summary>
     /// A click on one kind's pill. With every kind on it shows only that one (the quick filter); otherwise it adds the kind or takes it out.
@@ -40,7 +42,7 @@ public sealed record WorklogFilters(bool Notes = true, bool Decisions = true, bo
 }
 
 /// <summary>What the side menu can do for the open worklog: the entries of its day menu, for today.</summary>
-public sealed record WorklogActions(Action AddNote, Action AddDecision, Action LinkDocument, Action LinkTest, Action LinkCommit, Action AddSubtask, Func<bool>? CanLinkTest = null, Func<bool>? CanLinkCommit = null, Action<DateTime>? JumpTo = null, Action? AddBug = null, Action? JumpToDescription = null, Action? AddQuestion = null, Action? AddPending = null);
+public sealed record WorklogActions(Action AddNote, Action AddDecision, Action LinkDocument, Action LinkTest, Action LinkCommit, Action AddSubtask, Func<bool>? CanLinkTest = null, Func<bool>? CanLinkCommit = null, Action<DateTime>? JumpTo = null, Action? AddBug = null, Action? JumpToDescription = null, Action? AddQuestion = null, Action? AddPending = null, Action? AddAsk = null, Action? RunCommand = null, Action? NewThread = null);
 
 /// <summary>
 /// A day of the worklog feed as the side menu lists it: Date is DateTime.MinValue for the "Linked earlier" group; Count is the entries shown.
@@ -68,6 +70,12 @@ public sealed class UiService
     private int nextToast;
 
     public event Action? Changed;
+
+    /// <summary>The clock the busy panel's short wait and the toasts' lifetimes run on (a test moves it by hand).</summary>
+    public TimeProvider Clock { get; init; } = TimeProvider.System;
+
+    /// <summary>What runs a slow step off the window's thread; null: <see cref="Helpers.Ui.DefaultBackground"/>.</summary>
+    public Func<Action, Task>? Background { get; init; }
 
     /// <summary>Where each view was scrolled to (top, left) when the user left it, by repository and view: it comes back to the same spot (#wi202). Per window, never saved.</summary>
     public System.Collections.Concurrent.ConcurrentDictionary<(string Repo, string View), (double Top, double Left)> ScrollSpots { get; } = new();
@@ -97,6 +105,7 @@ public sealed class UiService
     }
 
     private readonly List<WorklogState> worklogs = [];
+    private WorklogState? parting;   // the paneless worklog that closed when the window split: the first pane's worklog takes its filters
 
     /// <summary>The worklog the side menu speaks for: the one in the active pane (one with no pane counts for whichever is active), or none.</summary>
     private WorklogState? Current => worklogs.FirstOrDefault(w => w.Pane == Panes.Active) ?? worklogs.FirstOrDefault(w => w.Pane is null);
@@ -253,6 +262,12 @@ public sealed class UiService
     public void OpenWorklog(WorklogActions actions, Pane? pane = null, string? me = null)
     {
         WorklogState? before = worklogs.FirstOrDefault(w => w.Pane == pane);
+        // the window splitting (an item's thread opened in a new pane) draws the page that had no pane in the first pane: it is the same feed, so its filters come with it
+        // (also when its old page went first: CloseWorklog kept them in parting)
+        if (before is null && pane is not null && Panes.All.Count > 1 && Panes.All[0] == pane) before = worklogs.FirstOrDefault(w => w.Pane is null) ?? parting;
+        // and back to one pane: the page left is drawn again with no pane, so the feed of the pane that is left (or that just went) brings its filters
+        if (before is null && pane is null && Panes.All.Count == 1) before = worklogs.FirstOrDefault(w => w.Pane == Panes.All[0]) ?? parting;
+        parting = null;
         WorklogState state = new(actions, pane);   // days belong to one item's feed
         if (before is not null)
         {
@@ -269,15 +284,32 @@ public sealed class UiService
     {
         if (StateOf(actions) is not { } w) return;
         worklogs.Remove(w);
+        parting = w.Pane is null && Panes.All.Count > 1 ? w             // the window was split: the page that had no pane is drawn again in its pane
+                : w.Pane is not null && Panes.All.Count == 1 && Panes.All[0] == w.Pane ? w   // back to one pane: the pane's page is drawn again with no pane
+                : null;
         WorklogChanged?.Invoke();
+    }
+
+    /// <summary>Fired by <see cref="ShowWorklogFilter"/>: the side menu puts the focus on its Worklog filter block (#wi280 G).</summary>
+    public event Action? WorklogFilterAsked;
+
+    /// <summary>
+    /// A click on the feed's strip, off a dot (#wi280 G): the side menu opens (it expands when collapsed) at the Worklog filter block, whose first pill takes the focus. Nothing when no worklog is open.
+    /// </summary>
+    public void ShowWorklogFilter()
+    {
+        if (Current is null) return;
+        if (!MenuExpanded) ToggleMenuExpanded();
+        WorklogFilterAsked?.Invoke();
     }
 
     /// <summary>A click on a kind's pill in the Worklog block: see <see cref="WorklogFilters.Click"/>.</summary>
     public void ClickWorklogKind(string kind) => FilterWorklog(WorklogFilter.Click(kind));
 
-    public void FilterWorklog(WorklogFilters filters)
+    /// <summary>Sets the filters of the worklog opened with <paramref name="of"/>, whichever pane is the active one (the active pane's worklog when null: the side menu's own pills).</summary>
+    public void FilterWorklog(WorklogFilters filters, WorklogActions? of = null)
     {
-        if (Current is not { } w || filters == w.Filter) return;
+        if (StateOf(of) is not { } w || filters == w.Filter) return;
         if (filters.Who != w.Filter.Who) w.WhoIsMe = false;   // the user's choice is kept from here on
         w.Filter = filters;
         WorklogChanged?.Invoke();
@@ -413,8 +445,8 @@ public sealed class UiService
     {
         BusyText = text;
         Changed?.Invoke();
-        await Task.Delay(50);   // ponytail: one render round trip
-        try { return await Task.Run(work); }
+        await Task.Delay(TimeSpan.FromMilliseconds(50), Clock);   // ponytail: one render round trip
+        try { return await Helpers.Ui.RunOn(Background ?? Helpers.Ui.DefaultBackground, work); }
         finally { BusyText = null; Changed?.Invoke(); }
     }
 
@@ -423,7 +455,7 @@ public sealed class UiService
     {
         BusyText = text;
         Changed?.Invoke();
-        await Task.Delay(50);   // ponytail: one render round trip
+        await Task.Delay(TimeSpan.FromMilliseconds(50), Clock);   // ponytail: one render round trip
         try { return await work(); }
         finally { BusyText = null; Changed?.Invoke(); }
     }
@@ -500,7 +532,7 @@ public sealed class UiService
         }
         Changed?.Invoke();
         if (lifetime == Timeout.InfiniteTimeSpan) return;
-        _ = Task.Delay(lifetime).ContinueWith(_ =>
+        _ = Task.Delay(lifetime, Clock).ContinueWith(_ =>
         {
             lock (toasts) toasts.Remove(t);
             Changed?.Invoke();

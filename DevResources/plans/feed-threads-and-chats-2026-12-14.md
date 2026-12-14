@@ -1,6 +1,6 @@
 # Feed threads and chats (#wi280)
 
-Status: planned 2026-12-14; nothing built. Waiting for the owner's go-ahead and for the sandbox spike (chunk A), which decides how chunks K and L are built.
+Status: 14 Dec: spike A done (#n1141, shapes K and L below); B, K and L being built.
 
 ## Why
 
@@ -18,7 +18,7 @@ Owner, 2026-12-14: "I want to add chat capability into the feed." Today an agent
 
 ## What others do
 
-- **Docker Sandboxes** give each agent its own git worktree and branch with `--branch <name>`, kept under `.sbx/` in the repository, with git working inside the sandbox. A plain mounted worktree has no git access. `--clone` is the alternative: a private clone the owner fetches from. https://docs.docker.com/ai/sandboxes/workflows/git/ , https://docs.docker.com/ai/sandboxes/usage/
+- **Docker Sandboxes** were reported (by a search summary) to give each agent a git worktree with `--branch <name>`; the spike found no such flag in sbx v0.53.0 nor in those pages (#n1141). A plain mounted worktree has no git access. `--clone` is the alternative: a private clone the owner fetches from. https://docs.docker.com/ai/sandboxes/workflows/git/ , https://docs.docker.com/ai/sandboxes/usage/
 - **Docker Sandboxes network policy** can deny by default and allow named hosts, and can deny by HTTP method and path. No source confirms a recipe for refusing `git push` only; the spike tests it. https://docs.docker.com/ai/sandboxes/security/policy/
 - **Our own earlier research** (`claude-sandbox-research-2026-11-25.md`): a `.git` shared between Linux git in the sandbox and Windows git on the host breaks worktree paths and the index. That is why `.git` is read-only today.
 - **Chat products** (Claude, ChatGPT) branch a conversation when an earlier prompt is edited. They fork the session. We do not need that: a thread starts a new session that is told where in the feed it begins.
@@ -85,7 +85,12 @@ Add entry → Run command (r): one line, run with `sbx exec` in the item's sandb
 
 ### Worktrees (chunk K) and rules (chunk L)
 
-Depends on the spike. The intended shape: the chat settings bar gets "Work in the item's worktree"; with it on, the item's chats run in a worktree on branch `wi<N>` made the Docker way (`--branch`). Settings get two blocks, "Harness (Claude Code)" with the managed-settings rules and "Sandbox" with the network and mount rules. The sandbox block refuses the push whatever the harness is.
+Shaped by the spike (decision #n1141, 14 Dec). `sbx` v0.53.0 has no `--branch` (only `--clone`); the docs' host-worktree route gives no git inside. So the app makes the worktree itself:
+
+- **K.** The chat settings bar gets "Work in the item's worktree". With it on, the item's chats run in a worktree made on the host (`git worktree add`, **without** relative paths: the sandbox's git 2.47 rejects `extensions.relativeWorktrees`) on branch `wi<N>/work`, in a folder **outside** the repository the main sandbox mounts. One sandbox per item (`<project sandbox>-wi<N>`, with `--memory` set), since mounts are fixed at creation; the global Claude login serves it, no new login. Mounts: the worktree read-write; the main `.git` read-only except `worktrees/wi<N>`, `objects`, `refs/heads/wi<N>`, `logs/refs/heads/wi<N>` read-write; the worktree's `commondir` and `gitdir` as single read-only files; a Linux-form `.git` file read-only over the worktree's `.git`; an empty read-only `openspec/`. On the host, `git update-index --skip-worktree` on the tracked openspec files so `git add -A` never commits the board as deleted.
+- **L.** Settings show two blocks: "Harness (Claude Code)" (the managed-settings rules, push denied as today) and "Sandbox" (network policy). The sandbox block refuses pushes for every git host the owner allows: `sbx policy deny network --sandbox <name> <host> --method ANY --path '/**/git-receive-pack'` and `--method ANY --path '/**/info/refs' --query service=git-receive-pack`, re-added at every create (rules go with `sbx rm`). Port 22 (ssh) is never allowed.
+
+Security (from the spike): a writable `.git/worktrees/<n>/commondir` lets the agent point host git at a config with `core.fsmonitor` and run code on the host at the next `git status` (shown in the spike). The single-file read-only mounts close it and are required, with a test. `config.worktree` stays writable but ignored while `extensions.worktreeConfig` is off: the app checks that it is off and refuses to make a worktree otherwise. Harmless noise: ref updates print a `packed-refs.lock` read-only error with exit 0.
 
 ## Risks
 

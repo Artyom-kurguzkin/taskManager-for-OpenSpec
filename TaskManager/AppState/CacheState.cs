@@ -38,6 +38,8 @@ internal sealed class CacheState
     public readonly System.Collections.Concurrent.ConcurrentDictionary<string, IndexDb> Indexes = new(StringComparer.OrdinalIgnoreCase);
     /// <summary>How long a writer waits with no commit before its index's idle maintenance (WAL checkpoint, FTS optimize); a test makes it short.</summary>
     public TimeSpan IndexIdleAfter = TimeSpan.FromSeconds(10);
+    /// <summary>The clock of the caches' waits (the index's idle timer, the searches' quiet time); a test moves it by hand.</summary>
+    public TimeProvider Time = TimeProvider.System;
     /// <summary>A test seam: called inside an index commit's transaction before it commits (a test throws, as a kill mid-transaction would leave it). Null in the app.</summary>
     public Action? IndexBeforeCommit;
     /// <summary>A test seam: called by a start's paint from the index database right before it reads the database (a test holds it, as a slow first launch would). Null in the app.</summary>

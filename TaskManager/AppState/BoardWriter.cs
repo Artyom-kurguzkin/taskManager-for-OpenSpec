@@ -469,7 +469,7 @@ public sealed class BoardWriter : IDisposable
     /// <summary>The command that brings the persisted index up to date and checkpoints it (<see cref="ItemsCache.SaveIndex"/>): the load's end, the app's exit.</summary>
     public const string SaveIndexCommand = "SaveIndex";
 
-    private Timer? idleTimer;
+    private ITimer? idleTimer;
 
     /// <summary>
     /// #wi254 C8: after the command, one transaction of the persisted index with what it changed (rows and meta, the <see cref="Seq"/> it moved to): the writer is the database's only writer, and
@@ -488,7 +488,7 @@ public sealed class BoardWriter : IDisposable
             }
             if (!wrote || command.Name == IndexIdle) return;
             TimeSpan after = caches.IndexIdleAfter;
-            if (idleTimer is null) idleTimer = new Timer(_ => Once(IndexIdle, () =>
+            if (idleTimer is null) idleTimer = caches.Time.CreateTimer(_ => Once(IndexIdle, () =>
             {
                 IndexDb.Of(Root)?.Maintain(optimizeFts: false);
                 _ = Task.Run(() => Caches.TrimMemory("a burst of commands"));   // off the writer (#wi254 2.18)

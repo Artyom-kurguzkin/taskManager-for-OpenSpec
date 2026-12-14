@@ -16,10 +16,10 @@ public static class AgentGuide
 {
     public const string FileName = "REPO-TASKS.md";
     private const string Marker = "<!-- repo-tasks-guide v";
-    private const int Version = 28;   // 28: agents reach the board over HTTP (http://127.0.0.1:7431/mcp, Bearer RTM_TOKEN); the stdio relay is gone; 27: chats stay on the computer that ran them, the sync no longer carries them; 26: the supervisor merges finished chunks itself, uncommitted, and finishes before it reports; 25: #wi263, board_chats searches and reads the project's past chats; 24: #wi260, board_attachment reads an attachment and board_attach stores one; 23: #wi217, `agent` is required on every write and a person's name is refused (no RTM_AGENT default); 22: #wi254, an event goes to board_log, not board_note; 21: #wi254 C7, a worktree's path reaches the base checkout's board; 20: #wi248, the owner creates and moves items; agents work inside them
+    private const int Version = 28;   // 28: agents reach the board over HTTP (http://127.0.0.1:7431/mcp, loopback, no token); the stdio relay is gone; 27: chats stay on the computer that ran them, the sync no longer carries them; 26: the supervisor merges finished chunks itself, uncommitted, and finishes before it reports; 25: #wi263, board_chats searches and reads the project's past chats; 24: #wi260, board_attachment reads an attachment and board_attach stores one; 23: #wi217, `agent` is required on every write and a person's name is refused (no RTM_AGENT default); 22: #wi254, an event goes to board_log, not board_note; 21: #wi254 C7, a worktree's path reaches the base checkout's board; 20: #wi248, the owner creates and moves items; agents work inside them
 
     /// <summary>
-    /// The .mcp.json entry that connects to the app's HTTP endpoint (<c>http://127.0.0.1:7431/mcp</c>, Bearer token from <c>RTM_TOKEN</c>).
+    /// The .mcp.json entry that connects to the app's HTTP endpoint (<c>http://127.0.0.1:7431/mcp</c>, loopback, no token).
     /// Shown in the guide and on the Settings page.
     /// </summary>
     public static string McpSnippet() => """
@@ -27,15 +27,14 @@ public static class AgentGuide
           "mcpServers": {
             "repo-tasks": {
               "type": "http",
-              "url": "http://127.0.0.1:7431/mcp",
-              "headers": { "Authorization": "Bearer ${RTM_TOKEN}" }
+              "url": "http://127.0.0.1:7431/mcp"
             }
           }
         }
         """.Replace("\r\n", "\n");
 
     /// <summary>The one-line CLI equivalent of <see cref="McpSnippet"/>.</summary>
-    public static string McpAddCommand() => "claude mcp add --transport http repo-tasks http://127.0.0.1:7431/mcp --header \"Authorization: Bearer ${RTM_TOKEN}\"";
+    public static string McpAddCommand() => "claude mcp add --transport http repo-tasks http://127.0.0.1:7431/mcp";
 
     /// <summary>Writes the guide when it is missing, an older copy of ours, or ours with another plans folder.</summary>
     public static GuideChange Ensure(string repoRoot, string plansDir, string attachmentsDir = SettingsStore.DefaultAttachmentsDir)
@@ -81,7 +80,7 @@ public static class AgentGuide
         ```
 
         - The app serves the board over HTTP in its own process (there is no separate server to start): the client connects straight to it, and when the app closes the server closes with it.
-        - Set an `RTM_TOKEN` environment variable to a secret of your choice: the app uses it as its bearer token when it is set (otherwise a random token in `%LOCALAPPDATA%/RepoTaskManager/token`, created on first use), and the `.mcp.json` entry above sends the same `RTM_TOKEN`. Keep it out of git; never commit or paste it.
+        - It listens on 127.0.0.1 only, for local access, and needs no token: any MCP client on this computer connects to the address above as it is, nothing to set up.
         - The same in one command: `{{McpAddCommand()}}` (add `--scope project` to write `.mcp.json`).
         - Every write (`board_update`, `board_note`, `board_log`, `board_attach`) requires `agent`: your own name as the agent (e.g. `Claude wi12`). There is no default. A missing name is refused, and so is a person's: the repository's git user.name, a commit author or anyone saved as a contributor on an item. The tools are used by agents only.
         - The server runs only while the app is open, so the user has to open the app first (a tool call made while it is closed returns an error saying so).

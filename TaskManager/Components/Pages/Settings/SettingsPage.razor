@@ -404,7 +404,7 @@
 
     private async Task RebuildIndex(string repo)
     {
-        await Task.Run(() => Workspace.RebuildIndex(repo));   // reads every item of the project: on the pool (#wi247 1.39)
+        await Ui.BackgroundOf(Services)(() => Workspace.RebuildIndex(repo));   // reads every item of the project: on the pool (#wi247 1.39)
         Popups.Toast($"Rebuilt the index of {ProjectName(repo)}.");
     }
 

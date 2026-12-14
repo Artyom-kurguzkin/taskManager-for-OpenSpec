@@ -157,18 +157,15 @@ public sealed class EditingTheFeedByDoubleClickTests : IDisposable
         await feed.InvokeAsync(() => feed.Find(".wk-edit textarea").Input("What goes in it, and for whom"));
         await feed.InvokeAsync(() => feed.Find(".wk-edit").FocusOut());   // leaving the editor saves it
 
-        Subtask? made = null;
-        Assert.True(SpinWait.SpinUntil(() =>   // the save runs in the board writer, on the pool
-        {
-            using IDisposable inRepo = OpenSpecStoreApi.InRepo(repo.Path);
-            made = WorkItemsApi.Get(item)?.Subtasks.SingleOrDefault(s => s.Text.StartsWith("Write the guide"));
-            return made is not null;
-        }, Wait), "no subtask was made");
+        await Quiet.WritersAsync();   // the save runs in the board writer, on the pool: its queue is empty once it ran
+        Subtask? made;
         using (OpenSpecStoreApi.InRepo(repo.Path))
         {
+            made = WorkItemsApi.Get(item)?.Subtasks.SingleOrDefault(s => s.Text.StartsWith("Write the guide"));
+            Assert.True(made is not null, "no subtask was made");
             (string _, int? noteId) = NotesApi.SubtaskReference(made!.Text);
             Assert.NotNull(noteId);
-            Assert.True(SpinWait.SpinUntil(() => NotesApi.Get(noteId!.Value)?.Body.Trim() == "What goes in it, and for whom", Wait), "the note does not hold the description");   // the note keeps the description
+            Assert.True(NotesApi.Get(noteId!.Value)?.Body.Trim() == "What goes in it, and for whom", "the note does not hold the description");   // the note keeps the description
         }
         feed.WaitForAssertion(() => Assert.Empty(feed.FindAll(".wk-subtask-new")), Wait);
     }
@@ -312,12 +309,12 @@ public sealed class EditingTheFeedByDoubleClickTests : IDisposable
 
         await feed.InvokeAsync(() => feed.Find($".wk-e[data-note='{pending}'] .wk-tick").Click());
         await feed.InvokeAsync(() => feed.Find($".wk-e[data-note='{bug}'] .wk-tick").Click());
-        Assert.True(SpinWait.SpinUntil(() =>
+        await Quiet.WritersAsync();   // the ticks are commands of the board writer, on the pool
+        using (OpenSpecStoreApi.InRepo(repo.Path))
         {
-            using IDisposable inRepo = OpenSpecStoreApi.InRepo(repo.Path);
             bool ticked = WorkItemsApi.Get(item)?.Subtasks.Any(s => NotesApi.SubtaskReference(s.Text).Note == pending && s.Done) == true;
-            return ticked && NotesApi.Get(bug)?.ResolvedAt is not null;
-        }, Wait), "the click did not tick the subtask and resolve the bug");
+            Assert.True(ticked && NotesApi.Get(bug)?.ResolvedAt is not null, "the click did not tick the subtask and resolve the bug");
+        }
         feed.WaitForAssertion(() => Assert.Equal("true", feed.Find($".wk-e[data-note='{pending}'] .wk-tick").GetAttribute("aria-checked")), Wait);
 
         string css = AppCss();
@@ -342,11 +339,9 @@ public sealed class EditingTheFeedByDoubleClickTests : IDisposable
         await feed.InvokeAsync(() => feed.Find(".wk-edit textarea").Input("Check the export\nfor every format"));
         await feed.InvokeAsync(() => feed.Find(".wk-edit").FocusOut());
 
-        Assert.True(SpinWait.SpinUntil(() =>
-        {
-            using IDisposable inRepo = OpenSpecStoreApi.InRepo(repo.Path);
-            return WorkItemsApi.Get(item)?.Subtasks.Any(s => s.Text == $"Check the export #n{draft}") == true && NotesApi.Get(draft)?.Title == "Check the export";
-        }, Wait), "the subtask or the note's title is not the first line");
+        await Quiet.WritersAsync();
+        using (OpenSpecStoreApi.InRepo(repo.Path))
+            Assert.True(WorkItemsApi.Get(item)?.Subtasks.Any(s => s.Text == $"Check the export #n{draft}") == true && NotesApi.Get(draft)?.Title == "Check the export", "the subtask or the note's title is not the first line");
         using (OpenSpecStoreApi.InRepo(repo.Path)) Assert.Equal("Check the export\nfor every format", NotesApi.Get(draft)!.Body.Trim());
         feed.WaitForAssertion(() =>
         {
@@ -370,11 +365,9 @@ public sealed class EditingTheFeedByDoubleClickTests : IDisposable
         await feed.InvokeAsync(() => feed.Find(".wk-edit textarea").Input("  \n "));   // blanks only: nothing written
         await feed.InvokeAsync(() => feed.Find(".wk-edit").FocusOut());
 
-        Assert.True(SpinWait.SpinUntil(() =>
-        {
-            using IDisposable inRepo = OpenSpecStoreApi.InRepo(repo.Path);
-            return NotesApi.Get(draft) is null;
-        }, Wait), "the empty subtask was kept as a note");
+        await Quiet.WritersAsync();
+        using (OpenSpecStoreApi.InRepo(repo.Path))
+            Assert.True(NotesApi.Get(draft) is null, "the empty subtask was kept as a note");
         using (OpenSpecStoreApi.InRepo(repo.Path)) Assert.Empty(WorkItemsApi.Get(item)!.Subtasks);
         feed.WaitForAssertion(() => Assert.Empty(feed.FindAll($"article.wk-e[data-note='{draft}']")), Wait);
     }
@@ -423,15 +416,13 @@ public sealed class EditingTheFeedByDoubleClickTests : IDisposable
             await feed.InvokeAsync(() => feed.Find($".wk-e[data-note='{note}']").DoubleClick());
             feed.WaitForElement("[role=menu]", Wait);
             await feed.InvokeAsync(() => feed.FindAll("[role=menu] [role=menuitem]").First(i => i.TextContent.Trim() == PromoteChoice).Click());
-            WorkItem? made = null;
-            Assert.True(SpinWait.SpinUntil(() =>
-            {
-                using IDisposable inRepo = OpenSpecStoreApi.InRepo(repo.Path);
+            await Quiet.WritersAsync();   // the promotion is one command of the board writer, on the pool
+            WorkItem? made;
+            using (OpenSpecStoreApi.InRepo(repo.Path))
                 made = WorkItemsApi.GetAll().FirstOrDefault(w => w.Id != item && WorkItemsApi.GetDescription(w.Id).Contains($"#n{note}"));
-                return made is not null;
-            }, Wait), "no work item was made from the entry");
+            Assert.True(made is not null, "no work item was made from the entry");
             feed.WaitForAssertion(() => Assert.Equal("true", feed.Find($".wk-e[data-note='{note}'] .wk-tick").GetAttribute("aria-checked")), Wait);
-            Assert.True(SpinWait.SpinUntil(() => repo.Events(made!.Id).Any(e => e.Kind == "made-from-note"), Wait), "the new item's feed does not say where it came from");
+            Assert.True(repo.Events(made!.Id).Any(e => e.Kind == "made-from-note"), "the new item's feed does not say where it came from");
             using IDisposable read = OpenSpecStoreApi.InRepo(repo.Path);
             return WorkItemsApi.Get(made!.Id)!;   // as it is once every write landed
         }
@@ -482,13 +473,11 @@ public sealed class EditingTheFeedByDoubleClickTests : IDisposable
         await feed.InvokeAsync(() => feed.Find(".menu-filter").Input("Other"));
         await feed.InvokeAsync(() => feed.Find("[role=menu] [role=menuitem]").Click());
 
-        Note? moved = null;
-        Assert.True(SpinWait.SpinUntil(() =>
-        {
-            using IDisposable inRepo = OpenSpecStoreApi.InRepo(repo.Path);
+        await Quiet.WritersAsync();   // the move is one command of the board writer, on the pool
+        Note? moved;
+        using (OpenSpecStoreApi.InRepo(repo.Path))
             moved = NotesApi.Get(mine);
-            return moved?.WorkItemId == other && repo.Events(other).Any(e => e.Kind == "note-moved-in");   // the events are the move's last writes
-        }, Wait), "the note did not move");
+        Assert.True(moved?.WorkItemId == other && repo.Events(other).Any(e => e.Kind == "note-moved-in"), "the note did not move");   // the events are the move's last writes
         using (OpenSpecStoreApi.InRepo(repo.Path))
         {
             Assert.StartsWith(WorkItemsApi.Get(other)!.Path, moved!.Path);   // the file lives in the other item's folder, under its own number still
@@ -830,7 +819,8 @@ public sealed class EditingTheFeedByDoubleClickTests : IDisposable
         await feed.InvokeAsync(() => feed.FindAll("[role=menu] [role=menuitem]").First(i => i.TextContent.Trim() == "Edit").Click());
         feed.WaitForElement(".wk-edit .wk-atts .att-x", Wait);
         await feed.InvokeAsync(() => feed.Find(".wk-edit .wk-atts .att-x").Click());
-        Assert.True(SpinWait.SpinUntil(() => { using IDisposable inRepo = OpenSpecStoreApi.InRepo(repo.Path); return NotesApi.Get(mine)?.Attachments.Count == 0; }, Wait), "the attachment stayed on the note");
+        await Quiet.WritersAsync();
+        using (OpenSpecStoreApi.InRepo(repo.Path)) Assert.True(NotesApi.Get(mine)?.Attachments.Count == 0, "the attachment stayed on the note");
         feed.WaitForAssertion(() => Assert.Empty(feed.FindAll(".wk-edit .wk-atts img")), Wait);
 
         await feed.InvokeAsync(() => feed.Find(".wk-edit").FocusOut());
@@ -839,7 +829,8 @@ public sealed class EditingTheFeedByDoubleClickTests : IDisposable
         await feed.InvokeAsync(() => feed.Find(".wk-first .wk-edit .wk-atts .att-x").Click());
         feed.WaitForAssertion(() => Assert.DoesNotContain("![](", feed.Find(".wk-first .wk-edit textarea").GetAttribute("value")), Wait);
         await feed.InvokeAsync(() => feed.Find(".wk-first .wk-edit").FocusOut());
-        Assert.True(SpinWait.SpinUntil(() => { using IDisposable inRepo = OpenSpecStoreApi.InRepo(repo.Path); return WorkItemsApi.GetDescription(item).Trim() == "The words"; }, Wait), "the description kept the picture's link");
+        await Quiet.WritersAsync();
+        using (OpenSpecStoreApi.InRepo(repo.Path)) Assert.True(WorkItemsApi.GetDescription(item).Trim() == "The words", "the description kept the picture's link");
     }
 
     // #wi215 1.31 (n1024, owner 5 Dec): a note whose text only repeats its title said it twice.

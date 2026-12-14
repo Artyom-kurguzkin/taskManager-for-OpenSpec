@@ -27,7 +27,7 @@ public sealed record SearchHit(string Kind, int Id, int ItemId, string Title, st
 internal sealed partial class IndexDb : IDisposable
 {
     /// <summary>Goes up when the schema or what is kept changes; a database of another version is deleted and built again from the files.</summary>
-    internal const int SchemaVersion = 5;   // 3 (#wi254 C8b): a note's title column is its own title (no frontmatter problem), and a notes folder's look is the one both sides make (NotesLook); 4 (2.19): a note's content hash (added to a 3 in place: its rows' hashes unknown until written again); 5 (#wi263): the chat index (chats, chat_turns, chat_fts), added to a 4 in place and filled from the chat files
+    internal const int SchemaVersion = 7;   // 3 (#wi254 C8b): a note's title column is its own title (no frontmatter problem), and a notes folder's look is the one both sides make (NotesLook); 4 (2.19): a note's content hash (added to a 3 in place: its rows' hashes unknown until written again); 5 (#wi263): the chat index (chats, chat_turns, chat_fts), added to a 4 in place and filled from the chat files; 6 (#wi280 B): the chats table gets the chat's number, name, work item, thread, anchor and last activity, added to a 5 in place and filled by reading the chat files again; 7 (#wi280 D): a chat line's own time and its extras (a tool's id, status and title, an injected prompt) in chat_turns.data, added to a 6 in place and filled by reading the chat files again
 
     private const int PoolSize = 4;
 
@@ -251,7 +251,18 @@ internal sealed partial class IndexDb : IDisposable
             }
             if (version == 4)   // #wi263: the chat tables are added in place (the items and notes are kept); the chats are read from the files by the first IndexChats
             {
-                Exec(rw, ChatSchema + $"PRAGMA user_version={SchemaVersion};");
+                Exec(rw, ChatSchema + $"PRAGMA user_version={SchemaVersion};");   // the chat tables as they are now: with the identity columns
+                version = SchemaVersion;
+            }
+            if (version == 5)   // #wi280 B: the identity columns are added in place; the chat stamps are dropped so the first IndexChats reads the files again
+            {
+                Exec(rw, ChatIdentityColumns + "PRAGMA user_version=6;");
+                version = 6;
+            }
+            if (version == 6)   // #wi280 D: the lines' extras column is added in place (a 5 made by the current schema has it already); the stamps are dropped again so every chat file is read for its lines' own times
+            {
+                if ((long)(Scalar(rw, "SELECT count(*) FROM pragma_table_info('chat_turns') WHERE name = 'data'") ?? 0L) == 0) Exec(rw, ChatTurnData);
+                Exec(rw, $"DELETE FROM chat_turns; DELETE FROM chats; PRAGMA user_version={SchemaVersion};");
                 version = SchemaVersion;
             }
             if (version != SchemaVersion) { Log().LogInformation("The index of {Root} is of version {Version}, not {Schema}: it is built again from the files", Name, version, SchemaVersion); return Recreate(); }

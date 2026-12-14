@@ -750,12 +750,6 @@ public sealed class SyncingWithoutDuplicateItemsTests : IDisposable
 
     // ---- #wi254 2.12: the sync's unsent edits are the app's own writes, never what the walk found changed outside; the memory files are read inside the commands ----------
 
-    private static async Task Until(Func<bool> done)
-    {
-        for (int i = 0; i < 200 && !done(); i++) await Task.Delay(50);
-        Assert.True(done(), "it did not happen within 10 s");
-    }
-
     [Fact(DisplayName = "A file a checkout puts back to its older content, with no event, is not an unsent edit and does not go up (the storage wins); the app's own write goes up, and so does a hand edit adopted as an event")]
     public async Task OldContentACheckoutBringsBackIsNotUploaded()
     {
@@ -789,8 +783,8 @@ public sealed class SyncingWithoutDuplicateItemsTests : IDisposable
         int adopted = app.Writer.Ran(BoardWriter.AdoptEdits);
         File.WriteAllText(yaml, File.ReadAllText(yaml).Replace("Edited by hand", "Retitled by hand"));   // a hand edit: adopted as an event of this computer
         await app.Writer.Reconcile([yaml]).WaitAsync(Wait);
-        await Until(() => app.Writer.Ran(BoardWriter.AdoptEdits) > adopted);
-        await BoardWriter.Idle().WaitAsync(Wait);
+        await BoardWriter.Idle().WaitAsync(Wait);   // the walk queued the adoption before it ended: the writer's queue is empty once it ran
+        Assert.True(app.Writer.Ran(BoardWriter.AdoptEdits) > adopted, "the hand edit was not adopted");
         Assert.Contains(log, app.Sync.Unsent(a.Path));
         SyncReport? adoptedPass = await app.Sync.SyncNow(a.Path).WaitAsync(Wait);
         Assert.Contains(log, adoptedPass!.Uploaded.Concat(adoptedPass.Merged));

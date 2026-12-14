@@ -293,10 +293,11 @@ const _menuNow = () => _width.menu ?? _LIMITS.menu[2], _rightNow = () => _width.
 const _chatBox = () => document.querySelector("textarea.chat-input");
 const _inputNow = () => (_chatBox()?.getBoundingClientRect().height ?? 0) / _zoomOf(_chatBox()) || (_width["chat-input"] ?? _LIMITS["chat-input"][2]);   // in the chat pane's own px (#wi264)
 /** Moves the border of "menu" | "right" | "pane-N" by delta px to the right (from the start widths of a drag, else from what is now). */
-function _moveSplit(kind, delta, start) {
+function _moveSplit(kind, delta, start, el) {
   if (kind === "menu") _setWidth("menu", (start?.menu ?? _menuNow()) + delta / _zoomOf(document.querySelector("nav.side")));   // #wi264: --menu-w is in the (zoomed) menu's own px
   else if (kind === "right") _setWidth("right", (start?.right ?? _rightNow()) - delta);
-  else if (kind === "chat-input") _setWidth("chat-input", (start?.input ?? _inputNow()) - delta / _zoomOf(_chatBox()));   // delta is down: dragging up makes the box taller
+  // delta is down. The chat pane's line is above its box (at the bottom of the pane): dragging up makes the box taller. The feed's Ask box hangs from the top, its line (data-grow="down") under it: dragging down makes it taller (#wi280)
+  else if (kind === "chat-input") _setWidth("chat-input", (start?.input ?? _inputNow()) + (el?.dataset.grow === "down" ? 1 : -1) * delta / _zoomOf(_chatBox()));
   else _movePane(+kind.slice(5) - 1, delta, start?.panes);
   _syncSplitters();
 }
@@ -344,7 +345,7 @@ document.addEventListener("pointerdown", (e) => {
 });
 document.addEventListener("pointermove", (e) => {
   const d = _splitDrag;
-  if (d && e.pointerId === d.pointer) _moveSplit(d.kind, _rows(d.kind) ? e.clientY - d.y : e.clientX - d.x, d.start);
+  if (d && e.pointerId === d.pointer) _moveSplit(d.kind, _rows(d.kind) ? e.clientY - d.y : e.clientX - d.x, d.start, d.el);
 });
 function _endSplit(e) {
   const d = _splitDrag;
@@ -367,7 +368,7 @@ addEventListener("keydown", (e) => {
   if (e.key === "Enter") { e.preventDefault(); e.stopImmediatePropagation(); _resetSplit(el.dataset.split); }
   else if (_rows(el.dataset.split) ? (e.key === "ArrowUp" || e.key === "ArrowDown") : (e.key === "ArrowLeft" || e.key === "ArrowRight")) {
     e.preventDefault(); e.stopImmediatePropagation();
-    _moveSplit(el.dataset.split, e.key === "ArrowLeft" || e.key === "ArrowUp" ? -_STEP : _STEP);
+    _moveSplit(el.dataset.split, e.key === "ArrowLeft" || e.key === "ArrowUp" ? -_STEP : _STEP, undefined, el);
     if (_saved(el.dataset.split)) _saveSoon(false, el.dataset.split);
   }
 }, true);
@@ -1202,6 +1203,8 @@ rtm.autoGrow = function (ta, dotnet) {
 };
 
 // Worklog: the side menu's Days list scrolls the feed to a day (or to "Linked earlier"), once the page has drawn it.
+/** #wi280 G: the feed strip was clicked off a dot: the side menu's Worklog block takes the focus (its first pill). */
+rtm.focusWorklogFilter = function () { document.querySelector("nav.side .nav-worklog .nav-pills button")?.focus(); };
 rtm.scrollToDay = function (selector) { requestAnimationFrame(() => document.querySelector(selector)?.scrollIntoView({ block: "start", behavior: "smooth" })); };
 
 // Outline (#wi243): the side menu lists the headings of the markdown the active pane shows. The text sits in an element marked data-outline (its headings carry ids).

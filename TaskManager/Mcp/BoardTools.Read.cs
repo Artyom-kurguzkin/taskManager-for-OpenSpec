@@ -63,6 +63,7 @@ public sealed partial class BoardTools
         [Description(FormatHelp)] string? format = null,
         [Description("Only these parts: header, description, subtasks, notes, worklog, specs, tests, links.")] string[]? sections = null,
         [Description("ISO date or date-time: only the worklog and notes from then on.")] string? since = null,
+        [Description("ISO date or date-time: only the worklog and notes up to then (the mirror of `since`; a date alone is its midnight).")] string? until = null,
         [Description("At most this many worklog entries and notes, newest first.")] int? limit = null,
         [Description(RepoHelp)] string? repo = null) =>
         Run(repo, root =>
@@ -70,7 +71,7 @@ public sealed partial class BoardTools
             bool detailed = IsDetailed(format);
             HashSet<string>? wanted = Sections(sections);
             bool Want(string section) => wanted is null || wanted.Contains(section);
-            DateTime? from = Since(since);
+            DateTime? from = Since(since), to = Since(until, "until");
             if (limit is < 1) throw new McpException("`limit` must be 1 or more.");
             WorkItem item = Item(id);
             TestRun run = LinkedTestRunsApi.Latest();
@@ -81,10 +82,10 @@ public sealed partial class BoardTools
                 foreach (CommitInfo c in GitHistoryApi.Mentioning(OpenSpecStoreApi.MentionsItem(id)))
                     if (!commits.Any(k => k.Hash.StartsWith(c.Hash, StringComparison.OrdinalIgnoreCase) || c.Hash.StartsWith(k.Hash, StringComparison.OrdinalIgnoreCase))) commits.Add(Commit(c, true));
             }
-            (IReadOnlyList<WorklogRow> worklog, int worklogTotal) = Worklog(id, detailed, Want("worklog"), from, limit);
+            (IReadOnlyList<WorklogRow> worklog, int worklogTotal) = Worklog(id, detailed, Want("worklog"), from, limit, to);
             string description = WorkItemsApi.GetDescription(id);
             bool cut = !detailed && description.Length > ConciseDescription;
-            IEnumerable<Note> notes = Want("notes") ? NotesApi.GetForWorkItem(id).Where(n => from is null || n.Created >= from).OrderBy(n => n.Id) : [];
+            IEnumerable<Note> notes = Want("notes") ? NotesApi.GetForWorkItem(id).Where(n => (from is null || n.Created >= from) && (to is null || n.Created <= to)).OrderBy(n => n.Id) : [];
             if (limit is int newest) notes = notes.OrderByDescending(n => n.Id).Take(newest).OrderBy(n => n.Id);
             return new GetResult(
                 item.Id, item.Folder, item.Title, item.Status, item.Priority, item.Label, WorkItemsApi.FeatureOf(item),

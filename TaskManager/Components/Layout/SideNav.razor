@@ -318,6 +318,9 @@
                 @if (worklog.AddBug is { } addBug) { <MenuItem OnClick="addBug" Letter="b">Bug</MenuItem> }
                 @if (worklog.AddQuestion is { } addQuestion) { <MenuItem OnClick="addQuestion" Letter="q">Question</MenuItem> }
                 @if (worklog.AddPending is { } addPending) { <MenuItem OnClick="addPending" Letter="p">Pending decision</MenuItem> }
+                @if (worklog.AddAsk is { } addAsk) { <MenuItem OnClick="addAsk" Letter="a">Ask</MenuItem> }
+                @if (worklog.RunCommand is { } runCommand) { <MenuItem OnClick="runCommand" Letter="r">Run command</MenuItem> }
+                @if (worklog.NewThread is { } newThread) { <MenuItem OnClick="newThread" Letter="h">New thread</MenuItem> }
                 <MenuItem OnClick="worklog.AddSubtask" Letter="s">Subtask</MenuItem>
                 <MenuItem OnClick="worklog.LinkDocument" Letter="l">Link document</MenuItem>
                 @if (worklog.CanLinkTest?.Invoke() ?? true) { <MenuItem OnClick="worklog.LinkTest" Letter="t">Link test</MenuItem> }
@@ -439,6 +442,7 @@
         Settings.Changed += Redraw;
         Workspace.Changed += Redraw;
         Popups.WorklogChanged += Redraw;
+        Popups.WorklogFilterAsked += FocusFilter;
         Popups.OutlineChanged += Redraw;
         Popups.ItemMetaChanged += Redraw;
         Popups.LayoutChanged += Redraw;
@@ -466,6 +470,12 @@
     /// <summary>The page script marks the heading in view while the Outline is shown; told again whenever the list or the pane changes, and to stop when the block goes.</summary>
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
+        if (focusFilter && Popups.WorklogOpen is not null && expanded)
+        {
+            focusFilter = false;
+            try { await Js.InvokeVoidAsync("rtm.focusWorklogFilter"); }
+            catch (Exception e) when (e is JSException or JSDisconnectedException or InvalidOperationException) { }
+        }
         if (OutlineOnRight != Right) { watching = ""; return; }   // the other menu holds the Outline: it marks the heading in view
         string now = OutlineKey is { Length: > 0 } k ? PaneNumber + "/" + k : "";
         if (now == watching) return;
@@ -473,6 +483,11 @@
         try { await Js.InvokeVoidAsync(now.Length > 0 ? "rtm.watchOutline" : "rtm.unwatchOutline", PaneNumber); }
         catch (Exception e) when (e is JSException or JSDisconnectedException or InvalidOperationException) { }
     }
+
+    private bool focusFilter;
+
+    /// <summary>#wi280 G: the feed's strip was clicked: the menu is drawn (expanded) and, after that render, the Worklog block's first pill takes the focus.</summary>
+    private void FocusFilter() => _ = InvokeAsync(() => { focusFilter = true; StateHasChanged(); });
 
     /// <summary>A heading in the Outline was clicked: the active pane's page scrolls to it.</summary>
     private async Task JumpToHeading(OutlineEntry heading)
@@ -543,6 +558,7 @@
         Settings.Changed -= Redraw;
         Workspace.Changed -= Redraw;
         Popups.WorklogChanged -= Redraw;
+        Popups.WorklogFilterAsked -= FocusFilter;
         Popups.OutlineChanged -= Redraw;
         Popups.ItemMetaChanged -= Redraw;
         Popups.LayoutChanged -= Redraw;

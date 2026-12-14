@@ -30,7 +30,7 @@ public sealed record AgentEndpointStatus(bool Running, int Port, bool ServedByAn
 public delegate AgentEndpointStatus AgentStatus();
 
 /// <summary>
-/// The app's one door for agents, inside the app's own process: stateless Streamable HTTP MCP on 127.0.0.1 only, a bearer token on everything but GET /health, Origin validated,
+/// The app's one door for agents, inside the app's own process: stateless Streamable HTTP MCP on 127.0.0.1 only (local access, no token to manage), Origin validated, and only /activate guarded by the app's own file token,
 /// and server.json (pid, port, version) in the app's folder so a second copy of the app can tell the port is held. Agents connect straight here; there is no second process to start, replace or stop, and nothing here can ask the app to exit.
 /// A second copy of the app finds the port taken: it serves nothing, leaves server.json alone and says another window serves agents.
 /// </summary>
@@ -76,15 +76,16 @@ public sealed class AgentEndpoint : IAsyncDisposable
                 ctx.Response.StatusCode = StatusCodes.Status403Forbidden;
                 return;
             }
-            bool open = HttpMethods.IsGet(ctx.Request.Method) && ctx.Request.Path == "/health";
-            if (!open && !HasToken(ctx.Request.Headers.Authorization.ToString(), token))
-            {
+            bool activate = ctx.Request.Path == "/activate";
+            if (activate && !HasToken(ctx.Request.Headers.Authorization.ToString(), token))
+            {   // only /activate is guarded, by the app's own file token: it proves a caller is a second copy of the app, not a stray local process bringing the window up. The board itself is open on loopback (local access only, no token to manage).
                 ctx.Response.StatusCode = StatusCodes.Status401Unauthorized;
                 ctx.Response.Headers.WWWAuthenticate = "Bearer";
                 return;
             }
-            if (!open && ctx.Request.Path != "/activate" && options.BeforeCall is { } before) await before();   // an activation does not wait for the repository load
-            // what the relay knows about its agent: where it works (percent-encoded: a header is ASCII). Its name is not taken from here: every write names its agent (#wi217)
+            bool health = HttpMethods.IsGet(ctx.Request.Method) && ctx.Request.Path == "/health";
+            if (!health && !activate && options.BeforeCall is { } before) await before();   // an activation does not wait for the repository load
+            // an optional hint of where the caller works (percent-encoded: a header is ASCII). Its name is not taken from here: every write names its agent (#wi217)
             string? caller = Header(ctx, "X-Rtm-Repo");
             Task rest = Task.CompletedTask;
             void Enter() { BoardMcp.CallerRepo.Value = caller; rest = next(); }   // the rest of the pipeline starts in the starter's context and keeps it across its awaits
@@ -93,7 +94,7 @@ public sealed class AgentEndpoint : IAsyncDisposable
         });
         app.MapGet("/health", () => Results.Json(new { ok = true, pid = Environment.ProcessId, version = options.Version }));
         app.MapMcp("/mcp");
-        app.MapPost("/activate", () => { options.Activate?.Invoke(); return Results.Ok(new { ok = options.Activate is not null }); });   // behind the token, like every route but /health
+        app.MapPost("/activate", () => { options.Activate?.Invoke(); return Results.Ok(new { ok = options.Activate is not null }); });   // the one route behind the token (the others are open on loopback)
 
         try { await app.StartAsync(); }
         catch (Exception e)

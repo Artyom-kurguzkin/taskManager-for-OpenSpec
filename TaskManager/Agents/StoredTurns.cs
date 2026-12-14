@@ -25,10 +25,11 @@ public static class StoredTurns
         HashSet<(int, int)> made = [];   // (prompt, item): its created bubble is shown
         Dictionary<int, int> notes = [];   // reply number -> the note it was turned into (C7's note lines)
         bool ended = true;   // the turn read has its end line
+        (string Text, DateTime? At)? hint = null;   // an injected line read, for the prompt that follows it
         void Close()
         {
             if (turn is null) return;
-            turn.Parts = [.. parts.Select(p => p with { At = turn.At })];   // #wi255 n991: a stored line has no time of its own but its prompt's
+            turn.Parts = [.. parts.Select(p => p is RunPart ? p : p with { At = turn.At })];   // #wi255 n991: a stored line has no time of its own but its prompt's
             parts.Clear();
             if (!ended && turn.Error is null) turn.Error = NoReply;   // only its prompt was kept: the turn never ended in this file
         }
@@ -38,6 +39,11 @@ public static class StoredTurns
         {
             StoredLine line = lines[i];
             JsonObject o = line.Json;
+            if (line.Kind == "prompt" && ChatStore.Injected(o))
+            {   // #wi280 C: the feed hint the app put before the next prompt: shown with that prompt's turn, as a muted bubble
+                hint = ((string?)o["text"] ?? "", DateTime.TryParse((string?)o["at"], CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out DateTime hintAt) ? (hintAt.Kind == DateTimeKind.Utc ? hintAt.ToLocalTime() : hintAt) : null);
+                continue;
+            }
             if (line.Kind == "prompt")
             {
                 Close();
@@ -48,7 +54,21 @@ public static class StoredTurns
                         a["size"] is JsonValue s && s.TryGetValue(out long size) ? size : 0, (string?)a["sha256"] ?? ""))],
                 };
                 if (DateTime.TryParse((string?)o["at"], CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out DateTime at)) turn.At = at.Kind == DateTimeKind.Utc ? at.ToLocalTime() : at;
+                if (hint is { } injected) (turn.Injected, turn.InjectedAt, hint) = (injected.Text, injected.At, null);
                 turns.Add(turn);
+                continue;
+            }
+            if (line.Kind == "run")
+            {   // #wi280 H: a command the owner ran from the feed (no prompt of its own, n 0): a part of the turn it came after; before any prompt, a turn of runs alone
+                if (turn is null)
+                {
+                    turn = new ChatSession.Turn("") { RunsOnly = true };
+                    ended = true;
+                    turns.Add(turn);
+                    if (DateTime.TryParse((string?)o["at"], CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out DateTime firstRun)) turn.At = firstRun.Kind == DateTimeKind.Utc ? firstRun.ToLocalTime() : firstRun;
+                }
+                parts.Add(new RunPart((string?)o["id"] ?? "", (string?)o["cmd"] ?? "", (string?)o["where"] ?? "", o["exit"] is JsonValue ev && ev.TryGetValue(out int exit) ? exit : null, (string?)o["out"])
+                    { At = DateTime.TryParse((string?)o["at"], CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out DateTime ranAt) ? (ranAt.Kind == DateTimeKind.Utc ? ranAt.ToLocalTime() : ranAt) : turn.At });
                 continue;
             }
             if (turn is null) continue;   // the chat line, or anything before the first prompt

@@ -89,7 +89,7 @@ public class TalkingToAnAgentTests
         await using ChatSession chat = new(agent);
         string cwd = Environment.CurrentDirectory;
 
-        ChatSession.Turn turn = await ChatTurns.AnsweredAsync(chat, "go", cwd, Wait);
+        ChatSession.Turn turn = await ChatTurns.AnsweredAsync(chat, "go", cwd);
 
         string readme = Path.Combine(cwd, "README.md");
         Assert.Collection(turn.Parts,
@@ -126,7 +126,7 @@ public class TalkingToAnAgentTests
         await using FakeAcpAgent agent = new("permission");
         await using ChatSession chat = new(agent);
         Task send = chat.SendAsync("edit the readme", Environment.CurrentDirectory);
-        PermissionPart ask = await ChatTurns.WaitingPermissionAsync(chat, Wait);
+        PermissionPart ask = await ChatTurns.WaitingPermissionAsync(chat);
         Assert.NotNull(chat.Turns[0].Waiting);
 
         await chat.CancelAsync().WaitAsync(Wait);
@@ -212,7 +212,7 @@ public class TalkingToAnAgentTests
         await agent.SendUpdateAsync(new JsonObject { ["sessionUpdate"] = "config_option_update", ["configOptions"] = FakeAcpAgent.Options("haiku", "plan") });
         await agent.SendUpdateAsync(new JsonObject { ["sessionUpdate"] = "current_mode_update", ["currentModeId"] = "acceptEdits" });
         await agent.SendUpdateAsync(new JsonObject { ["sessionUpdate"] = "usage_update", ["used"] = 1200, ["size"] = 200000, ["cost"] = new JsonObject { ["amount"] = 0.5, ["currency"] = "USD" } });
-        for (int i = 0; i < 200 && chat.Usage is null; i++) await Task.Delay(20);
+        await ChatTurns.Until(chat, () => chat.Usage is not null);   // the updates arrive in the order they were sent: the usage is the last
         Assert.Equal("haiku", chat.ConfigOptions[0].Current);
         Assert.Equal("acceptEdits", chat.ConfigOptions[1].Current);
         Assert.Equal(new ChatUsage(1200, 200000, 0.5m, "USD"), chat.Usage);
@@ -239,8 +239,8 @@ public class TalkingToAnAgentTests
         {
             await using FakeAcpAgent older = new("reply");
             await using ChatSession done = new(older, store: Store);
-            foreach (string p in prompts) await done.SendAsync(p, Repo.Path).WaitAsync(Wait);
-            await BoardWriter.Idle().WaitAsync(Wait);
+            foreach (string p in prompts) await done.SendAsync(p, Repo.Path);   // each ends with its turn (no clock): the chat file is written and handed to the index by then
+            await BoardWriter.Idle();   // the writer has indexed it: its queue is empty (the signal, not a time)
             return Store.Load(Repo.Path, Assert.Single(Store.List(Repo.Path)).Id)!;
         }
 
@@ -347,7 +347,7 @@ public class TalkingToAnAgentTests
 
         await chat.SendAsync("and then?", x.Repo.Path).WaitAsync(Wait);
         Assert.Null(chat.ContinueLine);   // the line stays until the next turn ended
-        Assert.Single(agent.Received.Where(m => (string?)m["method"] == "session/new"));
+        Assert.Single(agent.Received, m => (string?)m["method"] == "session/new");
     }
 
     [Fact(DisplayName = "An agent without loadSession starts a new session with the chat as context")]

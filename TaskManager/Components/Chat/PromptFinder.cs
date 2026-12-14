@@ -74,7 +74,7 @@ public sealed class PromptFinder
     public static string? KindOf(ChatPart p) => p switch
     {
         EventPart e => e.Bubble,
-        ToolPart => "tool",
+        ToolPart or RunPart => "tool",
         ReplyPart => "reply",
         _ => null,
     };

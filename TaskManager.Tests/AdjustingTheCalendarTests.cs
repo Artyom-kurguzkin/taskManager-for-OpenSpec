@@ -8,6 +8,8 @@ using Radzen;
 using TaskManager.AppState;
 using TaskManager.Components.Pages;
 using TaskManager.Tests.Fakes;
+using WorkItems;
+using WorkItems.PublicDTOs;
 
 namespace TaskManager.Tests;
 
@@ -172,6 +174,96 @@ public sealed class AdjustingTheCalendarTests : IDisposable
 
         await page.InvokeAsync(() => page.Find(".rm").KeyDown(new KeyboardEventArgs { Key = "ArrowUp" }));
         page.WaitForAssertion(() => Assert.Equal(before, RowIds(page)), Wait);
+    }
+
+    // ── 1.2 #n1086, reopened 14 Dec: Up / Down also crosses a group's edge, as in the list ──
+
+    /// <summary>Gives items a label and a priority ("high" or none) in the demo repository.</summary>
+    private void Mark(int id, string? label, bool high)
+    {
+        using IDisposable open = OpenSpecStoreApi.InRepo(repo.Path);
+        Assert.True(WorkItemsApi.SetLabel(id, label).Success);
+        Assert.True(WorkItemsApi.SetPriority(id, high ? "high" : "").Success);
+    }
+
+    private (string? Label, bool High) Mark(int id)
+    {
+        using IDisposable open = OpenSpecStoreApi.InRepo(repo.Path);
+        WorkItem it = WorkItemsApi.Get(id)!;
+        return (it.Label, it.Priority == "high");
+    }
+
+    private async Task Press(IRenderedComponent<BoardPage> page, string key) =>
+        await page.InvokeAsync(() => page.Find(".rm").KeyDown(new KeyboardEventArgs { Key = key }));
+
+    /// <summary>Four items, two bugs then two features, grouped by label in the calendar; the page, and the ids in the order the calendar reads them.</summary>
+    private (IRenderedComponent<BoardPage> Page, List<int> Ids) TwoGroups(BunitContext ctx, Func<BoardOptions, BoardOptions> options)
+    {
+        int[] ids = [repo.CreateItem("Alpha"), repo.CreateItem("Bravo"), repo.CreateItem("Charlie"), repo.CreateItem("Delta")];
+        Mark(ids[0], "bug", false); Mark(ids[1], "bug", false); Mark(ids[2], "feature", false); Mark(ids[3], "feature", false);
+        IRenderedComponent<BoardPage> page = CalendarPage(ctx, o => options(o with { CalendarItemsOpen = true, GroupBy = "label", SortBy = "manual",
+            Order = [.. ids.Select(BoardModel.ItemKey)] }), ids);
+        return (page, RowIds(page));
+    }
+
+    [Fact(DisplayName = "In the calendar an item at the bottom of its group moves into the next group with Arrow Down, and the top one into the previous with Arrow Up, as in the list")]
+    public async Task ArrowsCrossGroups()
+    {
+        using BunitContext ctx = new();
+        (IRenderedComponent<BoardPage> page, List<int> ids) = TwoGroups(ctx, o => o);
+        Assert.Equal(4, ids.Count);
+        string? first = Mark(ids[0]).Label, second = Mark(ids[2]).Label;
+        Assert.NotEqual(first, second);
+        Assert.Equal(first, Mark(ids[1]).Label);
+
+        int last = ids[1];   // the bottom of the first group
+        page.Find($".rm-row[data-id='{last}']").Click();
+        await Press(page, "ArrowDown");
+        page.WaitForAssertion(() => Assert.Equal(second, Mark(last).Label), Wait);   // the next group's value: it is in that group now
+        page.WaitForAssertion(() => Assert.Equal([ids[0], last, ids[2], ids[3]], RowIds(page)), Wait);   // at its start
+        Assert.Contains("selected", page.Find($".rm-row[data-id='{last}']").ClassList);   // still selected
+
+        await Press(page, "ArrowUp");   // now the top of the second group: back into the first, at its end
+        page.WaitForAssertion(() => Assert.Equal(first, Mark(last).Label), Wait);
+        page.WaitForAssertion(() => Assert.Equal(ids, RowIds(page)), Wait);
+    }
+
+    [Fact(DisplayName = "In the calendar with rows an item at the edge of its sub-group moves into the neighbouring sub-group, and past the row's last into the next row, as in the list")]
+    public async Task ArrowsCrossSubgroupsAndRows()
+    {
+        // grouped by label with the rows set by priority: a row (high / the rest) holds the labels as sub-groups; read down: bug, feature of the high row, then of the other
+        using BunitContext ctx = new();
+        int p = repo.CreateItem("Papa"), q = repo.CreateItem("Quebec"), r = repo.CreateItem("Romeo");
+        Mark(p, "bug", true); Mark(q, "feature", true); Mark(r, "bug", false);
+        IRenderedComponent<BoardPage> page = CalendarPage(ctx, o => o with { CalendarItemsOpen = true, GroupBy = "label", Swimlane = "priority", SortBy = "manual",
+            Order = [.. new[] { p, q, r }.Select(BoardModel.ItemKey)] }, p, q, r);
+        Assert.Equal([p, q, r], RowIds(page));
+
+        page.Find($".rm-row[data-id='{p}']").Click();
+        await Press(page, "ArrowDown");   // the only one of the high row's bug sub-group: into its feature sub-group (the label changes, the row's value stays)
+        page.WaitForAssertion(() => Assert.Equal(("feature", true), Mark(p)), Wait);
+        Assert.Equal(("bug", false), Mark(r));
+
+        await Press(page, "ArrowDown");   // it landed at the start of that sub-group, in front of Quebec: one step down first
+        page.WaitForAssertion(() => Assert.Equal([q, p, r], RowIds(page)), Wait);
+        Assert.Equal(("feature", true), Mark(p));
+        await Press(page, "ArrowDown");   // the bottom of the high row's last sub-group: into the next row's first sub-group
+        page.WaitForAssertion(() => Assert.False(Mark(p).High), Wait);
+        Assert.Equal("bug", Mark(p).Label);
+
+        await Press(page, "ArrowUp");   // and back: the end of the high row's last sub-group
+        page.WaitForAssertion(() => Assert.Equal(("feature", true), Mark(p)), Wait);
+    }
+
+    [Fact(DisplayName = "In the calendar Arrow Up and Down inside a group reorder the item whichever group it is in")]
+    public async Task ArrowsReorderInsideALaterGroup()
+    {
+        using BunitContext ctx = new();
+        (IRenderedComponent<BoardPage> page, List<int> ids) = TwoGroups(ctx, o => o);
+        page.Find($".rm-row[data-id='{ids[3]}']").Click();   // the bottom of the second group
+        await Press(page, "ArrowUp");
+        page.WaitForAssertion(() => Assert.Equal([ids[0], ids[1], ids[3], ids[2]], RowIds(page)), Wait);
+        Assert.Equal(Mark(ids[2]).Label, Mark(ids[3]).Label);   // the same group: only the place changed
     }
 
     [Fact(DisplayName = "In the calendar the arrow keys move an item by the list's code, and Left and Right are left to the timeline")]

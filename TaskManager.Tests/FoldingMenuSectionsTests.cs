@@ -40,7 +40,7 @@ public sealed class FoldingMenuSectionsTests : IDisposable
     private static WorklogActions Actions() => new(() => { }, () => { }, () => { }, () => { }, () => { }, () => { });
 
     /// <summary>The side menu on a work item, expanded, with a worklog of two days and an outline of two headings.</summary>
-    private static IRenderedComponent<SideNav> OnAnItem(BunitContext ctx)
+    private static IRenderedComponent<SideNav> OnAnItem(BunitContext ctx, bool expanded = true)
     {
         int id = 1;
         UiService ui = ctx.Services.GetRequiredService<UiService>();
@@ -49,7 +49,7 @@ public sealed class FoldingMenuSectionsTests : IDisposable
         ui.OpenWorklog(actions);
         ui.SetWorklogDays([new WorklogDay(new DateTime(2026, 12, 3), "3 Dec", 2), new WorklogDay(new DateTime(2026, 12, 4), "4 Dec", 1)], actions);
         ui.SetOutline(new object(), null, [new OutlineEntry(2, "Why", "why"), new OutlineEntry(2, "What", "what")]);
-        ui.SetMenuExpanded(true);
+        ui.SetMenuExpanded(expanded);   // before the menu is drawn: a change after it would redraw it, and a click made meanwhile would reach a menu that is then replaced
         return ctx.Render<SideNav>();
     }
 
@@ -405,8 +405,7 @@ public sealed class FoldingMenuSectionsTests : IDisposable
     {
         repo.CreateItem("one");
         using BunitContext ctx = NewContext();
-        IRenderedComponent<SideNav> nav = OnAnItem(ctx);
-        ctx.Services.GetRequiredService<UiService>().SetMenuExpanded(expanded);
+        IRenderedComponent<SideNav> nav = OnAnItem(ctx, expanded);
 
         nav.WaitForAssertion(() => Assert.Single(nav.FindAll("[data-ctrl-n=entry]")), Wait);
         await nav.InvokeAsync(() => nav.Find("[data-ctrl-n=entry]").Click());

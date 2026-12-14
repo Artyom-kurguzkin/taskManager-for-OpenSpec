@@ -532,7 +532,7 @@ public partial class BoardPage
             EventCallback.Factory.Create<MouseEventArgs>(this, e => { if (Now() is { } now && now.Items.FirstOrDefault(i => i.Id == id) is { } item) CardClick(now, item, e); }),
             EventCallback.Factory.Create<WorkItem>(this, i => { if (Now() is { } now) StartCardDrag(now, i, column, swim); }),
             EventCallback.Factory.Create<WorkItem>(this, (Func<WorkItem, Task>)(t => Now() is { } now && ColumnNow(now) is { } c ? DropBefore(now, c, t, swim) : Task.CompletedTask)),
-            EventCallback.Factory.Create<WorkItem>(this, i => { if (Now() is { } now) ReviewItem(now, i); }));
+            EventCallback.Factory.Create<WorkItem>(this, (Func<WorkItem, Task>)(i => Now() is { } now ? ReviewItem(now, i) : Task.CompletedTask)));
     }
 
     /// <summary>A heading's click that only selects (Shift / Ctrl / ⌘): it draws the page when it did, and a plain click, which changes nothing, draws nothing.</summary>
@@ -1291,8 +1291,8 @@ public partial class BoardPage
         if (Math.Abs(dir) == 1)
         {
             // The keys work on what is shown. The target is worked out first from the shown order; a press that moves nothing changes nothing (no sort dropped, nothing saved).
-            // the calendar is read down like the list (its groups are the columns); with rows its groups are the rows, so at a sub-group's edge the item stays (#wi256 2.1)
-            ArrowMove? edge = View == "calendar" && at.Swim is not null ? null : BoardModel.EdgeMove(cells, at, picked, dir, View is "list" or "calendar", c => ShownIds(p, c));   // at the cell's edge the cards move on, as a drop there
+            // the calendar is read down like the list (its groups are the columns); with rows its groups are the rows and its sub-groups the columns, the walk runs the other way round (#wi256 1.2)
+            ArrowMove? edge = BoardModel.EdgeMove(cells, at, picked, dir, View is "list" or "calendar", c => ShownIds(p, c), rowGroups: View == "calendar" && at.Swim is not null);   // at the cell's edge the cards move on, as a drop there
             if (edge is null && ReferenceEquals(BoardModel.Step(O, ids, ids.Where(Picked).ToList(), dir), O)) return;
             // A card the write is sure to refuse (an archived one can't change status) makes the press a no-op, decided before anything is touched.
             if (edge is not null && Moving().Any(m => m.Item1.Archived && Steps(m.Item1, m.Item2, m.Item3, edge.Target.Items, edge.Target.Swim).Any(s => s.Field == "status"))) return;
@@ -1430,7 +1430,7 @@ public partial class BoardPage
     private async Task DeleteFeature(Project p, Feature f)
     {
         string where = f.Custom ? "It is removed from openspec/config.yaml." : $"Its spec folder openspec/specs/{f.Path} is deleted (git can bring it back).";
-        IReadOnlyList<int> owners = await Task.Run(() => Workspace.In(p.Root, () => WorkItemsApi.FeatureSpecOwners(f.Path)));   // on the pool: it lists every open item's specs folder (#wi254 C3)
+        IReadOnlyList<int> owners = await Ui.RunOn(Ui.BackgroundOf(Provider), () => Workspace.In(p.Root, () => WorkItemsApi.FeatureSpecOwners(f.Path)));   // on the pool: it lists every open item's specs folder (#wi254 C3)
         string specs = owners.Count switch
         {
             0 => "",

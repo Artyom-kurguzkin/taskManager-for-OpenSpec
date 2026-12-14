@@ -119,6 +119,8 @@ public class AgentsWorkInsideItemsTests
         Assert.Contains("http://127.0.0.1:7431/mcp", snippet);
         Assert.DoesNotContain("--mcp", snippet);
         Assert.DoesNotContain("stdio", guide);
+        Assert.DoesNotContain("RTM_TOKEN", snippet);        // local access, no token to manage
+        Assert.DoesNotContain("Authorization", snippet);
         Assert.Contains("one short `board_log` per event", guide);   // an event goes to board_log; board_note is for a hand-off worth a note file
         Assert.DoesNotContain("one short `board_note` per event", guide);
         foreach (string text in new[] { BoardMcp.Instructions, guide })   // #wi254 C7: a worktree's own path reaches the base board; nobody has to name the main repository
@@ -221,7 +223,7 @@ public class AgentsWorkInsideItemsTests
         await using FakeAcpAgent agent = new("all") { BoardItem = item };
         await using ChatSession chat = new(agent, new BoardBridge()) { Id = "c7wt" };
 
-        ChatSession.Turn turn = await ChatTurns.AnsweredAsync(chat, "log it", tree, Wait);
+        ChatSession.Turn turn = await ChatTurns.AnsweredAsync(chat, "log it", tree);
 
         EventPart[] events = [.. turn.Parts.OfType<EventPart>()];
         Assert.Equal(["note-added", "note-added", "subtask-added"], events.Select(e => e.Kind));
@@ -335,7 +337,7 @@ public class AgentsWorkInsideItemsTests
         await using FakeAcpAgent agent = new("all") { BoardItem = item };   // its board calls carry no `agent`, as a model may leave it out
         await using ChatSession chat = new(agent, new BoardBridge()) { Id = "c217f" };
 
-        ChatSession.Turn turn = await ChatTurns.AnsweredAsync(chat, "log it", repo.Path, Wait);
+        ChatSession.Turn turn = await ChatTurns.AnsweredAsync(chat, "log it", repo.Path);
 
         WorkItemEvent[] written = [.. repo.Events(item).Where(e => e.Via == "chat:c217f#p1")];
         Assert.Equal(["note-added", "note-added", "subtask-added"], turn.Parts.OfType<EventPart>().Select(e => e.Kind));
@@ -478,7 +480,7 @@ public class AgentsWorkInsideItemsTests
             {
                 RecordingRunner runner = new();
                 TaskManager.Agents.Sandbox.SandboxLauncher launcher = new(runner, () => new ChatSettings { AgentCommand = "claude-agent-acp", Unsandboxed = unsandboxed }, home, r => Path.Combine(r, "local", "task-tracking"));
-                await using IAgentConnection agent = await launcher.StartAsync(home, "Opus 5.5", CancellationToken.None).WaitAsync(Wait);
+                await using IAgentConnection agent = await launcher.StartAsync(home, "k1", null, "Opus 5.5", CancellationToken.None).WaitAsync(Wait);
 
                 (string file, string[] args, IReadOnlyDictionary<string, string>? env) = Assert.Single(runner.Started);
                 Assert.Equal(unsandboxed ? "claude-agent-acp" : "sbx", file);
@@ -494,7 +496,7 @@ public class AgentsWorkInsideItemsTests
                 {   // #wi217 1.9: the sandbox's git config (an env var would beat a later change of it)
                     Assert.DoesNotContain("-e", args);
                     Assert.Equal("claude-agent-acp", args[^1]);
-                    string exec = $"sbx exec {TaskManager.Agents.Sandbox.SandboxLauncher.SandboxName(Path.GetFullPath(home))} -- git config --global ";
+                    string exec = $"sbx exec {TaskManager.Agents.Sandbox.SandboxLauncher.SandboxName(Path.GetFullPath(home), "k1")} -- git config --global ";
                     Assert.Contains(exec + "user.name agent [Opus 5.5]", runner.Calls);
                     Assert.Contains(runner.Calls, c => c.StartsWith(exec + "user.email ") && c.Contains("noreply"));
                 }
@@ -537,7 +539,7 @@ public class AgentsWorkInsideItemsTests
             TaskManager.Agents.Sandbox.SandboxLauncher launcher = new(runner, () => new ChatSettings { AgentCommand = "claude-agent-acp" }, home, r => Path.Combine(r, "local", "task-tracking"));
             await using ChatSession chat = new(launcher);
             await chat.OpenAsync(home).WaitAsync(Wait);
-            string name = "sbx exec " + TaskManager.Agents.Sandbox.SandboxLauncher.SandboxName(Path.GetFullPath(home)) + " -- git config --global user.name ";
+            string name = "sbx exec " + TaskManager.Agents.Sandbox.SandboxLauncher.SandboxName(Path.GetFullPath(home), chat.SandboxKey) + " -- git config --global user.name ";
             Assert.Equal([name + "agent [Claude]"], runner.Calls.Where(c => c.StartsWith(name)));
 
             await chat.SetConfigOptionAsync("model", "haiku");
@@ -856,6 +858,8 @@ public class AgentsWorkInsideItemsTests
             Assert.Equal("log a note on the item", (string?)chats[0]!["firstPrompt"]);
             Assert.Equal([item], chats[0]!["items"]!.AsArray().Select(i => (int)i!));
             Assert.Equal(1, (int?)chats[1]!["prompts"]);
+            Assert.Equal(["c2", "c1"], chats.Select(c => (string?)c!["number"]));   // #wi280 B: each chat's number and name
+            Assert.Equal(["chat-2", "chat-1"], chats.Select(c => (string?)c!["name"]));
 
             McpResponse list = await new BoardBridge().AnswerAsync(new McpRequest("repo-tasks-test", "r-list", "tools/list", new JsonObject()), new BoardSession(repo.Path, "Claude chat")).WaitAsync(Wait);
             JsonNode tool = list.Result!["tools"]!.AsArray().Single(t => (string?)t!["name"] == "board_chats")!;

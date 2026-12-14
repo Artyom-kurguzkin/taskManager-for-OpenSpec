@@ -105,6 +105,10 @@ Versions are semantic and come from [Nerdbank.GitVersioning](https://github.com/
 
 ## Agents over MCP
 
+```
+http://127.0.0.1:7431/mcp
+```
+
 The app can serve the board to coding agents (Claude Code and other [MCP](https://modelcontextprotocol.io/) clients) as seven tools: `board_list`, `board_get`, `board_features`, `board_update`, `board_note`, `board_log` and `board_validate`. The owner creates work items and moves them between statuses, in the app; an agent works inside the item it was given and, when it thinks an item should move or a new one is needed, asks the owner. They sit on the same code the app uses, so ids are allocated under a lock, what an agent writes is signed with its name, and test names and OpenSpec validity are checked, instead of an agent following the conventions in `openspec/REPO-TASKS.md` by hand (that file stays as the fallback and is rewritten with the instructions for the tools). With the tools loaded they are the only way to touch the board, and the supervisor and every subagent log as they go: one short `board_note` per event while the work is in progress (chunk started, tests red, a blocker, a command and its result, chunk finished), and each decision as a decision note (`kind: "decision"`: what was decided, why, what it rules out), which the worklog emphasises.
 
 | Tool | What it does |

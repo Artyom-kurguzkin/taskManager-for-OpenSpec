@@ -235,7 +235,7 @@ public sealed class OpeningPanesTests : IDisposable
         await layout.InvokeAsync(() => layout.FindAll("[role=menu] [role=menuitem]").First(i => i.TextContent.Trim() == view).Click());
     }
 
-    private static string?[] Views(BunitContext ctx) => [.. PanesOf(ctx).All.Select(p => p.Options?.View)];
+    private static string[] Views(BunitContext ctx) => [.. PanesOf(ctx).All.Select(p => p.Options?.View ?? "(no options)")];
 
     /// <summary>The window on the board with the layout's menu: one pane, then a second one opened from the palette (the tracked one).</summary>
     private static async Task<IRenderedComponent<MainLayout>> OnTheBoard(BunitContext ctx)
@@ -326,9 +326,8 @@ public sealed class OpeningPanesTests : IDisposable
     /// <summary>The layout menu's Organise and Filters sections drawn open, then a dropdown's pick (columns, rows, ...) in the tracked pane.</summary>
     private static async Task PickOption(IRenderedComponent<MainLayout> layout, string dropdown, string option)
     {
-        await layout.InvokeAsync(() => layout.Find($"[aria-label='{dropdown}']").Click());
-        string list = layout.Find($"[aria-label='{dropdown}']").GetAttribute("aria-controls")!;   // the list this dropdown opened
-        await layout.InvokeAsync(() => layout.Find($"[id='{list}'] li[aria-label='{option}']").Click());
+        await layout.InvokeAsync(() => layout.Find($"button[aria-label='{dropdown}']").Click());   // a dropdown is a Menu (#wi215 1.41): its options are the menu items of the list it opened
+        await layout.InvokeAsync(() => layout.FindAll($".menu-pop[aria-label='{dropdown}'] [role=menuitem]").Single(i => i.TextContent.Trim() == option).Click());
     }
 
     /// <summary>The "filter by category" menu's pick of a category, in the tracked pane.</summary>

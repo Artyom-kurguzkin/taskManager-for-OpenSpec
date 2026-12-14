@@ -91,6 +91,13 @@ public sealed class FakeAcpAgent(string script = "reply") : IAgentLauncher, IAsy
     /// <summary>The agent's side of its connection has ended: the client closed the agent's input (as a ChatSession does once it saw the agent end).</summary>
     public bool Closed => loop?.IsCompleted == true;
 
+    /// <summary>Ends when <see cref="Closed"/> becomes true for the connection made last: the signal a test waits on instead of looking again and again. Ends at once when no connection was made.</summary>
+    public async Task WhenClosed()
+    {
+        if (loop is not { } ended) return;
+        try { await ended; } catch (Exception) { }   // how it ended is not the question
+    }
+
     /// <summary>Each connection made to it (one agent process each), in order: whether it has ended.</summary>
     public IReadOnlyList<bool> ConnectionsClosed { get { lock (loops) return [.. loops.Select(l => l.IsCompleted)]; } }
     private readonly List<Task> loops = [];
@@ -117,6 +124,24 @@ public sealed class FakeAcpAgent(string script = "reply") : IAgentLauncher, IAsy
 
     /// <summary>Set when the "permission" script has asked and is waiting for the answer.</summary>
     public TaskCompletionSource PermissionAsked { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    /// <summary>The "late" script holds its last report until this is set (after the turn has ended), and sets <see cref="LateSettled"/> once the client has handled it.</summary>
+    public TaskCompletionSource LateRelease { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    public TaskCompletionSource LateSettled { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    /// <summary>A message from the client was recorded in <see cref="Received"/>.</summary>
+    public event Action? Heard;
+
+    /// <summary>The last message of <paramref name="method"/> the client sent, once it has sent one: waited for as it arrives, never looked for on a timer.</summary>
+    public async Task<JsonObject> ReceivedAsync(string method)
+    {
+        TaskCompletionSource heard = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        void Check() { if (Received.Any(m => (string?)m["method"] == method)) heard.TrySetResult(); }
+        Heard += Check;
+        try { Check(); await heard.Task; }
+        finally { Heard -= Check; }
+        return Received.Last(m => (string?)m["method"] == method);
+    }
 
     /// <summary>The client's answer to the permission request.</summary>
     public TaskCompletionSource<JsonObject> PermissionAnswer { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -204,6 +229,7 @@ public sealed class FakeAcpAgent(string script = "reply") : IAgentLauncher, IAsy
             {
                 if (JsonNode.Parse(line) is not JsonObject m) continue;
                 received.Enqueue(m);
+                Heard?.Invoke();
                 string? method = m["method"]?.GetValue<string>();
                 if (method is null)
                 {   // an answer to one of the agent's requests
@@ -303,6 +329,37 @@ public sealed class FakeAcpAgent(string script = "reply") : IAgentLauncher, IAsy
                 }
                 await SendAsync(Update(new JsonObject { ["sessionUpdate"] = "agent_message_chunk", ["content"] = new JsonObject { ["type"] = "text", ["text"] = said } }));
                 await Answer(m["id"], new JsonObject { ["stopReason"] = "end_turn" });
+                break;
+            case "board-named":   // a command whose line mentions a board tool is a command; a real board call first shown as "Terminal" leaves no row
+                await SendAsync(Update(new JsonObject { ["sessionUpdate"] = "tool_call", ["toolCallId"] = "t-cat", ["title"] = "Terminal", ["kind"] = "execute", ["status"] = "pending" }));
+                await SendAsync(Update(new JsonObject
+                {
+                    ["sessionUpdate"] = "tool_call_update", ["toolCallId"] = "t-cat", ["title"] = "cat /tmp/tool-results/mcp__repo-tasks__board_get-123.txt | head", ["status"] = "completed",
+                    ["content"] = new JsonArray(new JsonObject { ["type"] = "content", ["content"] = new JsonObject { ["type"] = "text", ["text"] = "line one" } }),
+                }));
+                await SendAsync(Update(new JsonObject { ["sessionUpdate"] = "tool_call", ["toolCallId"] = "t-real", ["title"] = "Terminal", ["kind"] = "execute", ["status"] = "pending" }));
+                await SendAsync(Update(new JsonObject { ["sessionUpdate"] = "tool_call_update", ["toolCallId"] = "t-real", ["title"] = "mcp__repo-tasks__board_get", ["status"] = "in_progress" }));
+                await Answer(m["id"], new JsonObject { ["stopReason"] = "end_turn" });
+                break;
+            case "tools":   // #wi280 fix2: a command that never reports its end, one that is still pending and one that completes (with its output in a fence, as the adapter writes it)
+                await SendAsync(Update(new JsonObject { ["sessionUpdate"] = "tool_call", ["toolCallId"] = "t-terminal", ["title"] = "Terminal", ["kind"] = "execute", ["status"] = "pending" }));
+                await SendAsync(Update(new JsonObject { ["sessionUpdate"] = "tool_call_update", ["toolCallId"] = "t-terminal", ["title"] = "git log -1", ["status"] = "in_progress" }));
+                await SendAsync(Update(new JsonObject { ["sessionUpdate"] = "tool_call", ["toolCallId"] = "t-pending", ["title"] = "Terminal", ["kind"] = "execute", ["status"] = "pending" }));
+                await SendAsync(Update(new JsonObject { ["sessionUpdate"] = "tool_call", ["toolCallId"] = "t-done", ["title"] = "git status", ["kind"] = "execute", ["status"] = "pending" }));
+                await SendAsync(Update(new JsonObject
+                {
+                    ["sessionUpdate"] = "tool_call_update", ["toolCallId"] = "t-done", ["status"] = "completed",
+                    ["content"] = new JsonArray(new JsonObject { ["type"] = "content", ["content"] = new JsonObject { ["type"] = "text", ["text"] = "```console\nnothing to commit\n```" } }),
+                }));
+                await Answer(m["id"], new JsonObject { ["stopReason"] = "end_turn" });
+                break;
+            case "late":   // #wi280 fix2: the command's completion comes after the turn's answer
+                await SendAsync(Update(new JsonObject { ["sessionUpdate"] = "tool_call", ["toolCallId"] = "t-late", ["title"] = "Terminal", ["kind"] = "execute", ["status"] = "pending" }));
+                await Answer(m["id"], new JsonObject { ["stopReason"] = "end_turn" });
+                await LateRelease.Task;   // the test lets the late report go once the client has settled the turn
+                await SendAsync(Update(new JsonObject { ["sessionUpdate"] = "tool_call_update", ["toolCallId"] = "t-late", ["title"] = "git log -1", ["status"] = "completed" }));
+                await CallClientAsync("fs/read_text_file", new JsonObject { ["sessionId"] = session, ["path"] = "late.txt" });   // the client answers (refused) only after the update before it was handled: it reads in order
+                LateSettled.TrySetResult();
                 break;
             case "auth":   // a Claude that is not logged in: the adapter rejects the prompt with ACP's authRequired (code -32000), as claude-agent-acp does
                 await SendAsync(new JsonObject { ["jsonrpc"] = "2.0", ["id"] = m["id"]?.DeepClone(), ["error"] = new JsonObject { ["code"] = AuthRequiredCode, ["message"] = "Authentication required" } });

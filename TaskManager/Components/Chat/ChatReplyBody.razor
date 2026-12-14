@@ -1,0 +1,32 @@
+@using System.Text.RegularExpressions
+@* A reply's text as the chat draws it (#wi255 n1008), shared by the chat's bubble and the work item's feed (#wi280 D): markdown, with each long fenced code block folded (ChatFold, Show all unfolds it in place). *@
+@foreach ((string text, bool code) in Segments(Text))
+{
+    if (code) { <ChatFold Text="@text" Class="mono reply-code" /> }
+    else { @Ui.Markdown(text, Root) }
+}
+
+@code {
+    [Parameter, EditorRequired] public string Text { get; set; } = "";
+    /// <summary>The repository the reply's links and pictures are read from.</summary>
+    [Parameter] public string? Root { get; set; }
+
+    /// <summary>
+    /// #wi255 n1008: a reply cut at its long fenced code blocks (more lines than a fold shows), each drawn folded; the text between them, short code blocks included, stays markdown.
+    /// </summary>
+    private static IEnumerable<(string Text, bool Code)> Segments(string text)
+    {
+        int cut = 0;
+        foreach (Match m in Fence.Matches(text))
+        {
+            string code = m.Groups["code"].Value;
+            if (ChatFold.LineCount(code) <= ChatFold.Shown) continue;
+            if (m.Index > cut) yield return (text[cut..m.Index], false);
+            yield return (code, true);
+            cut = m.Index + m.Length;
+        }
+        if (cut < text.Length) yield return (cut == 0 ? text : text[cut..], false);
+    }
+
+    private static readonly Regex Fence = new(@"^[ ]{0,3}(?<f>`{3,}|~{3,})[^\n]*\n(?<code>.*?)\r?\n?^[ ]{0,3}\k<f>[ \t]*\r?$", RegexOptions.Multiline | RegexOptions.Singleline);
+}

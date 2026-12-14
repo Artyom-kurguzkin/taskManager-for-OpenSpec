@@ -35,10 +35,11 @@ public sealed class ShowingHintsInTheWindowBarTests : IDisposable
         try { Directory.Delete(temp, true); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
     }
 
-    private BunitContext NewContext(ChatSession chat, bool detached = false, IWindowChrome? window = null)
+    private BunitContext NewContext(ChatSession chat, bool detached = false, IWindowChrome? window = null, TimeProvider? clock = null)
     {
         BunitContext ctx = new();
         ctx.JSInterop.Mode = JSRuntimeMode.Loose;
+        if (clock is not null) ctx.Services.AddSingleton(clock);
         ctx.Services.AddSingleton(new UiService { ToastLifetime = Timeout.InfiniteTimeSpan });
         ctx.Services.AddRadzenComponents();
         ctx.Services.AddSingleton(new SettingsStore(Path.Combine(temp, "settings.json")));
@@ -76,7 +77,8 @@ public sealed class ShowingHintsInTheWindowBarTests : IDisposable
         }
         await using FakeAcpAgent agent = new("reply");
         await using ChatSession chat = new(agent, store: store);
-        await using BunitContext ctx = NewContext(chat);
+        FakeClock clock = new();   // the pages' coalescing windows end when the test says
+        await using BunitContext ctx = NewContext(chat, clock: clock);
         IRenderedComponent<MainLayout> layout = ctx.Render<MainLayout>(p => p.Add(c => c.Body, b => b.AddContent(0, "page")));
         Panes panes = ctx.Services.GetRequiredService<UiService>().Panes;
 
@@ -89,7 +91,9 @@ public sealed class ShowingHintsInTheWindowBarTests : IDisposable
             if (view is not null) settings.SaveBoard(repo.Path, settings.Board(repo.Path) with { View = view });
             Pane pane = await layout.InvokeAsync(() => panes.Open(path));
             layout.WaitForAssertion(() => Assert.NotEmpty(layout.FindAll(drawn)), Wait);   // the page is drawn, its hints as data-hint
-            await Task.Delay(200);   // the page's later renders (a board fills its columns after loading)
+            await Quiet.WritersAsync();
+            clock.Advance(TimeSpan.FromSeconds(1));   // the page's later renders (a board fills its columns after loading): its coalescing window ends
+            await layout.InvokeAsync(() => { });
             layout.WaitForAssertion(() => Assert.True(!Titled(layout).Any(), $"'{path}' has title attributes:\n{Offenders(layout)}"), Wait);
             await layout.InvokeAsync(() => panes.Close(pane));
         }

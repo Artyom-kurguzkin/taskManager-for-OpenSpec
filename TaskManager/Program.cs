@@ -125,22 +125,26 @@ internal static class Program
         Workspace workspace = main.Services.GetRequiredService<Workspace>();
         workspace.StartVerifying(TimeProvider.System, () => AnyWindowFocused);   // a dropped watcher event is caught within 5 s while a window has focus
         string? start = args.FirstOrDefault(Directory.Exists) ?? settings.Current.LastRepo ?? Environment.CurrentDirectory;
-        // The active project's sandbox is made ready in the background (created, started): when the project opens and again when another becomes the active one; never for the other open projects. It never blocks, never raises.
+        // #wi280: when a project opens its spare sandbox is built in the background (after the template image): a new chat takes it at its first send, and the next spare is built then. Every other chat has a sandbox of its own,
+        // made when its input opens; the ones unused for a week are removed (once a day). Never blocks, never raises.
         Agents.Sandbox.SandboxLauncher? sandboxes = main.Services.GetRequiredService<Agents.IAgentLauncher>() as Agents.Sandbox.SandboxLauncher;
-        string? kept = null;
-        void KeepActiveSandbox()
+        string? prepared = null;
+        void PrepareSandboxImage()
         {
-            if (sandboxes is null || settings.Current.LastRepo is not { } active || !Directory.Exists(active) || string.Equals(active, kept, StringComparison.OrdinalIgnoreCase)) return;   // LastRepo is the active project, and no read of another project in passing moves it
-            kept = active;
-            _ = sandboxes.Keep(active);
+            if (sandboxes is null || settings.Current.LastRepo is not { } active || active == prepared || !Directory.Exists(active)) return;
+            prepared = active;
+            Agents.ChatStore chats = main.Services.GetRequiredService<Agents.ChatStore>();
+            _ = sandboxes.Prepare(active);
+            _ = sandboxes.RemoveIdle(active, () => chats.List(active).Where(c => !c.ReadOnly && c.Sandbox is not null && c.LastActive is not null).Select(c => (c.Sandbox!, c.LastActive!.Value)));
         }
-        workspace.Changed += KeepActiveSandbox;
+        workspace.Changed += PrepareSandboxImage;
         // A repository that cannot be read cleanly (a file mid-write, a bad yaml the readers did not foresee) never stops the app from starting: it opens with what could be read.
         log.LogInformation("Opening {Start}", start);
         bool registered = false;
         try { registered = start is not null && Directory.Exists(start) && workspace.Register(start).Success; }
         catch (Exception e) { LogCrash("Opening " + start + " failed at startup; the app starts anyway.\n" + e); }
-        KeepActiveSandbox();
+        PrepareSandboxImage();
+        if (sandboxes is not null) main.Services.GetRequiredService<Agents.ChatStore>().SandboxUnused += (repo, chat) => _ = sandboxes.RemoveChat(repo, chat);   // a chat pruned to the trash takes its sandbox with it
 
         // "Separate window": one more PhotinoBlazorApp in this process (Photino.Blazor has no multi-window API; this is the pattern its maintainers point to, issues 150 and 153).
         // It is built on the UI thread, which a window captures when it is created. The first window owns the message loop; Run of a later one returns at once.
@@ -230,17 +234,6 @@ internal static class Program
     /// One window: its own provider with its own mode, dialogs, frame and pickers. <paramref name="first"/> is the main window, whose app-wide services (settings, workspace, sync, launchers)
     /// a later window shares instead of making its own; for the main window itself <paramref name="appWide"/> registers them. WebView2 options come from the environment, so every window has the same.
     /// </summary>
-    /// <summary>The window got focus: sbx may have stopped the active project's sandbox meanwhile; look again (at most once a minute; never throws).</summary>
-    private static void RecheckSandbox(PhotinoBlazorApp window)
-    {
-        try
-        {
-            if (window.Services.GetService<Agents.IAgentLauncher>() is Agents.Sandbox.SandboxLauncher launcher && window.Services.GetService<SettingsStore>()?.Current.LastRepo is { } active && Directory.Exists(active))
-                launcher.Recheck(active);
-        }
-        catch (Exception) { }
-    }
-
     private static PhotinoBlazorApp CreateWindow(string[] args, AppMode mode, UiService ui, PhotinoBlazorApp? first, Action<PhotinoBlazorAppBuilder> appWide)
     {
         PhotinoBlazorApp? self = null;
@@ -273,7 +266,7 @@ internal static class Program
         window.MainWindow.SetZoom(100);   // #wi264: the web view's own zoom stays at 100% (Ctrl +/- zoom one pane or menu, MainLayout.Zoom); a window left at another zoom starts at 100% again, so the two never stack
         window.MainWindow.SetLogVerbosity(0);   // Photino prints every message it sends to the page (base64 render batches) to stdout: the terminal the app now attaches to is for the app's own log lines
         lock (focused) focused.Add(window);   // a new window has focus
-        window.MainWindow.WindowFocusIn += (_, _) => { lock (focused) focused.Add(window); RecheckSandbox(window); };
+        window.MainWindow.WindowFocusIn += (_, _) => { lock (focused) focused.Add(window); };
         window.MainWindow.WindowFocusOut += (_, _) => Unfocus(window);
         WebViewHealth.Attach(window.MainWindow);   // the web view's own failures (its process ending) are logged
         window.MainWindow.WindowCreated += (_, _) => frame.RemoveCaption();   // #wi255 1.20: no native caption; MainLayout draws the title bar

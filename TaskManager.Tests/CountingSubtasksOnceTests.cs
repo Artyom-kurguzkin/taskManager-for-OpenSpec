@@ -58,7 +58,7 @@ public sealed class CountingSubtasksOnceTests : IDisposable
         ctx.Services.AddSingleton<Workspace>();
         Workspace workspace = ctx.Services.GetRequiredService<Workspace>();
         Assert.True(workspace.Open(repo.Path).Success);
-        Assert.True(workspace.Opened.Wait(Wait), "opening did not finish on the pool");
+        await workspace.Opened.WaitAsync(Wait);   // opening finishes on the pool
 
         IRenderedComponent<BoardPage> board = ctx.Render<BoardPage>();
         board.WaitForElement($".card[data-id='{item}'] .subs", Wait);

@@ -29,6 +29,22 @@ public static class Ui
     /// <summary>The app's clock: the TimeProvider registered in <paramref name="services"/>, the system's when none is.</summary>
     public static TimeProvider ClockOf(IServiceProvider? services) => services?.GetService(typeof(TimeProvider)) as TimeProvider ?? TimeProvider.System;
 
+    // ---- the background: every page read that leaves the window's thread goes through one runner (a test runs it inline, so the read is done before the test looks) ----
+
+    /// <summary>What runs a read off the window's thread when none is registered: the thread pool. A test's setup puts an inline runner here.</summary>
+    public static Func<Action, Task> DefaultBackground { get; set; } = work => Task.Run(work);
+
+    /// <summary>The app's background runner: the <c>Func&lt;Action, Task&gt;</c> registered in <paramref name="services"/>, <see cref="DefaultBackground"/> when none is.</summary>
+    public static Func<Action, Task> BackgroundOf(IServiceProvider? services) => services?.GetService(typeof(Func<Action, Task>)) as Func<Action, Task> ?? DefaultBackground;
+
+    /// <summary>Runs <paramref name="work"/> on <paramref name="background"/> and hands back what it returned (what it throws comes out of the await).</summary>
+    public static async Task<T> RunOn<T>(Func<Action, Task> background, Func<T> work)
+    {
+        T result = default!;
+        await background(() => result = work());
+        return result;
+    }
+
     /// <summary>The local day by <paramref name="clock"/> (the system's when null).</summary>
     public static DateOnly Today(TimeProvider? clock = null) => DateOnly.FromDateTime((clock ?? TimeProvider.System).GetLocalNow().DateTime);
 
