@@ -55,7 +55,7 @@
             <Activator>
                 <div class="bubble chat-entry tool" tabindex="0" aria-haspopup="menu" aria-label="@($"Tool call: {ToolName(tool)}, {tool.Title ?? "no command"}, {tool.Status ?? "pending"}")" @onkeydown="Key">
                     <div class="bubble-kind">@When(tool)<span class="kind-tag">tool</span> @ToolName(tool) <span class="tool-status">· @(tool.Status ?? "pending")</span></div>
-                    <ChatToolBody Tool="tool" />
+                    <ChatToolBody Tool="tool" Root="@Root" />
                 </div>
             </Activator>
             <Items>@EntryItems(new ReplyPart(ToolText(tool)), ToolText(tool))</Items>

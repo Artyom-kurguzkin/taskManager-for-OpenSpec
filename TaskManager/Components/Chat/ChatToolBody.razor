@@ -1,10 +1,17 @@
 @using TaskManager.Agents
 @using System.Text.RegularExpressions
 @* A tool call's body as the chat draws it (#wi255 n991, n1008), shared by the chat's bubble and the work item's feed (#wi280 D): the command, its output folded (ChatFold), the files it names and its diffs. *@
+@if (PlanText is { } plan)
+{   @* #wi255 1.33: a plan the agent asks to approve reads as markdown, as a note does, not as monospaced raw text *@
+    <div class="desc tool-plan" aria-label="The plan to approve">@Ui.Markdown(plan, Root)</div>
+}
+else
+{
 <pre class="tool-cmd mono">@(Tool.Title ?? Tool.Kind ?? "A tool")</pre>
 @if (Tool.Output is { Length: > 0 } output)
 {
     <ChatFold Text="@Plain(output)" Class="tool-out mono" Label="Output" />
+}
 }
 @if (Tool.Paths.Count > 0)
 {
@@ -20,6 +27,11 @@
 
 @code {
     [Parameter, EditorRequired] public ToolPart Tool { get; set; } = default!;
+    /// <summary>The repository a plan's links and pictures are read from.</summary>
+    [Parameter] public string? Root { get; set; }
+
+    /// <summary>#wi255 1.33: the markdown of the plan this tool call asks the owner to approve (ExitPlanMode); null for any other tool call, or while the plan has not come.</summary>
+    private string? PlanText => PlanFiles.IsPlanTool(Tool.Kind, Tool.Tool, Tool.Title?.Split('\n', 2)[0].Trim()) && Tool.Output is { Length: > 0 } output && Plain(output).Trim() is { Length: > 0 } text ? text : null;
 
     /// <summary>Which tool: the agent's name for it (Bash, Edit), else its kind (execute, edit), else "tool".</summary>
     public static string ToolName(ToolPart t) => t.Tool ?? t.Kind ?? "tool";

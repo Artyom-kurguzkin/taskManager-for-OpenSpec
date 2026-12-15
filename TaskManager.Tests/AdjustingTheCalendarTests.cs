@@ -145,6 +145,50 @@ public sealed class AdjustingTheCalendarTests : IDisposable
         Assert.Matches(@"\.rm-split \{[^}]*cursor: col-resize", css);
     }
 
+    // ── 1.3 / 1.4 (owner, 16 Dec; decision #n1185): the folded column shows no dots, and the bars' titles show only while it is folded ──
+
+    private (int Bar, int Milestone) DatedItems()
+    {
+        int bar = repo.CreateItem("A stretch of work"), ms = repo.CreateItem("Ship it");
+        using IDisposable scope = OpenSpecStoreApi.InRepo(repo.Path);
+        Assert.True(WorkItemsApi.SetDates(bar, DateOnly.Parse("2026-12-07", CultureInfo.InvariantCulture), DateOnly.Parse("2026-12-11", CultureInfo.InvariantCulture)).Success);
+        Assert.True(WorkItemsApi.SetDue(ms, DateOnly.Parse("2026-12-16", CultureInfo.InvariantCulture)).Success);
+        Assert.True(WorkItemsApi.SetMilestone(ms, true).Success);
+        return (bar, ms);
+    }
+
+    [Fact(DisplayName = "With the items column folded the calendar shows no dots at all in it, and open it shows each item's colour dot")]
+    public void FoldedColumnHasNoDots()
+    {
+        int a = repo.CreateItem("Alpha"), b = repo.CreateItem("Bravo");
+        using BunitContext ctx = new();
+        IRenderedComponent<BoardPage> page = CalendarPage(ctx, o => o with { CalendarItemsOpen = false }, a, b);
+        Assert.Contains("items-shut", page.Find(".rm-grid").ClassList);
+        Assert.Empty(page.FindAll(".rm-left .rm-dot"));
+        Assert.Empty(page.FindAll(".rm-left .dirty-dot"));
+        Assert.Empty(page.FindAll(".rm-left .wait-dot"));
+
+        page.Find(".rm-corner .rm-fold").Click();   // open
+        Assert.DoesNotContain("items-shut", page.Find(".rm-grid").ClassList);
+        Assert.Equal(2, page.FindAll(".rm-left .rm-row .rm-dot").Count);
+    }
+
+    [Fact(DisplayName = "The bars and milestone diamonds carry no title while the items column is open, and keep it while the column is folded")]
+    public void BarTitlesOnlyWhileFolded()
+    {
+        (int bar, int ms) = DatedItems();
+        using BunitContext ctx = new();
+        IRenderedComponent<BoardPage> page = CalendarPage(ctx, o => o with { CalendarItemsOpen = true, CalendarAt = DateOnly.Parse("2026-12-01", CultureInfo.InvariantCulture), CalendarScale = "day" }, bar, ms);
+        page.WaitForElement(".rm-ms", Wait);
+        Assert.Empty(page.FindAll($".rm-bar[data-id='{bar}'] .rm-bt"));
+        Assert.Empty(page.FindAll($".rm-ms[data-id='{ms}'] .rm-bt"));
+        Assert.Equal("A stretch of work", page.Find($".rm-row[data-id='{bar}'] .rm-t").TextContent.Trim());   // the names are in the column
+
+        page.Find(".rm-corner .rm-fold").Click();   // fold
+        Assert.Equal("A stretch of work", page.Find($".rm-bar[data-id='{bar}'] .rm-bt").TextContent);
+        Assert.Equal("Ship it", page.Find($".rm-ms[data-id='{ms}'] .rm-bt").TextContent);
+    }
+
     private static string FindApp()
     {
         string? dir = AppContext.BaseDirectory;
@@ -153,7 +197,7 @@ public sealed class AdjustingTheCalendarTests : IDisposable
         return Path.Combine(dir, "TaskManager");
     }
 
-    // ── 2.1 #n1086 ──
+    // ── 2.1 #n1086 (#wi290: moving an item is Alt+Shift+arrow; a bare arrow moves the selection) ──
 
     [Fact(DisplayName = "With a calendar row selected, Arrow Down moves the item one place down in its group and Arrow Up brings it back, as in the list")]
     public async Task ArrowsMoveTheSelectedItem()
@@ -167,12 +211,12 @@ public sealed class AdjustingTheCalendarTests : IDisposable
         page.Find($".rm-row[data-id='{moved}']").Click();
         Assert.Contains("selected", page.Find($".rm-row[data-id='{moved}']").ClassList);
 
-        await page.InvokeAsync(() => page.Find(".rm").KeyDown(new KeyboardEventArgs { Key = "ArrowDown" }));
+        await page.InvokeAsync(() => page.Find(".rm").KeyDown(new KeyboardEventArgs { Key = "ArrowDown", AltKey = true, ShiftKey = true }));
         page.WaitForAssertion(() => Assert.Equal([before[1], before[0], before[2]], RowIds(page)), Wait);
         Assert.Contains("selected", page.Find($".rm-row[data-id='{moved}']").ClassList);   // still selected, where it moved
         Assert.Equal("manual", ctx.Services.GetRequiredService<SettingsStore>().Board(repo.Path).SortBy);   // the order is the user's, saved as the list saves it
 
-        await page.InvokeAsync(() => page.Find(".rm").KeyDown(new KeyboardEventArgs { Key = "ArrowUp" }));
+        await page.InvokeAsync(() => page.Find(".rm").KeyDown(new KeyboardEventArgs { Key = "ArrowUp", AltKey = true, ShiftKey = true }));
         page.WaitForAssertion(() => Assert.Equal(before, RowIds(page)), Wait);
     }
 
@@ -194,7 +238,7 @@ public sealed class AdjustingTheCalendarTests : IDisposable
     }
 
     private async Task Press(IRenderedComponent<BoardPage> page, string key) =>
-        await page.InvokeAsync(() => page.Find(".rm").KeyDown(new KeyboardEventArgs { Key = key }));
+        await page.InvokeAsync(() => page.Find(".rm").KeyDown(new KeyboardEventArgs { Key = key, AltKey = true, ShiftKey = true }));
 
     /// <summary>Four items, two bugs then two features, grouped by label in the calendar; the page, and the ids in the order the calendar reads them.</summary>
     private (IRenderedComponent<BoardPage> Page, List<int> Ids) TwoGroups(BunitContext ctx, Func<BoardOptions, BoardOptions> options)

@@ -138,6 +138,7 @@ public sealed partial class ChatSession
     {
         if (kind == ChatKind.Live) { if (lineTurn is not null && lineTurn != turn) (ContinueLine, lineTurn) = (null, null); return; }
         kind = ChatKind.Live;
+        feed ??= FeedOfChat();   // #wi255 1.36: the feed the stored chat named stays the chat's (a thread's item, thread and anchor): without it the next turn of a thread was nobody's feed, so its rows, its permissions and the red dot never showed
         adopted = null;
         reread = null;
         if (lineTurn != turn) (ContinueLine, lineTurn) = (null, null);

@@ -47,3 +47,4 @@
 - [x] 1.43 feed width is broken #n1150
 - [x] 1.44 add some more space btw filter items, who, and add entry #n1152
 - [x] 1.45 for wider layout, lines/rows should continue to cover entire width #n1162
+- [x] 1.46 Window controls (min/max/close) no longer cover the item header: transparent until hovered, the header's text shows through #n1177 <!-- agent: Claude supervisor -->

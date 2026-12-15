@@ -65,7 +65,7 @@
     /// <summary>The open project: the prompt's working folder, and what "inside the repository" means for an attachment. Null: nothing to chat about.</summary>
     [Parameter] public string? Root { get; set; }
     /// <summary>
-    /// #wi280 E: the input is the feed's Ask (Add entry, Ask), not a chat pane's: Esc (when no turn runs) and leaving it empty close it (<see cref="OnClose"/>), and what was typed and not sent is kept in the chat
+    /// #wi280 E: the input is the feed's Ask (Add entry, Ask), not a chat pane's: Esc (also while its turn runs: the turn goes on, #wi255 1.35) and leaving it empty close it (<see cref="OnClose"/>), and what was typed and not sent is kept in the chat
     /// (<see cref="ChatSession.Draft"/>) for when it is opened again.
     /// </summary>
     [Parameter] public bool InFeed { get; set; }
@@ -139,8 +139,8 @@
         else chosen = 0;
         if (e.Key == "Escape")
         {
-            if (Chat.Running) await Chat.CancelAsync();
-            else if (InFeed) await OnClose.InvokeAsync();
+            if (InFeed) await OnClose.InvokeAsync();   // #wi255 1.35: the feed's Ask only closes: the owner's Esc to put the box away after sending had cancelled the turn (session/cancel, "Claude stopped this tool call before it ran")
+            else if (Chat.Running) await Chat.CancelAsync();
             else if (text.Length == 0)
                 try { await Js.InvokeVoidAsync("rtm.focusActivePane"); }
                 catch (Exception x) when (x is JSException or JSDisconnectedException or InvalidOperationException) { }

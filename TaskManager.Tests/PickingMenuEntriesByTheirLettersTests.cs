@@ -332,14 +332,14 @@ public sealed class PickingMenuEntriesByTheirLettersTests : IDisposable
         Assert.Contains("List", nav.Find("button[aria-label=Layout]").TextContent);   // the list view is on
     }
 
-    [Fact(DisplayName = "The popup of a Shift+click on a work item keys its two choices p and w, the project chooser o, tw and th")]
+    [Fact(DisplayName = "The popup of Enter on a work item keys its three choices h, p and w, the project chooser o, tw and th")]
     public async Task OtherPopupsHaveKeys()
     {
         using BunitContext ctx = new();
         ctx.JSInterop.Mode = JSRuntimeMode.Loose;
         ctx.Services.AddSingleton<UiService>();
         IRenderedComponent<OpenItemMenu> open = ctx.Render<OpenItemMenu>();
-        Assert.Equal(["p", "w"], open.FindAll(".menu-pop [role=menuitem]").Select(i => i.GetAttribute("data-key")));
+        Assert.Equal(["h", "p", "w"], open.FindAll(".menu-pop [role=menuitem]").Select(i => i.GetAttribute("data-key")));
 
         UiService ui = ctx.Services.GetRequiredService<UiService>();
         IRenderedComponent<Overlays> overlays = ctx.Render<Overlays>();

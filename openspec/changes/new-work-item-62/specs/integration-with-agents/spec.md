@@ -109,3 +109,51 @@ While the side menu tracks a chat pane it SHALL show two sections for that pane'
 #### Scenario: The chat sections of the side menu are not drawn again when the tracked chat's agent session opens, and a filter button found before still works
 - **WHEN** both sections are open for a tracked chat pane and the pane's agent session opens
 - **THEN** neither section is drawn again and a click on a filter button drawn before acts
+
+### Requirement: A plan to approve reads as markdown and an approved plan is kept
+A plan the agent asks the owner to approve (ExitPlanMode's Approve Plan) SHALL be drawn as markdown, not as monospaced raw text, in every ask of an item's chats, and SHALL stay readable after it is answered. When the owner answers with a Yes option, the plan SHALL be written to the project's plans folder as `<title-slug>-<yyyy-MM-dd>.md`, never over a file, and linked to the item whose chat asked.
+
+#### Scenario: The plan reads as markdown
+- **WHEN** an item's chat asks to approve a plan that has a heading, emphasis and a list
+- **THEN** the feed's command entry shows a heading, bold text and list items, and no monospaced block of the plan
+
+#### Scenario: A plan in a thread's later ask
+- **WHEN** the agent asks to approve a plan in the second ask of a thread of the item's feed
+- **THEN** the feed shows the plan as markdown under a pending command entry and the permission with its Yes and No options, and the item wears the red dot until the owner answers
+
+#### Scenario: Approving keeps the plan
+- **WHEN** the owner picks Yes, manually approve edits for a plan whose first heading is Keep the sign-in
+- **THEN** the plans folder holds keep-the-sign-in-2026-12-16.md with the plan, the item's plan links it, the command entry still shows the plan once the turn is over, and a second approval the same day writes -2 beside it
+
+#### Scenario: An item that has a plan
+- **WHEN** the owner approves a plan for an item that already links a plan
+- **THEN** its plan stays and the new file is added to its docs
+
+#### Scenario: Not approved
+- **WHEN** the owner answers No, keep planning
+- **THEN** no file is written and nothing is linked
+
+### Requirement: A work item waiting for the owner wears a red dot
+An item whose chat currently waits on the owner (a permission to answer, a question, a plan to approve) SHALL show a second, red dot beside its dot on its board card, list row and calendar row alike, read from one shared set. The dot SHALL go once the request is answered or the chat ends.
+
+#### Scenario: A chat waits for a permission
+- **WHEN** the agent of an item's chat asks a permission and the owner has not answered
+- **THEN** the item's card, list row and calendar row show a red dot after the uncommitted one, and no other item does
+
+#### Scenario: Answered or ended
+- **WHEN** the owner answers the request, or the chat ends with it open
+- **THEN** the red dot is gone from all three views
+
+### Requirement: A running ask of the feed shows its commands as they stand
+While an ask of an item's feed-chat or of one of its threads runs, the feed SHALL draw its rows from the running turn: a command that has not completed SHALL show as pending or running, never as ended, from the first ask of a thread to its last. Only a command of a turn that is over and never reported its end SHALL show as ended.
+
+#### Scenario: A pending command of a thread's second ask
+- **WHEN** a thread's second ask is running and its first command is announced but not run
+- **THEN** the feed shows that command as pending, and as completed once it completes
+
+### Requirement: Esc puts the feed's Ask away without stopping the agent
+In an item's feed, Esc in the Ask input SHALL close the input, also while its ask runs; it SHALL NOT cancel the running turn. A chat pane's Esc SHALL still cancel the turn it runs.
+
+#### Scenario: Esc right after sending
+- **WHEN** the owner sends an ask from the feed and presses Esc while its first command waits to run
+- **THEN** the input closes, no cancel reaches the agent and the command runs and completes

@@ -165,9 +165,10 @@
         {
             RoadmapRow row = r;
             <button type="button" class="rm-lrow rm-row @(deep ? "deep" : "") @ExamineOf?.Invoke(r.Root, r.Item.Id) @(SelectedOf?.Invoke(r.Root, r.Item.Id) == true ? "selected" : "")" data-id="@r.Item.Id" data-hint="@Describe(r.Item)" style="--band:var(@Colour(r))" @onclick="e => OnOpen.InvokeAsync((row.Root, row.Item.Id, e))">
-                @if (r.Uncommitted) { <i class="dirty-dot" data-hint="Uncommitted changes"></i> }   @* #wi281: as the board's card marks it *@
+                @* #wi256 1.3: folded, the column shows no dots at all (no colour dot, no uncommitted / waiting mark): nothing but its handle *@
+                @if (!itemsShut) { <ItemDots Uncommitted="r.Uncommitted" Waiting="r.Waiting" /> }   @* #wi281, #wi255 1.34: as the board's card marks it *@
                 <span class="rm-n">@(++rowNo)</span>
-                <span class="rm-dot"></span>
+                @if (!itemsShut) { <span class="rm-dot"></span> }
                 <span class="rm-t"><MilestoneMark Item="r.Item" />@r.Item.Title</span>
                 <span class="rm-id">#wi@(r.Item.Id)</span>
             </button>
@@ -191,17 +192,30 @@
         {
             RoadmapRow row = r;
             <div class="rm-trow">
+                @if (asked is { } ask && ask.Root == r.Root && ask.Id == r.Item.Id)
+                {
+                    @* #wi274 1.14: the bar's end was let go on a sprint line: a small menu at that day offers to make the item a milestone there *@
+                    <div class="rm-sprint-at" style="--x:@Window.DayOf(ask.Day); top:26px">
+                        <Menu @key="ask.Seq" Label="Milestone" OpenAtOnce="true" OnClosed="AskClosed">
+                            <Activator><span class="rm-sprint-anchor"></span></Activator>
+                            <Items>
+                                <MenuItem OnClick="() => MakeMilestone(ask)">Make milestone on @Ui.DayWithYear(ask.Day)</MenuItem>
+                                <MenuItem>Keep as is</MenuItem>
+                            </Items>
+                        </Menu>
+                    </div>
+                }
                 @if (RoadmapModel.MilestoneX(r.Item, Window) is int mx)
                 {
                     @* #wi274: a milestone is a diamond on its due day, with its title beside it; dragged sideways it moves to another day as a bar's middle does (data-x, data-d for the script) *@
                     <button type="button" class="rm-ms @ExamineOf?.Invoke(r.Root, r.Item.Id) @(SelectedOf?.Invoke(r.Root, r.Item.Id) == true ? "selected" : "")" data-id="@r.Item.Id" data-root="@r.Root" data-x="@mx" data-d="1" style="--x:@mx; --band:var(@Colour(r))" data-hint="@Describe(r.Item)"
-                            @onclick="e => OnOpen.InvokeAsync((row.Root, row.Item.Id, e))"><span class="rm-bt">@r.Item.Title</span></button>
+                            @onclick="e => OnOpen.InvokeAsync((row.Root, row.Item.Id, e))">@if (itemsShut) { <span class="rm-bt">@r.Item.Title</span> }</button>
                 }
                 else if (RoadmapModel.Bar(r.Item, Window) is { } b)
                 {
                     <button type="button" class="rm-bar @(b.StartsBefore ? "from" : "") @(b.EndsAfter ? "to" : "") @(b.Days * Window.Pd < 150 ? "short" : "") @ExamineOf?.Invoke(r.Root, r.Item.Id) @(SelectedOf?.Invoke(r.Root, r.Item.Id) == true ? "selected" : "")"
                             data-id="@r.Item.Id" data-root="@r.Root" data-x="@b.X" data-d="@b.Days" style="--x:@b.X; --d:@b.Days; --band:var(@Colour(r))" data-hint="@Describe(r.Item)"
-                            @onclick="e => OnOpen.InvokeAsync((row.Root, row.Item.Id, e))"><span class="rm-grip" data-edge="start"></span><span class="rm-bt">@r.Item.Title</span><span class="rm-grip" data-edge="end"></span></button>
+                            @onclick="e => OnOpen.InvokeAsync((row.Root, row.Item.Id, e))"><span class="rm-grip" data-edge="start"></span>@if (itemsShut) { <span class="rm-bt">@r.Item.Title</span> }<span class="rm-grip" data-edge="end"></span></button>
                 }
             </div>
         }

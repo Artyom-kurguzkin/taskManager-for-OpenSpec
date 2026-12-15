@@ -43,7 +43,7 @@ else if (projects.Count == 0)
 else if (View == "calendar")
 {
     <Roadmap Projects="RoadmapProjects" Multi="Multi" ColorBy="@O.ColorBy" OnOpen="PickFrom" SelectedOf="SelectedOf" OnBackground="CalendarBackgroundHandler" ExamineOf="ExamineOf" GroupMenu="CalendarGroupMenu" ColumnShut="c => Shut(c) is not null" OnColumnFold="ToggleCollapsed"
-              Scale="@O.CalendarScale" At="O.CalendarAt" ItemsOpen="O.CalendarItemsOpen" OnView="CalendarViewHandler" OnDates="CalendarDates" OnMilestone="NewMilestone"
+              Scale="@O.CalendarScale" At="O.CalendarAt" ItemsOpen="O.CalendarItemsOpen" OnView="CalendarViewHandler" OnDates="CalendarDates" OnMilestone="NewMilestone" OnMakeMilestone="MakeMilestone"
               ItemsPx="O.CalendarItemsWidth" OnItemsWidth="CalendarItemsWidthHandler" OnKey="KeyDown" />
 }
 else if (View == "analytics")
@@ -121,7 +121,7 @@ else if (View == "list")
                         @if (row.Item is WorkItem it)
                         {
                             <span class="tcell">
-                                @if (ProjectOf(row.Root).Dirty.Contains(it.Id)) { <i class="dirty-dot" data-hint="Uncommitted changes"></i> }   @* #wi281: as the board's card marks it *@
+                                <ItemDots Uncommitted="ProjectOf(row.Root).Dirty.Contains(it.Id)" Waiting="ProjectOf(row.Root).Waiting.Contains(it.Id)" />   @* #wi281, #wi255 1.34: as the board's card marks it *@
                                 @if (it.Subtasks.Count > 0)
                                 {
                                     bool open = grid?.IsRowExpanded(row) == true;
@@ -279,8 +279,8 @@ else
 
 @if (openMenu is { } at)
 {
-    @* #wi278 2.5: a Shift+click on the one selected item: where to open it (a pane or a window), in the board, the list and the calendar alike *@
-    <OpenItemMenu X="at.X" Y="at.Y" OnPane="() => OpenInPane(at.Root, at.Id)" OnWindow="() => OpenInWindow(at.Root, at.Id)" OnClosed="CloseOpenMenu" />
+    @* #wi278 2.5, #wi290: Enter on the one selected item: where to open it (here, a pane or a window), in the board, the list and the calendar alike *@
+    <OpenItemMenu X="at.X" Y="at.Y" OnHere="() => OpenItem(ProjectOf(at.Root), at.Id)" OnPane="() => OpenInPane(at.Root, at.Id)" OnWindow="() => OpenInWindow(at.Root, at.Id)" OnClosed="CloseOpenMenu" />
 }
 
 @code {
@@ -431,7 +431,7 @@ else
             {
                 CardHandlers h = HandlersOf(p, col, it, swim);
                 @* a card draws when what it shows changed (its RenderKey): the page drawing is not that; its callbacks are cached per load *@
-                <WorkItemCard @key="it.Id" Item="it" Options="O" Names="p.Names" Colours="p.Colours" Overrides="p.Overrides" Uncommitted="p.Dirty.Contains(it.Id)" Selected="selected.Contains((p.Root, it.Id))" Examine="@ExamineClass(p, it.Id)"
+                <WorkItemCard @key="it.Id" Item="it" Options="O" Names="p.Names" Colours="p.Colours" Overrides="p.Overrides" Uncommitted="p.Dirty.Contains(it.Id)" Waiting="p.Waiting.Contains(it.Id)" Selected="selected.Contains((p.Root, it.Id))" Examine="@ExamineClass(p, it.Id)"
                               Version="cardVersion" TestsFailing="p.Failing.Contains(it.Id)" Today="today" OpenBugs="p.Bugs.GetValueOrDefault(it.Id)"
                               OnClick="h.Click" OnDragStart="h.DragStart" OnDrop="h.Drop" OnReview="h.Review" />
             }

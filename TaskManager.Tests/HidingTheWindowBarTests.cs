@@ -173,4 +173,16 @@ public sealed class HidingTheWindowBarTests : IDisposable
         await using BunitContext second = NewContext(chat, window: new FakeWindowChrome());
         Assert.Null(Render(second).Find("footer.hint-bar").GetAttribute("data-idle"));
     }
+
+    [Fact(DisplayName = "The window controls are invisible until the pointer is over their strip or a button has focus, and the work item's header keeps its full width under them")]
+    public void TheControlsAreInvisibleUntilHovered()
+    {
+        string dir = AppContext.BaseDirectory;
+        while (!File.Exists(Path.Combine(dir, "TaskManager", "wwwroot", "css", "app.css"))) dir = Path.GetDirectoryName(dir)!;
+        string css = File.ReadAllText(Path.Combine(dir, "TaskManager", "wwwroot", "css", "app.css"));
+        Assert.Matches(@"\.win-buttons\s*\{[^}]*opacity:\s*0;[^}]*transition:\s*opacity\s", css);   // transparent but still in place: clickable and hit-testable
+        Assert.DoesNotMatch(@"\.win-buttons\s*\{[^}]*(display:\s*none|visibility:\s*hidden|pointer-events:\s*none)", css);
+        Assert.Matches(@"\.win-buttons:hover,[^{]*\.win-buttons:focus-within[^{]*\{[^}]*opacity:\s*1", css);
+        Assert.Matches(@"\.sheet > \.head:not\(\.icons-first\)[^{]*\{[^}]*padding-right:\s*var\(--win-corner-w\)", css);   // the item header (.icons-first) is left out of the reserved corner
+    }
 }

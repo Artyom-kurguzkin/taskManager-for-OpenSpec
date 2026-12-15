@@ -401,29 +401,106 @@ public static class BoardModel
     /// <summary>A section's rows: one row across all its columns when the options ask for none.</summary>
     public static IReadOnlyList<SwimRow> Swimlanes(BoardSection section) => section.Rows ?? [new("", "", section.Columns)];
 
+    /// <summary>One shown item's place: its section, row and column (as <see cref="BoardCell"/>) and its index in the cell.</summary>
+    private sealed record Spot(int Section, int Row, int Column, int Index, int Id);
+
     /// <summary>
-    /// The Shift+click range (#wi253): the ids from the anchor to the clicked one, both included, in the first order that holds both (the order a view shows);
-    /// null when none does, and the click then adds the one item. The list gives its rows, the calendar its days (<see cref="RoadmapModel.DateOrder"/>), the board <see cref="CardOrders"/>.
+    /// The selection after an arrow key (#wi290), one rule for the board, the list and the calendar. <paramref name="dir"/> is -1 up, 1 down, -2 left, 2 right; <paramref name="shown"/> gives a cell's
+    /// ids as the view shows them (none for a folded one). The board walks its cards: up / down inside the cell, left / right to the nearest cell of the same row that has cards, at the same height
+    /// (the last card when it is shorter). The list and the calendar read their cells as one run (<paramref name="rowGroups"/>: the calendar with rows reads row by row) and take up / down only.
+    /// Bare, one selected item moves to its neighbour and several collapse to the outermost one in the direction; with <paramref name="extend"/> it is <see cref="KeyExtend"/> with the selection's
+    /// ends as anchor and active end. At the end of the run nothing moves. The selected ids that are not shown are dropped.
     /// </summary>
-    public static IReadOnlyList<T>? Range<T>(IEnumerable<IReadOnlyList<T>> orders, T anchor, T clicked)
+    public static IReadOnlyList<int> KeySelect(IReadOnlyList<BoardSection> sections, bool board, bool rowGroups, Func<BoardCell, IReadOnlyList<int>> shown, IReadOnlyCollection<int> selected, int dir, bool extend)
     {
-        foreach (IReadOnlyList<T> order in orders)
+        if (extend) return KeyExtend(sections, board, rowGroups, shown, selected, null, null, dir).Ids;
+        List<Spot> spots = Spots(sections, shown);
+        List<Spot> chosen = [.. spots.Where(x => selected.Contains(x.Id)).DistinctBy(x => x.Id)];
+        if (chosen.Count == 0 || dir == 0) return [.. chosen.Select(x => x.Id)];
+        if (!board && Math.Abs(dir) != 1) return [.. selected.Intersect(chosen.Select(x => x.Id))];
+        List<Spot> run = Run(spots, board, rowGroups);
+        Spot outer;
+        if (board)
         {
-            int a = -1, c = -1;
-            for (int i = 0; i < order.Count && (a < 0 || c < 0); i++)
+            IOrderedEnumerable<Spot> toward = dir switch
             {
-                if (a < 0 && EqualityComparer<T>.Default.Equals(order[i], anchor)) a = i;
-                if (c < 0 && EqualityComparer<T>.Default.Equals(order[i], clicked)) c = i;
-            }
-            if (a >= 0 && c >= 0) return [.. order.Skip(Math.Min(a, c)).Take(Math.Abs(a - c) + 1)];
+                -1 => chosen.OrderBy(x => x.Index),
+                1 => chosen.OrderByDescending(x => x.Index),
+                -2 => chosen.OrderBy(x => x.Column),
+                _ => chosen.OrderByDescending(x => x.Column),
+            };
+            outer = toward.ThenBy(x => x.Section).ThenBy(x => x.Row).ThenBy(x => x.Column).ThenBy(x => x.Index).First();
         }
-        return null;
+        else
+        {
+            List<int> at = [.. chosen.Select(x => run.FindIndex(y => y.Id == x.Id))];
+            outer = run[dir < 0 ? at.Min() : at.Max()];
+        }
+        if (chosen.Count > 1) return [outer.Id];
+        return [Neighbour(spots, run, board, outer, dir).Id];
     }
 
-    /// <summary>The board's orders for <see cref="Range"/>: each row's cards column by column, left to right (with no rows, the one row is the whole section, so a range runs
-    /// from the anchor to its column's end, through the columns between, to the clicked card); a range never crosses rows.</summary>
-    public static IEnumerable<IReadOnlyList<int>> CardOrders(IReadOnlyList<BoardSection> sections) =>
-        sections.SelectMany(Swimlanes).Select(r => (IReadOnlyList<int>)[.. r.Columns.SelectMany(c => c.Items).Select(i => i.Id)]);
+    /// <summary>
+    /// Shift+arrow (#wi290), as file managers do it: <paramref name="anchor"/> is where the selection began and <paramref name="lead"/> its active end. The arrow moves the active end to its
+    /// neighbour (the same walk as <see cref="KeySelect"/>), and the items from the anchor to the new end are selected: on the board the rectangle of the anchor's row between their columns and
+    /// heights, in the list and the calendar the stretch of the run between them. Going back toward the anchor shrinks the selection again. Items selected apart from that stretch (a Shift+click)
+    /// stay. Without an anchor or an end among the selected, the selection's end against the direction is the anchor and the one in it the active end. Answers the ids in the view's order, the anchor and the new end.
+    /// </summary>
+    public static (IReadOnlyList<int> Ids, int? Anchor, int? Lead) KeyExtend(IReadOnlyList<BoardSection> sections, bool board, bool rowGroups, Func<BoardCell, IReadOnlyList<int>> shown,
+        IReadOnlyCollection<int> selected, int? anchor, int? lead, int dir)
+    {
+        List<Spot> spots = Spots(sections, shown);
+        List<Spot> run = Run(spots, board, rowGroups);
+        List<Spot> chosen = [.. run.Where(x => selected.Contains(x.Id))];
+        if (chosen.Count == 0) return ([], null, null);
+        Spot? a = chosen.FirstOrDefault(x => x.Id == anchor), l = chosen.FirstOrDefault(x => x.Id == lead);
+        if (a is null || l is null)
+        {
+            bool back = dir < 0;
+            (a, l) = back ? (chosen[^1], chosen[0]) : (chosen[0], chosen[^1]);
+        }
+        if (dir == 0 || (!board && Math.Abs(dir) != 1)) return ([.. chosen.Select(x => x.Id)], a.Id, l.Id);
+        Spot next = Neighbour(spots, run, board, l, dir);
+        IEnumerable<Spot> Between(Spot from, Spot to)
+        {
+            if (!board) { int i = run.IndexOf(from), j = run.IndexOf(to); return run.Skip(Math.Min(i, j)).Take(Math.Abs(i - j) + 1); }
+            if (from.Section != to.Section || from.Row != to.Row) return [from, to];
+            return spots.Where(x => x.Section == from.Section && x.Row == from.Row
+                && x.Column >= Math.Min(from.Column, to.Column) && x.Column <= Math.Max(from.Column, to.Column)
+                && x.Index >= Math.Min(from.Index, to.Index) && x.Index <= Math.Max(from.Index, to.Index));
+        }
+        HashSet<int> was = [.. Between(a, l).Select(x => x.Id)], now = [.. Between(a, next).Select(x => x.Id)];
+        return ([.. run.Where(x => now.Contains(x.Id) || (selected.Contains(x.Id) && !was.Contains(x.Id))).Select(x => x.Id)], a.Id, next.Id);
+    }
+
+    private static List<Spot> Spots(IReadOnlyList<BoardSection> sections, Func<BoardCell, IReadOnlyList<int>> shown)
+    {
+        List<Spot> spots = [];
+        for (int s = 0; s < sections.Count; s++)
+            foreach (BoardCell c in Cells(sections[s]))
+            {
+                IReadOnlyList<int> ids = shown(c);
+                for (int i = 0; i < ids.Count; i++) spots.Add(new(s, c.Row, c.Column, i, ids[i]));
+            }
+        return spots;
+    }
+
+    /// <summary>The shown items in the view's reading order: the board column by column, the list by its groups, the calendar with rows row by row.</summary>
+    private static List<Spot> Run(List<Spot> spots, bool board, bool rowGroups) =>
+        [.. spots.OrderBy(x => x.Section).ThenBy(x => board ? x.Row : rowGroups ? x.Row : x.Column).ThenBy(x => board ? x.Column : rowGroups ? x.Column : x.Row).ThenBy(x => x.Index).DistinctBy(x => x.Id)];
+
+    /// <summary>The item an arrow goes to from <paramref name="from"/>, itself at the end of the run (see <see cref="KeySelect"/>).</summary>
+    private static Spot Neighbour(List<Spot> spots, List<Spot> run, bool board, Spot from, int dir)
+    {
+        if (!board) return run[Math.Clamp(run.IndexOf(from) + dir, 0, run.Count - 1)];
+        if (Math.Abs(dir) == 1) return spots.FirstOrDefault(x => x.Section == from.Section && x.Row == from.Row && x.Column == from.Column && x.Index == from.Index + dir) ?? from;
+        int step = Math.Sign(dir);
+        List<Spot> beyond = [.. spots.Where(x => x.Section == from.Section && x.Row == from.Row && (x.Column - from.Column) * step > 0)];
+        if (beyond.Count == 0) return from;
+        int to = step > 0 ? beyond.Min(x => x.Column) : beyond.Max(x => x.Column);
+        List<Spot> cell = [.. beyond.Where(x => x.Column == to).OrderBy(x => x.Index)];
+        return cell[Math.Min(from.Index, cell.Count - 1)];
+    }
 
     /// <summary>
     /// The list view's rows, in board order: column by column, and with rows set the row values inside each column (in the board's row

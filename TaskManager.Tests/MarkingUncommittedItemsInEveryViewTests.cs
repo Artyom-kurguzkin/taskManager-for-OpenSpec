@@ -56,7 +56,7 @@ public sealed class MarkingUncommittedItemsInEveryViewTests : IDisposable
         Assert.True(workspace.Open(repo.Path).Success);
         Assert.True(workspace.Opened.Wait(Wait), "opening did not finish on the pool");
         SettingsStore settings = ctx.Services.GetRequiredService<SettingsStore>();
-        settings.SaveBoard(repo.Path, settings.Board(repo.Path) with { View = view, ListGroupBy = "status", ListSwimlane = BoardModel.NoSwimlane });
+        settings.SaveBoard(repo.Path, settings.Board(repo.Path) with { View = view, ListGroupBy = "status", ListSwimlane = BoardModel.NoSwimlane, CalendarItemsOpen = true });   // the calendar's items column open: folded, it shows no dots (#wi256 1.3)
         return ctx.Render<BoardPage>();
     }
 
@@ -93,6 +93,7 @@ public sealed class MarkingUncommittedItemsInEveryViewTests : IDisposable
         WorkItem a = Item(1, "Alpha", "Planning"), b = Item(2, "Beta", "Planning");
         BoardColumn col = new("Planning", "Planning", [a, b], []);
         IRenderedComponent<Roadmap> cal = ctx.Render<Roadmap>(p => p
+            .Add(c => c.ItemsOpen, true)
             .Add(c => c.Projects, [new RoadmapSource("/r", "r", [new BoardSection(null, [col], null)], null, [a, b], new HashSet<int> { 2 })]));
 
         Assert.Empty(cal.FindAll(".rm-row[data-id='1'] .dirty-dot"));

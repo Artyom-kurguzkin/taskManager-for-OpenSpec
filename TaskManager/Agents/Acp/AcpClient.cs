@@ -31,6 +31,17 @@ public sealed class AcpClient : IAgentConnection
     private Func<PermissionRequest, Task<PermissionOutcome>>? askPermission;
     private Func<McpRequest, Task<McpResponse>>? serveMcp;
 
+    /// <summary>#wi255 1.36: RTM_ACP_TRACE names a file every line to and from the agent (and its stderr) is appended to, for capturing what a real adapter sends. Off when unset.</summary>
+    private static readonly string? TraceFile = Environment.GetEnvironmentVariable("RTM_ACP_TRACE") is { Length: > 0 } t ? t : null;
+    private static readonly object traceGate = new();
+
+    private static void Trace(string direction, string line)
+    {
+        if (TraceFile is null) return;
+        try { lock (traceGate) File.AppendAllText(TraceFile, $"{DateTime.Now:HH:mm:ss.fff} {direction} {line}{Environment.NewLine}"); }
+        catch (IOException) { }
+    }
+
     /// <param name="fromAgent">The agent's stdout.</param>
     /// <param name="toAgent">The agent's stdin.</param>
     /// <param name="errors">The agent's stderr: drained, its last line kept as the reason it died.</param>
@@ -168,7 +179,9 @@ public sealed class AcpClient : IAgentConnection
         try
         {
             if (endedWith is { } reason) throw new AgentEndedException(reason);
-            await toAgent.WriteLineAsync(message.ToJsonString());   // ToJsonString escapes newlines: one message, one line
+            string line = message.ToJsonString();   // ToJsonString escapes newlines: one message, one line
+            Trace(">>", line);
+            await toAgent.WriteLineAsync(line);
             await toAgent.FlushAsync();
         }
         catch (Exception e) when (e is IOException or ObjectDisposedException) { throw new AgentEndedException(endedWith ?? e.Message); }
@@ -183,6 +196,7 @@ public sealed class AcpClient : IAgentConnection
             while (await fromAgent.ReadLineAsync() is { } line)
             {
                 if (line.Trim().Length == 0) continue;
+                Trace("<<", line);
                 JsonObject? m;
                 try { m = JsonNode.Parse(line) as JsonObject; }
                 catch (JsonException) { m = null; }
@@ -226,6 +240,7 @@ public sealed class AcpClient : IAgentConnection
             case "mcp/message":   // the agent's notifications to a server (cancel, progress): nothing to stop, as a board call is short
                 break;
             default:   // fs/*, terminal/* and anything else: not offered, so refused
+                log.Log(id is null ? LogLevel.Debug : LogLevel.Information, "The agent sent {Method} ({Kind}), which the app does not handle{Refused}", method, id is null ? "a notification" : "a request", id is null ? "" : ": refused");
                 if (id is not null) _ = ReplyAsync(id.DeepClone(), null, new JsonObject { ["code"] = -32601, ["message"] = $"Method not found: {method}" });
                 break;
         }
@@ -300,7 +315,7 @@ public sealed class AcpClient : IAgentConnection
         try
         {
             while (await errors.ReadLineAsync() is { } line)
-                if (line.Trim() is { Length: > 0 } t) { lastError = t; log.LogDebug("agent: {Line}", t); }
+                if (line.Trim() is { Length: > 0 } t) { lastError = t; Trace("!!", t); log.LogDebug("agent: {Line}", t); }
         }
         catch (Exception e) when (e is IOException or ObjectDisposedException) { }
     }

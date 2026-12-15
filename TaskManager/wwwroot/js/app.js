@@ -807,20 +807,42 @@ function _keyPane(t) {
   return wrap && (none || t === pane || wrap.contains(t)) ? wrap : null;
 }
 
+let _aside = false;   // #wi290: the last arrow or Enter came from a field, a menu or another control, not from the view: the view's own key handler must leave it alone
+rtm.keyAside = () => _aside;
+
 // Capture phase: the list's grid handles arrow keys itself when it has the focus, so the app takes them first.
+// #wi290: one keyboard model for the board, the list and the calendar: arrows move the selection, Shift+arrows extend it, Alt+Shift+arrows move the selected items, Enter opens
+// the item's menu. The modifiers go along with the re-sent key; BoardPage.KeyDown decides what each does.
 addEventListener("keydown", (e) => {
   if (!e.isTrusted) return;   // the key re-sent below
   if (e.key === "Escape" && _drag) { _restore(_drag, true); _drag = null; return; }
-  if (!e.key.startsWith("Arrow")) return;
-  // BoardPage.KeyDown, on the view's wrapper, moves the selected cards / checked rows. The key is re-sent there when the view's pane has the focus (_keyPane),
+  const arrow = e.key.startsWith("Arrow");
+  if (!arrow && e.key !== "Enter") return;
+  _aside = !_keyPane(e.target);   // typing in a field or a picker's filter, a menu, a control of another page: not the view's key (BoardPage reads this through rtm.keyAside)
+  if (e.ctrlKey || e.metaKey || (e.altKey && !e.shiftKey)) return;   // Ctrl+Alt+arrows swap panes, Alt+arrow is the browser's Back
+  // BoardPage.KeyDown, on the view's wrapper, moves the selection or the selected cards / checked rows. The key is re-sent there when the view's pane has the focus (_keyPane),
   // and neither the page nor the grid may act on it as well.
   const wrap = _keyPane(e.target);
-  if (wrap?.matches(".rm") && e.key !== "ArrowUp" && e.key !== "ArrowDown") return;   // the calendar moves an item up and down; left and right scroll its timeline
+  const move = e.altKey && e.shiftKey;
+  if (wrap?.matches(".rm") && arrow && e.key !== "ArrowUp" && e.key !== "ArrowDown" && !move) return;   // the calendar moves an item up and down; left and right scroll its timeline (Alt+Shift+Left / Right shift its dates)
+  if (e.key === "Enter") {
+    // Enter opens the selected item's menu from the view itself (or a selected item's row, bar or card), not from a button or link of it
+    const t = e.target, none = !t || t === document.body || t === document.documentElement;
+    if (!wrap || e.altKey || !(none || t === wrap || t === wrap.closest("section.pane, main") || t.matches?.(".card, tr[data-id], .rm-row, .rm-bar"))) return;
+  }
   if (!wrap || !(wrap.closest("section.pane, main").querySelector(".lane > .card.selected, .proj-h.selected, .swim-h.selected, .rm-row.selected, .rm-bar.selected") || _anyRowSelected())) return;
-  e.preventDefault(); e.stopPropagation(); _armFlip();
-  _follow = { key: e.key, until: performance.now() + 1200 };   // the moved selection is scrolled into view once the board has re-rendered (below)
-  wrap.dispatchEvent(new KeyboardEvent("keydown", { key: e.key, bubbles: true }));
+  e.preventDefault(); e.stopPropagation();
+  if (arrow) { _armFlip(); _follow = { key: e.key, until: performance.now() + 1200 }; }   // the moved selection is scrolled into view once the board has re-rendered (below)
+  wrap.dispatchEvent(new KeyboardEvent("keydown", { key: e.key, shiftKey: e.shiftKey, altKey: e.altKey, bubbles: true }));
 }, true);
+
+/** #wi290: where to hang the menu of the selected item: inside its first selected card, row or bar (window px), or null. */
+rtm.selectedAt = () => {
+  const el = [...document.querySelectorAll(".lane > .card.selected"), ..._selectedRows(), ...document.querySelectorAll(".rm-row.selected, .rm-bar.selected")][0];
+  if (!el) return null;
+  const r = _base(el);
+  return [Math.round(r.left + Math.min(r.width / 2, 160)), Math.round(r.top + r.height / 2)];
+};
 
 /**
  * The element the open view scrolls in: the page itself, or the list, board or calendar pane inside it (not the list beside an open item; a code box

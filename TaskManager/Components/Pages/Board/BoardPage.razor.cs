@@ -2,6 +2,7 @@ using Features;
 using Features.PublicDTOs;
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Web;
+using Microsoft.JSInterop;
 using Radzen;
 using Radzen.Blazor;
 using TaskManager.Components.Pages;
@@ -18,11 +19,13 @@ public partial class BoardPage
 {
     [Inject] private SettingsStore Settings { get; set; } = default!;
     [Inject] private IServiceProvider Provider { get; set; } = default!;
+    [Inject] private IJSRuntime Js { get; set; } = default!;
 
     /// <summary>One open repository on the board: its items and features, and the columns they fall into under the current options.</summary>
     private sealed record Project(string Root, string Name, IReadOnlyList<WorkItem> Items, IReadOnlyList<Feature> Features,
         IReadOnlyDictionary<string, string> Names, IReadOnlyList<BoardSection> Sections, IReadOnlyDictionary<string, string> Colours, IReadOnlyList<string> Statuses,
         IReadOnlySet<int> Dirty,   // the items with uncommitted changes (the card's marker; empty while a commit is chosen)
+        IReadOnlySet<int> Waiting,   // #wi255 1.34: the items whose chat waits on the owner (the second, red dot): one set for the card, the list's row and the calendar's row
         IReadOnlySet<int> Failing,   // the items a linked test of which failed in the newest results (the card's marker)
         IReadOnlyDictionary<int, int> Bugs,   // each item's unresolved bugs: open subtasks too (SubtaskTally)
         IReadOnlyDictionary<string, IReadOnlyDictionary<string, string>> Overrides)   // the project's colour overrides (#wi285), by identity
@@ -43,6 +46,7 @@ public partial class BoardPage
     private BoardOptions Saved(string root) => Settings.Board(root, Mine);
     private List<Project> projects = [];   // the visible projects (open tabs not hidden), in tab order
     private readonly HashSet<(string Root, int Id)> selected = [];   // a number is only unique within its project
+    private (string Root, int Id)? keyAnchor, keyLead;   // #wi290: where a Shift+arrow selection began (the last item clicked or reached by an arrow) and its active end
     private readonly HashSet<string> selectedProjects = [];          // project headings Shift-clicked, to move with the arrow keys
 
     /// <summary>Shift / Ctrl / ⌘-click on a project's heading selects it, as a card is selected; the arrow keys then move it.</summary>
@@ -269,6 +273,7 @@ public partial class BoardPage
         Popups.Panes.Changed += OnSettings;   // #wi267: another view chosen for this pane
         Popups.ExamineChanged += OnExamineChanged;
         Nav.LocationChanged += OnLocation;
+        if (Provider.GetService(typeof(TaskManager.Agents.ChatSessions)) is TaskManager.Agents.ChatSessions chats) { sessions = chats; sessions.Changed += OnSessionsChanged; ListenToSessions(); }
         if (Workspace.ViewRoot is string root) O = Saved(root);
         projectState = ProjectState;
     }
@@ -301,7 +306,7 @@ public partial class BoardPage
 
     /// <summary>What one project's read of the repository gave: the page projects from it again, with no read, when only the options change.</summary>
     private sealed record Read(string Root, IReadOnlyList<WorkItem> Items, IReadOnlyList<Feature> Features, IReadOnlyDictionary<string, string> Names,
-        IReadOnlyDictionary<string, IReadOnlyList<string>> Lanes, IReadOnlyList<string> Statuses, IReadOnlySet<int> Dirty, IReadOnlySet<int> Failing, IReadOnlyDictionary<int, int> Bugs,
+        IReadOnlyDictionary<string, IReadOnlyList<string>> Lanes, IReadOnlyList<string> Statuses, IReadOnlySet<int> Dirty, IReadOnlySet<int> Waiting, IReadOnlySet<int> Failing, IReadOnlyDictionary<int, int> Bugs,
         IReadOnlyDictionary<string, IReadOnlyDictionary<string, string>> Overrides);   // the project's colour overrides (#wi285): the config's own instance, the same while they are
 
     private List<Read> reads = [];
@@ -339,6 +344,7 @@ public partial class BoardPage
             BoardConfigCache.BoardConfig config = BoardConfigCache.Snapshot();   // features, lanes, statuses: what was read last, read again on the pool when the files moved (#wi247 1.43)
             return new Read(r, items, config.Features, config.FeatureNames, config.Lanes, config.Statuses,
                 O.Commit == "any" && Workspace.IsGitReady(r) ? BoardModel.Uncommitted(items) : new HashSet<int>(),   // the uncommitted marker reads the project's own git history and files (the commit filter); not before git is ready (the pool reads it at the start)
+                WaitingOf(r),
                 FailingTests(items), SubtaskTally.OpenBugs(), config.Colours);
         }))];
         completedCounts = done;
@@ -417,7 +423,7 @@ public partial class BoardPage
             && t.First.Lanes.Count == t.Second.Lanes.Count && t.First.Lanes.All(l => t.Second.Lanes.TryGetValue(l.Key, out IReadOnlyList<string>? o) && l.Value.SequenceEqual(o))
             && t.First.Statuses.SequenceEqual(t.Second.Statuses)
             && ReferenceEquals(t.First.Overrides, t.Second.Overrides)
-            && t.First.Dirty.SetEquals(t.Second.Dirty) && t.First.Failing.SetEquals(t.Second.Failing) && SubtaskTally.Same(t.First.Bugs, t.Second.Bugs));
+            && t.First.Dirty.SetEquals(t.Second.Dirty) && t.First.Waiting.SetEquals(t.Second.Waiting) && t.First.Failing.SetEquals(t.Second.Failing) && SubtaskTally.Same(t.First.Bugs, t.Second.Bugs));
 
     /// <summary>Whether the persisted item holds the fields a projection changed as it was shown (the stamps the write made are not compared).</summary>
     private static bool Agrees(WorkItem shown, WorkItem written) =>
@@ -443,7 +449,7 @@ public partial class BoardPage
         IReadOnlyList<FieldValue> statusColumns = BoardModel.StatusColumns(reads.Select(x => x.Statuses), reads.Count > 1 ? O.Merges : null);
         // Build reads the project's own git history and files (the commit filter, which waits for git at the start), so it runs inside it
         projects = reads.Select(x => new Project(x.Root, Path.GetFileName(x.Root), x.Items, x.Features, x.Names,
-            Workspace.In(x.Root, () => BoardModel.Build(x.Items, x.Features, x.Lanes, (Workspace.IsGitReady(x.Root) ? Opt : Opt with { Commit = "any" }), Today, statusColumns)), SameColours(x.Root, Workspace.In(x.Root, () => BoardModel.ColourMap(O.ColorBy, x.Items, x.Features))), x.Statuses, x.Dirty, x.Failing, x.Bugs, x.Overrides)).ToList();
+            Workspace.In(x.Root, () => BoardModel.Build(x.Items, x.Features, x.Lanes, (Workspace.IsGitReady(x.Root) ? Opt : Opt with { Commit = "any" }), Today, statusColumns)), SameColours(x.Root, Workspace.In(x.Root, () => BoardModel.ColourMap(O.ColorBy, x.Items, x.Features))), x.Statuses, x.Dirty, x.Waiting, x.Failing, x.Bugs, x.Overrides)).ToList();
         // statuses are per project: a column its project lacks stays (empty, unavailable) only under a shared header row, else it is left out
         bool aligned = Aligned;
         projects = [.. projects.Select(p => p with { Sections = BoardModel.MarkAbsent(p.Sections, Opt, p.Statuses, aligned) })];
@@ -582,18 +588,18 @@ public partial class BoardPage
     }
 
     // ── Calendar view: the Roadmap component draws the board's columns as groups, or the rows with the columns inside them ──
-    private IReadOnlyList<RoadmapSource> RoadmapProjects => projects.Select(p => new RoadmapSource(p.Root, p.Name, p.Sections, p.Colours, p.Items, p.Dirty, Workspace.In(p.Root, () => BoardConfigCache.Snapshot().Sprints))).ToList();   // #wi274: each project's own sprints
-    /// <summary>A click on a calendar bar or row: Ctrl/⌘ toggles it in the selection, Shift selects the range in date order (#wi253), a plain one selects it alone or opens it (ItemClick).</summary>
+    private IReadOnlyList<RoadmapSource> RoadmapProjects => projects.Select(p => new RoadmapSource(p.Root, p.Name, p.Sections, p.Colours, p.Items, p.Dirty, Workspace.In(p.Root, () => BoardConfigCache.Snapshot().Sprints), p.Waiting)).ToList();   // #wi274: each project's own sprints; #wi255: its waiting items
+    /// <summary>A click on a calendar bar or row: Shift or Ctrl/⌘ toggles it in the selection (#wi290), a plain one selects it alone or opens it (ItemClick).</summary>
     private void PickFrom((string Root, int Id, MouseEventArgs E) at)
     {
         Project p = ProjectOf(at.Root);
-        if (ShiftOnTheSelected(p, at.Id, at.E)) { itemClicked = true; StateHasChanged(); return; }
+        NotePointer(at.E);
         if (at.E.ShiftKey || at.E.CtrlKey || at.E.MetaKey)
         {
             itemClicked = true;   // on its way up, the background must not let go of it
-            ModifiedSelect(p, p.Items.First(i => i.Id == at.Id), at.E, () => [RoadmapModel.DateOrder(p.Sections.SelectMany(s => s.Columns).SelectMany(c => c.Items))]);
+            ToggleSelect(p, p.Items.First(i => i.Id == at.Id));
             StateHasChanged();
-        }   // itemClicked: on its way up, the background must not let go of it
+        }
         else ItemClick(p, at.Id, at.E);
     }
     private bool SelectedOf(string root, int id) => selected.Contains((root, id));
@@ -732,8 +738,8 @@ public partial class BoardPage
         if (O.ColorBy != "none") args.Attributes["data-tint"] = "";   // a wash of it over the whole row
         args.Attributes["onclick"] = EventUtil.AsNonRenderingEventHandler<MouseEventArgs>(e =>   // the board's select click, anywhere on the row; it renders only when it changed something
         {
-            if (ShiftOnTheSelected(p, it.Id, e)) StateHasChanged();
-            else if (e.ShiftKey || e.CtrlKey || e.MetaKey) { ModifiedSelect(p, it, e, () => [ListOrder(p)]); StateHasChanged(); }
+            NotePointer(e);
+            if (e.ShiftKey || e.CtrlKey || e.MetaKey) { ToggleSelect(p, it); StateHasChanged(); }
             else RowItemClick(p, it.Id, e);
         });
         args.Attributes["ondragstart"] = EventCallback.Factory.Create<DragEventArgs>(this, () => StartCardDrag(p, it, row.Column.Key, SwimOf(row)));
@@ -899,11 +905,11 @@ public partial class BoardPage
         else Popups.Panes.Navigate(target, path);   // split: the list stays, the item opens beside it
     }
 
-    /// <summary>A click selects the card (and only it); on the one selected card it opens it; Ctrl/⌘-click adds it to the selection or removes it; Shift-click selects the range from the anchor within its row (#wi253). A drag fires no click.</summary>
+    /// <summary>A click selects the card (and only it); on the one selected card it opens it; Shift or Ctrl/⌘-click adds it to the selection or removes it (#wi290). A drag fires no click.</summary>
     private void CardClick(Project p, WorkItem it, MouseEventArgs e)
     {
-        if (ShiftOnTheSelected(p, it.Id, e)) return;
-        if (e.ShiftKey || e.CtrlKey || e.MetaKey) ModifiedSelect(p, it, e, () => BoardModel.CardOrders(p.Sections));
+        NotePointer(e);
+        if (e.ShiftKey || e.CtrlKey || e.MetaKey) ToggleSelect(p, it);
         else ItemClick(p, it.Id, e);
     }
 
@@ -926,7 +932,7 @@ public partial class BoardPage
         openedByClick = null;
         selected.Clear();
         selected.Add(key);
-        anchor = key;
+        keyAnchor = keyLead = key;
         selectedProjects.Clear();
         selectedRows.Clear();
         selectedColumns.Clear();
@@ -934,21 +940,29 @@ public partial class BoardPage
         StateHasChanged();   // the handler of a list row or calendar bar does not render by itself
     }
 
-    // ── #wi278 2.5: a Shift+click on the one selected item asks where to open it ──
+    // ── #wi278 2.5, #wi290: Enter on the one selected item asks where to open it (here, a new pane, a new window) ──
 
-    private (string Root, int Id, double X, double Y)? openMenu;   // the popup's item and the pointer's place
-    private (double X, double Y) lastPointer = (120, 120);   // where the last click on an item was: Shift+Enter on the selected item opens the popup there
+    private (string Root, int Id, double X, double Y)? openMenu;   // the popup's item and its place
+    private (double X, double Y) lastPointer = (120, 120);   // where the last click on an item was: where the popup hangs when the page cannot tell where the selected item is
 
-    /// <summary>
-    /// A Shift+click (alone, no Ctrl/⌘) on the item that is the whole selection opens the popup of Open in new pane / Open in new window at the pointer and returns true; any
-    /// other click is left to its caller (Shift+click elsewhere is still #wi253's range). The one rule of the board, the list and the calendar.
-    /// </summary>
-    private bool ShiftOnTheSelected(Project p, int id, MouseEventArgs e)
+    /// <summary>Remembers where an item was clicked.</summary>
+    private void NotePointer(MouseEventArgs e) => lastPointer = (e.ClientX, e.ClientY) is (0, 0) && e.Detail == 0 ? lastPointer : (e.ClientX, e.ClientY);
+
+    /// <summary>Opens the popup (Open here / in new pane / in new window) on the selected item, inside it where it is drawn. The one rule of the board, the list and the calendar.</summary>
+    private async Task OpenMenuOf(string root, int id)
     {
-        lastPointer = (e.ClientX, e.ClientY) is (0, 0) && e.Detail == 0 ? lastPointer : (e.ClientX, e.ClientY);
-        if (!e.ShiftKey || e.CtrlKey || e.MetaKey || selected.Count != 1 || !selected.Contains((p.Root, id))) return false;
-        openMenu = (p.Root, id, lastPointer.X, lastPointer.Y);
-        return true;
+        try { if (await Js.InvokeAsync<double[]?>("rtm.selectedAt") is [double x, double y]) lastPointer = (x, y); }
+        catch (JSException) { }
+        catch (InvalidOperationException) { }
+        openMenu = (root, id, lastPointer.X, lastPointer.Y);
+    }
+
+    /// <summary>True when the key that is being handled came from a field, a menu or another control and not from the view itself (app.js decides: rtm.keyAside).</summary>
+    private async Task<bool> KeyAside()
+    {
+        try { return await Js.InvokeAsync<bool>("rtm.keyAside"); }
+        catch (JSException) { return false; }
+        catch (InvalidOperationException) { return false; }
     }
 
     private void CloseOpenMenu()
@@ -1025,30 +1039,8 @@ public partial class BoardPage
         selectedRows.Clear();
         selectedColumns.Clear();
         Toggle(selected, (p.Root, it.Id));
-        anchor = (p.Root, it.Id);
+        if (selected.Contains((p.Root, it.Id))) keyAnchor = keyLead = (p.Root, it.Id);   // an item added by hand anchors the next Shift+arrows, as in a file manager
     }
-
-    private (string Root, int Id)? anchor;   // #wi253: the last item clicked or Ctrl-clicked, where a Shift+click range starts
-
-    /// <summary>
-    /// A modifier click on an item (#wi253): Shift selects from the anchor to it in the view's order (<see cref="BoardModel.Range"/> over <paramref name="orders"/>), adding to the
-    /// selection and keeping the anchor; Ctrl/⌘, or a Shift-click with no range (no anchor, another project, another board row), toggles the item and makes it the anchor.
-    /// </summary>
-    private void ModifiedSelect(Project p, WorkItem it, MouseEventArgs e, Func<IEnumerable<IReadOnlyList<int>>> orders)
-    {
-        if (e.ShiftKey && anchor is (string root, int from) && root == p.Root && BoardModel.Range(orders(), from, it.Id) is { } range)
-        {
-            selectedProjects.Clear();
-            selectedRows.Clear();
-            selectedColumns.Clear();
-            selected.UnionWith(range.Select(id => (p.Root, id)));
-        }
-        else ToggleSelect(p, it);
-    }
-
-    /// <summary>The list's order for a Shift+click range: the project's rows as the grid shows them (after its sorts and filters).</summary>
-    private IReadOnlyList<int> ListOrder(Project p) =>
-        [.. ((IEnumerable<GridRow>?)grid?.View ?? rows).Where(r => r.Item is not null && r.Root == p.Root).Select(r => r.Item!.Id)];
 
     private void SelectAll(Project p, BoardColumn col) => selected.UnionWith(col.Items.Select(i => (p.Root, i.Id)));
 
@@ -1268,23 +1260,71 @@ public partial class BoardPage
     }
 
     /// <summary>
-    /// Arrow keys move the selection, in the cell it is in (a column's items in one row; the column itself without rows): up/down a step, and at the cell's edge
-    /// into the neighbouring cell (<see cref="BoardModel.EdgeMove"/>); left/right into the neighbouring column's cell at the same height.
+    /// The keys of the board, the list and the calendar (#wi290), one rule for all three: the arrows move the selection to the neighbouring item (several selected collapse to the
+    /// outermost in the direction), Shift+arrows extend it, Alt+Shift+arrows move the selected items (the board up / down / sideways, the list up / down, the calendar up / down and
+    /// sideways along its timeline), Enter opens the menu of the one selected item. See <see cref="BoardModel.KeySelect"/> and <see cref="MoveSelected"/>.
     /// </summary>
     private async Task KeyDown(KeyboardEventArgs e)
     {
-        if (e.Key == "Enter" && e.ShiftKey && !e.CtrlKey && !e.MetaKey && selected.Count == 1 && selected.First() is (string root, int id))   // Shift+Enter: the Shift+click's popup, from the keyboard
+        int dir = e.Key switch { "ArrowUp" => -1, "ArrowDown" => 1, "ArrowLeft" => -2, "ArrowRight" => 2, _ => 0 };
+        if ((dir == 0 && e.Key != "Enter") || e.CtrlKey || e.MetaKey || await KeyAside()) return;   // typing in a field, a picker's filter or a menu keeps its keys
+        if (e.Key == "Enter")
         {
-            openMenu = (root, id, lastPointer.X, lastPointer.Y);
+            if (!e.AltKey && selected.Count == 1 && selected.First() is (string root, int id)) await OpenMenuOf(root, id);
             return;
         }
-        int dir = e.Key switch { "ArrowUp" => -1, "ArrowDown" => 1, "ArrowLeft" => -2, "ArrowRight" => 2, _ => 0 };
-        if (View == "calendar" && Math.Abs(dir) != 1) return;   // #wi256 2.1: the calendar takes up / down like the list; left / right scroll its timeline
+        bool move = e.AltKey && e.ShiftKey;
+        if (e.AltKey && !move) return;   // Alt+arrow is the browser's Back / Forward
+        if (move) await MoveSelected(dir);
+        else SelectByKey(dir, e.ShiftKey);
+    }
+
+    /// <summary>
+    /// An arrow key moves the selection (<paramref name="extend"/>: adds the neighbour to it) by <see cref="BoardModel.KeySelect"/>, over the cells as the view shows them
+    /// (not a folded column's). Up and down in the list and the calendar, up / down / left / right on the board; the calendar's left and right are its timeline's.
+    /// </summary>
+    private void SelectByKey(int dir, bool extend)
+    {
+        if (selected.Count == 0 || O.Unit == "subtasks" || (View != "board" && Math.Abs(dir) != 1)) return;
+        Project? p = projects.FirstOrDefault(x => selected.All(s => s.Root == x.Root));
+        if (p is null) return;
+        bool board = View == "board", rowGroups = View == "calendar" && p.Sections.Any(s => s.Rows is not null);
+        IReadOnlyList<int> Shown(BoardCell c) => Shut(c.Items) is null ? ShownIds(p, c) : [];
+        IReadOnlyList<int> ids;
+        int? anchor, lead;
+        if (extend)   // anchored, as file managers do: the active end moves, going back toward the anchor shrinks the selection
+            (ids, anchor, lead) = BoardModel.KeyExtend(p.Sections, board, rowGroups, Shown, [.. selected.Select(s => s.Id)],
+                keyAnchor?.Root == p.Root ? keyAnchor?.Id : null, keyLead?.Root == p.Root ? keyLead?.Id : null, dir);
+        else
+        {
+            ids = BoardModel.KeySelect(p.Sections, board, rowGroups, Shown, [.. selected.Select(s => s.Id)], dir, false);
+            anchor = lead = ids.Count == 1 ? ids[0] : null;
+        }
+        if (ids.Count == 0) return;
+        keyAnchor = anchor is int a ? (p.Root, a) : null;
+        keyLead = lead is int to ? (p.Root, to) : null;
+        selectedProjects.Clear();
+        selectedRows.Clear();
+        selectedColumns.Clear();
+        selected.Clear();
+        selected.UnionWith(ids.Select(id => (p.Root, id)));
+        if (ids.Count == 1 && Popups.MenuExpanded) Popups.Examine((p.Root, ids[0]));
+    }
+
+    /// <summary>
+    /// Alt+Shift+arrows move what is selected: project headings, rows or columns of the list or board, else the cards or rows in the cell they are in (a column's items in one row; the column
+    /// itself without rows): up/down a step, and at the cell's edge into the neighbouring cell (<see cref="BoardModel.EdgeMove"/>); left/right into the neighbouring column's cell at the same
+    /// height on the board, and along the timeline by one grid division of the calendar's resolution in the calendar. The list moves up and down only.
+    /// </summary>
+    private async Task MoveSelected(int dir)
+    {
         if (selectedProjects.Count > 0 && Math.Abs(dir) == 1) { Workspace.MoveTabs(selectedProjects, dir); return; }   // projects first: their headings are what is selected
         if (selectedRows.Count > 0 && Math.Abs(dir) == 1) { MoveRows(dir); return; }   // then rows
         if (selectedColumns.Count > 0 && Math.Abs(dir) == (View == "list" ? 1 : 2)) { MoveColumns(Math.Sign(dir)); return; }   // then the columns: the list's groups with up / down, the board's with left / right
         if (dir == 0 || selected.Count == 0 || O.Unit == "subtasks") return;
+        if (View == "list" && Math.Abs(dir) != 1) return;   // the list moves up and down only
         Project? p = projects.FirstOrDefault(x => selected.All(s => s.Root == x.Root));
+        if (View == "calendar" && Math.Abs(dir) == 2) { if (p is not null) await ShiftDates(p, Math.Sign(dir)); return; }   // sideways on the calendar is along its timeline
         List<int> picked = [.. selected.Select(s => s.Id)];
         IReadOnlyList<BoardCell> cells = p?.Sections.SelectMany(BoardModel.Cells).ToList() ?? [];
         if (p is null || BoardModel.CellOf(cells, picked) is not { } at) { Popups.Toast("Select cards in one column to move them with the arrow keys", ToastKind.Info); return; }
@@ -1320,6 +1360,21 @@ public partial class BoardPage
         if (BoardModel.CellBeside(cells, at, Math.Sign(dir)) is not { } target) return;
         int row = ids.FindIndex(Picked);
         await Land(p, Moving(), target.Items, row < target.Items.Items.Count ? target.Items.Items[row].Id : null, target.Swim);
+    }
+
+    /// <summary>
+    /// Alt+Shift+Left / Right on the calendar: each selected item's dates move one grid division of the calendar's resolution (<paramref name="dir"/> -1 back, 1 on): a day, a week,
+    /// a fortnight, a month or a year, as many days as the start (or the due date alone) moves, so the item keeps its length. An item with no dates stays where it is.
+    /// </summary>
+    private async Task ShiftDates(Project p, int dir)
+    {
+        string scale = RoadmapModel.ScaleOf(O.CalendarScale);
+        foreach (WorkItem it in p.Items.Where(i => selected.Contains((p.Root, i.Id))).ToList())
+        {
+            if ((it.Started ?? it.Due) is not DateOnly first) continue;
+            if (RoadmapModel.Dragged(it, "move", RoadmapModel.Step(first, scale, dir).DayNumber - first.DayNumber) is not { } to) continue;
+            await CalendarDates((p.Root, it.Id, to.Started, to.Due));
+        }
     }
 
     /// <summary>
@@ -1431,6 +1486,18 @@ public partial class BoardPage
         Popups.Toast($"Created milestone #wi{id}", ToastKind.Success);
         Popups.JustCreated = id;   // its page: Tab from the title goes into the description
         OpenItem(p, id);
+    }
+
+    /// <summary>"Make milestone on a day" after a bar's end was let go on a sprint line (#wi274 1.14): the item is marked a milestone, due that day (the drop wrote it already; written again only when it is not).</summary>
+    private Task MakeMilestone((string Root, int Id, DateOnly Day) at)
+    {
+        Project p = ProjectOf(at.Root);
+        WorkItem it = p.Items.First(i => i.Id == at.Id);
+        return RunInBackground(() =>
+        {
+            (bool ok, string message) = it.Due == at.Day ? (true, "") : WorkItemsApi.SetDue(it.Id, at.Day);
+            return ok ? WorkItemsApi.SetMilestone(it.Id, true) : (ok, message);
+        }, () => ShowItems(p, [it with { Milestone = true, Due = at.Day, Modified = Ui.Now(Time) }]), Wi(it), root: p.Root);
     }
 
     private int Linked(Project p, string path) => Workspace.In(p.Root, () => ItemsCache.All(includeHidden: true).Count(i => !i.Archived && i.Features.Any(f => f.Path == path)));
@@ -1630,5 +1697,37 @@ public partial class BoardPage
         Popups.Panes.Changed -= OnSettings;
         Popups.ExamineChanged -= OnExamineChanged;
         Nav.LocationChanged -= OnLocation;
+        if (sessions is not null) sessions.Changed -= OnSessionsChanged;
+        foreach (TaskManager.Agents.ChatSession s in listening) s.Changed -= OnSessionChanged;
+    }
+
+    // ── #wi255 1.34: the items whose chat waits on the owner: read from the window's chats, marked on the cards, the list's rows and the calendar's rows alike ──
+
+    private TaskManager.Agents.ChatSessions? sessions;
+    private readonly HashSet<TaskManager.Agents.ChatSession> listening = [];
+    private string waitingSeen = "";   // the waiting items as the page last drew them: a chat's news that changes none draws nothing
+
+    /// <summary>The items of project <paramref name="root"/> whose chat waits on the owner now (a permission, a plan's approval): empty when the window keeps no chats.</summary>
+    private IReadOnlySet<int> WaitingOf(string root) => sessions?.WaitingItems(root) ?? new HashSet<int>();
+
+    private string WaitingSignature => string.Join('|', reads.Select(r => r.Root).Distinct().Select(r => (Root: r, Ids: WaitingOf(r))).Where(w => w.Ids.Count > 0).Select(w => w.Root + ":" + string.Join(',', w.Ids.Order())));
+
+    private void OnSessionsChanged() { try { _ = InvokeAsync(() => { ListenToSessions(); WaitingMoved(); }); } catch (ObjectDisposedException) { } }
+
+    private void OnSessionChanged() { try { _ = InvokeAsync(WaitingMoved); } catch (ObjectDisposedException) { } }
+
+    private void ListenToSessions()
+    {
+        if (sessions is null) return;
+        foreach (TaskManager.Agents.ChatSession s in sessions.All()) if (listening.Add(s)) s.Changed += OnSessionChanged;
+    }
+
+    /// <summary>A chat changed: when an item started or stopped waiting on the owner, the page reads again and draws the dots (the read is the page's own: nothing else changed).</summary>
+    private void WaitingMoved()
+    {
+        string now = WaitingSignature;
+        if (now == waitingSeen) return;
+        waitingSeen = now;
+        Refresh();
     }
 }

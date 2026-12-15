@@ -72,7 +72,7 @@ class El {
   contains(o) { for (let e = o; e; e = e.parentElement) if (e === this) return true; return false; }
   addEventListener(type, f, o) { this.listeners.push({ type, f, capture: o === true || !!o?.capture }); }
   removeEventListener() { }
-  dispatchEvent(ev) { this.got.push(ev.key ?? ev.type + (ev.ctrlKey ? "+ctrl" : "") + (ev.shiftKey ? "+shift" : "")); return true; }   // a key by its name, a click by its modifiers
+  dispatchEvent(ev) { this.got.push(ev.key ? ev.key + (ev.altKey ? "+alt" : "") + (ev.shiftKey ? "+shift" : "") : ev.type + (ev.ctrlKey ? "+ctrl" : "") + (ev.shiftKey ? "+shift" : "")); return true; }   // a key by its name (and its Alt / Shift), a click by its modifiers
   getBoundingClientRect() { return this.rect ?? { top: 0, left: 0, right: 0, bottom: 0, width: 0, height: 0 }; }
   focus() { document.activeElement = this; }
   blur() { }
@@ -151,9 +151,14 @@ if (scenario.startsWith("rm-")) {
   const ms = h("button", { type: "button", class: "rm-ms", "data-id": "8", "data-root": "R", "data-x": "12", "data-d": "1" }, msTitle);
   ms.style.props["--x"] = "12";
   ms.addEventListener("click", () => clicks.push("ms-click"));
+  // #n1179: a second milestone due the same day (x=12), in its own row: pressing it drags it, not the first
+  const msTitle2 = h("span", { class: "rm-bt" });
+  const ms2 = h("button", { type: "button", class: "rm-ms", "data-id": "9", "data-root": "R", "data-x": "12", "data-d": "1" }, msTitle2);
+  ms2.style.props["--x"] = "12";
+  ms2.addEventListener("click", () => clicks.push("ms2-click"));
   const left = h("div", { class: "rm-left" }); left.offsetWidth = 300;
   const split = h("div", { class: "rm-split", "data-rm-split": "", tabindex: "0" }); left.append(split);   // #wi256: the items column's splitter, on its right edge
-  const grid = h("div", { class: "rm-grid", "data-pd": "26" }, left, h("div", { class: "rm-right" }, h("div", { class: "rm-trow" }, bar), h("div", { class: "rm-trow" }, ms)));
+  const grid = h("div", { class: "rm-grid", "data-pd": "26" }, left, h("div", { class: "rm-right" }, h("div", { class: "rm-trow" }, bar), h("div", { class: "rm-trow" }, ms), h("div", { class: "rm-trow" }, ms2)));
   const scroller = h("div", { class: "rm-scroll" }, grid);
   Object.assign(scroller, { scrollLeft: 0, scrollWidth: 5000, clientWidth: 1000 });
   body.append(h("main", {}, h("div", { class: "rm" }, scroller)));
@@ -170,7 +175,7 @@ if (scenario.startsWith("rm-")) {
     for (const s of steps) { if (stopped) break; s(); }
     return ev;
   };
-  const subject = scenario === "rm-drag-ms" ? ms : bar;
+  const subject = scenario === "rm-drag-ms" ? ms : scenario === "rm-drag-ms-same-day" ? ms2 : bar;
   const at = () => ({ x: subject.style.props["--x"], d: subject.style.props["--d"] });
   let during = null;
   const drag = (target, moves, esc) => {
@@ -183,6 +188,7 @@ if (scenario.startsWith("rm-")) {
   };
   if (scenario === "rm-drag-end") drag(bar.children[2], [130, 152]);
   if (scenario === "rm-drag-move") drag(title, [150, 204]);
+  if (scenario === "rm-drag-ms-same-day") { drag(msTitle2, [130, 152]); calls.push(["first-ms-at", ms.style.props["--x"]]); }
   if (scenario === "rm-drag-ms") drag(msTitle, [130, 152]);   // #wi274: the diamond moved 52px, two days on
   if (scenario === "rm-drag-esc") drag(bar.children[0], [80, 48], true);
   if (scenario === "rm-click") for (const m of [{}, { ctrlKey: true }, { shiftKey: true }]) {
@@ -224,9 +230,11 @@ if (scenario === "shortcut-rebound") {
 // The page. data-own markers only name the elements for the scenarios below.
 const menuButton = h("button", { type: "button", role: "menuitem", "data-roving": "", tabindex: "0" });
 const menuList = h("div", { class: "menu-list", role: "menu" }, menuButton);
+const [name, keyArg = "ArrowDown", mods = ""] = scenario.split("|");   // #wi290: "scenario|Key|alt+shift" presses another key
 menuList.addEventListener("keydown", (e) => menuList.got.push(e.key));   // MenuList's own @onkeydown (Blazor's handler on the list)
 const check = h("input", { type: "checkbox" });
-const wrap = h("div", { class: "board-wrap", tabindex: "0" }, h("section", { class: "col" }, h("div", { class: "lane" }, h("div", { class: "card selected" }))));
+const card = h("div", { class: "card selected" }), field = h("input", { type: "text", class: "pick-filter" }), pill = h("button", { type: "button", class: "pill" });
+const wrap = h("div", { class: "board-wrap", tabindex: "0" }, h("section", { class: "col" }, h("div", { class: "lane" }, card, field, pill)));
 const filterButton = h("button", { type: "button", class: "flt" });
 const boardPane = h("section", { class: "pane", "data-pane": "1" }, filterButton, h("div", { class: "scx" }, wrap));
 const settingsPane = h("section", { class: "pane", "data-pane": "2" }, h("div", { class: "sheet chat-settings-page" }, menuList, check));
@@ -243,7 +251,11 @@ const [layout, target, active] = {
   "single-board": ["single", wrap, null],
   "calendar-down": ["calendar", rmRow, null],
   "calendar-right": ["calendar", rmRow, null],
-}[scenario];
+  "board-card": ["panes", card, boardPane],
+  "board-field": ["panes", field, boardPane],
+  "board-pill": ["panes", pill, boardPane],
+  "calendar-row": ["calendar", rmRow, null],
+}[name];
 if (layout === "calendar") body.append(h("main", {}, rm));
 else if (layout === "panes") body.append(h("main", { class: "panes" }, boardPane, settingsPane));
 else body.append(h("main", {}, h("div", { class: "scx" }, wrap)));
@@ -254,11 +266,11 @@ document.activeElement = target;
 const path = []; for (let e = target; e; e = e.parentElement) path.unshift(e);
 let stopped = false, now = false;
 const ev = {
-  type: "keydown", key: scenario === "calendar-right" ? "ArrowRight" : "ArrowDown", code: scenario === "calendar-right" ? "ArrowRight" : "ArrowDown", target, isTrusted: true, ctrlKey: false, altKey: false, shiftKey: false, metaKey: false, defaultPrevented: false,
+  type: "keydown", key: name === "calendar-right" ? "ArrowRight" : keyArg, code: name === "calendar-right" ? "ArrowRight" : keyArg, target, isTrusted: true, ctrlKey: false, altKey: mods.includes("alt"), shiftKey: mods.includes("shift"), metaKey: false, defaultPrevented: false,
   preventDefault() { this.defaultPrevented = true; }, stopPropagation() { stopped = true; }, stopImmediatePropagation() { stopped = now = true; },
 };
 const run = (ls, capture) => { for (const l of ls) { if (now) return; if (l.type === "keydown" && l.capture === capture) l.f(ev); } };
 const steps = [() => run(winListeners, true), () => run(docListeners, true), ...path.map(e => () => run(e.listeners, true)),
   ...path.slice().reverse().map(e => () => run(e.listeners, false)), () => run(docListeners, false), () => run(winListeners, false)];
 for (const s of steps) { if (stopped) break; s(); }
-process.stdout.write(JSON.stringify({ menu: menuList.got, board: (layout === "calendar" ? rm : wrap).got }));
+process.stdout.write(JSON.stringify({ menu: menuList.got, board: (layout === "calendar" ? rm : wrap).got, aside: globalThis.rtm.keyAside(), prevented: ev.defaultPrevented }));

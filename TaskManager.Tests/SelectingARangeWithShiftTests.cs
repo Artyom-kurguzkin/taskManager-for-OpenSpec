@@ -15,8 +15,8 @@ using WorkItems.PublicDTOs;
 namespace TaskManager.Tests;
 
 /// <summary>
-/// #wi253 (owner, 4 Dec): Ctrl+click adds one item to the selection; Shift+click selects everything between the anchor (the last item clicked or Ctrl+clicked)
-/// and the clicked one. One rule over the order a view shows: the board's row (its cards column by column, left to right), the list's rows, the calendar's days.
+/// #wi253 (owner, 4 Dec): Ctrl+click adds one item to the selection. Its Shift+click range was replaced by a toggle in #wi290 (#n1181): Shift+click adds or removes one item,
+/// and Shift+arrows extend the selection (BrowsingByKeyboardTests).
 /// </summary>
 public sealed class SelectingARangeWithShiftTests : IDisposable
 {
@@ -34,55 +34,6 @@ public sealed class SelectingARangeWithShiftTests : IDisposable
         new(id, $"f{id}", $"p{id}", $"Item {id}", "Backlog", "low", [], [], [], new Dictionary<string, string>(), false, DateTime.MinValue, DateTime.MinValue, null, Started: started, Due: due);
 
     private static BoardColumn Column(string key, params int[] ids) => new(key, key, [.. ids.Select(i => Item(i))], []);
-
-    [Fact(DisplayName = "Board: Shift+click in the anchor's column selects the cards between them, either way")]
-    public void BoardSameColumn()
-    {
-        IReadOnlyList<BoardSection> board = [new(null, [Column("A", 1, 2, 3, 4), Column("B", 5, 6)])];
-        Assert.Equal([2, 3, 4], BoardModel.Range(BoardModel.CardOrders(board), 2, 4));
-        Assert.Equal([2, 3, 4], BoardModel.Range(BoardModel.CardOrders(board), 4, 2));
-        Assert.Equal([3], BoardModel.Range(BoardModel.CardOrders(board), 3, 3));
-    }
-
-    [Fact(DisplayName = "Board grouped by rows: Shift+click across columns selects column-wise within the row, and nothing from another row")]
-    public void BoardAcrossColumnsWithRows()
-    {
-        BoardColumn[] all = [Column("A", 1, 2, 6), Column("B", 3, 4, 7), Column("C", 5, 8)];
-        SwimRow r1 = new("r1", "r1", [Column("A", 1, 2), Column("B", 3, 4), Column("C", 5)]);
-        SwimRow r2 = new("r2", "r2", [Column("A", 6), Column("B", 7), Column("C", 8)]);
-        IReadOnlyList<BoardSection> board = [new(null, all, [r1, r2])];
-        Assert.Equal([2, 3, 4, 5], BoardModel.Range(BoardModel.CardOrders(board), 2, 5));
-        Assert.Equal([4, 5], BoardModel.Range(BoardModel.CardOrders(board), 5, 4));
-        Assert.Equal([6, 7, 8], BoardModel.Range(BoardModel.CardOrders(board), 8, 6));
-        Assert.Null(BoardModel.Range(BoardModel.CardOrders(board), 2, 7));   // another row: no range (the click adds the one card)
-    }
-
-    [Fact(DisplayName = "Board without rows: Shift+click across columns runs from the anchor to its column's end, the columns between, to the clicked card")]
-    public void BoardAcrossColumnsWithoutRows()
-    {
-        IReadOnlyList<BoardSection> board = [new(null, [Column("A", 1, 2, 3), Column("B", 4, 5), Column("C", 6, 7)])];
-        Assert.Equal([2, 3, 4, 5, 6], BoardModel.Range(BoardModel.CardOrders(board), 2, 6));
-        Assert.Equal([2, 3, 4, 5, 6], BoardModel.Range(BoardModel.CardOrders(board), 6, 2));
-    }
-
-    [Fact(DisplayName = "List: Shift+click selects the rows between in display order")]
-    public void List()
-    {
-        IReadOnlyList<int> rows = [13, 10, 12, 11, 14];   // as the grid shows them (sorted by a header, say)
-        Assert.Equal([10, 12, 11], BoardModel.Range([rows], 10, 11));
-        Assert.Equal([10, 12, 11], BoardModel.Range([rows], 11, 10));
-        Assert.Null(BoardModel.Range([rows], 99, 11));   // the anchor is not shown
-    }
-
-    [Fact(DisplayName = "Calendar: Shift+click selects the items between in date order")]
-    public void Calendar()
-    {
-        DateOnly d = new(2026, 12, 1);
-        WorkItem[] items = [Item(1, d.AddDays(5)), Item(2, d), Item(3, null, d.AddDays(2)), Item(4, d.AddDays(9)), Item(5), Item(6, d.AddDays(2), d.AddDays(4))];
-        IReadOnlyList<int> days = RoadmapModel.DateOrder(items);
-        Assert.Equal([2, 3, 6, 1, 4], days);   // by start (or due), then end; an undated item is not on the calendar
-        Assert.Equal([3, 6, 1], BoardModel.Range([days], 1, 3));
-    }
 
     /// <summary>#wi253 n997 (owner, 4 Dec): the bar at the bottom ("1 selected · select one more to merge · Hide · Clear") is noise for one item; it shows for two or more.</summary>
     [Fact(DisplayName = "Selection bar: shown only while two or more items are selected")]
@@ -261,8 +212,10 @@ public sealed class SelectingARangeWithShiftTests : IDisposable
         AngleSharp.Dom.IElement Bar(int id) => page.Find($".rm-bar[data-id='{id}']");
         Bar(a).Click();
         Assert.Contains("selected", Bar(a).ClassList);
-        Bar(c).Click(new MouseEventArgs { ShiftKey = true });   // #wi253's range in date order
-        Assert.All([a, b, c], id => Assert.Contains("selected", Bar(id).ClassList));
+        Bar(c).Click(new MouseEventArgs { ShiftKey = true });   // #wi290: Shift+click adds just that bar, no range
+        Assert.Contains("selected", Bar(a).ClassList);
+        Assert.DoesNotContain("selected", Bar(b).ClassList);
+        Assert.Contains("selected", Bar(c).ClassList);
         Assert.Equal(events, repo.Events(a).Count);   // nothing written
     }
 

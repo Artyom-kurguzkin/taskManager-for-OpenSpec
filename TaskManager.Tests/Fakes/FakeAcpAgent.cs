@@ -79,6 +79,9 @@ public sealed class FakeAcpAgent(string script = "reply") : IAgentLauncher, IAsy
     /// <summary>Sends one session/update now (a config_option_update or usage_update the test plays).</summary>
     public Task SendUpdateAsync(JsonObject update) => SendAsync(Update(update));
 
+    /// <summary>The plan the "plan" script asks to approve (#wi255 1.33): markdown with a heading, a list and a code block.</summary>
+    public const string PlanText = "# #wi272 - Keep the sign-in across restarts\n\n## Context\nThe session lives **only in memory**.\n\n- one\n- two\n\n```\ncode\n```";
+
     /// <summary>The tool kind the "permission" script's request is for (null: none given).</summary>
     public string? PermissionKind { get; set; } = "edit";
 
@@ -109,6 +112,7 @@ public sealed class FakeAcpAgent(string script = "reply") : IAgentLauncher, IAsy
     public ConcurrentQueue<(string Method, JsonObject Answer)> McpAnswers { get; } = new();
 
     private string? acpServerId;   // the serverId of the acp server session/new declared
+    private long requestNumber;    // the agent's own requests, numbered as the real adapter numbers them
 
     private static readonly UTF8Encoding Utf8 = new(false);
     private readonly ConcurrentQueue<JsonObject> received = new();
@@ -142,6 +146,11 @@ public sealed class FakeAcpAgent(string script = "reply") : IAgentLauncher, IAsy
         finally { Heard -= Check; }
         return Received.Last(m => (string?)m["method"] == method);
     }
+
+    /// <summary>The "hold" script has announced its command and waits: set once, then released by <see cref="HoldRelease"/> or a session/cancel.</summary>
+    public TaskCompletionSource Held { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    public TaskCompletionSource HoldRelease { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly CancellationTokenSource holdCancel = new();
 
     /// <summary>The client's answer to the permission request.</summary>
     public TaskCompletionSource<JsonObject> PermissionAnswer { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -284,6 +293,7 @@ public sealed class FakeAcpAgent(string script = "reply") : IAgentLauncher, IAsy
                         break;
                     case "session/cancel":
                         cancelled = true;
+                        holdCancel.Cancel();
                         break;
                     case "session/prompt":
                         _ = Task.Run(() => PromptAsync(m));   // the loop keeps reading: a cancel can arrive mid-turn
@@ -313,6 +323,43 @@ public sealed class FakeAcpAgent(string script = "reply") : IAgentLauncher, IAsy
                 break;
             case "permission":
                 await AskAsync("call-1");
+                await Answer(m["id"], new JsonObject { ["stopReason"] = cancelled ? "cancelled" : "end_turn" });
+                break;
+            case "plan":   // #wi255 1.33, 1.36: ExitPlanMode as claude-agent-acp 0.113.0 sends it (captured from the real adapter, 16 Dec): an empty tool call, then the request (numeric id) whose toolCall carries the plan, then the answer's reports
+                JsonObject exitMeta = new() { ["claudeCode"] = new JsonObject { ["toolName"] = "ExitPlanMode" } };
+                await SendAsync(Update(new JsonObject
+                {
+                    ["_meta"] = exitMeta.DeepClone(), ["toolCallId"] = "plan-1", ["sessionUpdate"] = "tool_call", ["name"] = "ExitPlanMode", ["rawInput"] = new JsonObject(),
+                    ["status"] = "pending", ["title"] = "Approve Plan", ["kind"] = "switch_mode", ["content"] = new JsonArray(),
+                }));
+                JsonObject approval = await AskAsync("plan-1", "Approve Plan", "switch_mode", new JsonArray(
+                    new JsonObject { ["optionId"] = "exit-plan-default", ["name"] = "Yes, manually approve edits", ["kind"] = "allow_once" },
+                    new JsonObject { ["optionId"] = "exit-plan-bypass", ["name"] = "Yes, and bypass permissions", ["kind"] = "allow_always" },
+                    new JsonObject { ["optionId"] = "exit-plan-auto", ["name"] = "Yes, and use auto mode", ["kind"] = "allow_always" },
+                    new JsonObject { ["optionId"] = "reject", ["name"] = "No, keep planning", ["kind"] = "reject_once" }),
+                    numericId: true, toolCall: new JsonObject
+                    {
+                        ["toolCallId"] = "plan-1", ["name"] = "ExitPlanMode", ["status"] = "pending",
+                        ["rawInput"] = new JsonObject { ["plan"] = PlanText, ["planFilePath"] = "/home/agent/.claude/plans/fake-plan.md" },
+                        ["title"] = "Approve Plan", ["kind"] = "switch_mode",
+                        ["content"] = new JsonArray(new JsonObject { ["type"] = "content", ["content"] = new JsonObject { ["type"] = "text", ["text"] = PlanText } }),
+                    });
+                bool approved = ((string?)approval["result"]?["outcome"]?["optionId"])?.StartsWith("exit-plan", StringComparison.Ordinal) == true;
+                if (approved)
+                    await SendAsync(Update(new JsonObject
+                    {
+                        ["_meta"] = new JsonObject { ["claudeCode"] = new JsonObject { ["toolResponse"] = new JsonObject { ["plan"] = PlanText, ["isAgent"] = false, ["filePath"] = "/home/agent/.claude/plans/fake-plan.md" }, ["toolName"] = "ExitPlanMode" } },
+                        ["toolCallId"] = "plan-1", ["sessionUpdate"] = "tool_call_update",
+                    }));
+                await SendAsync(Update(approved
+                    ? new JsonObject { ["_meta"] = exitMeta.DeepClone(), ["toolCallId"] = "plan-1", ["sessionUpdate"] = "tool_call_update", ["status"] = "completed", ["rawOutput"] = "User has approved your plan. You can now start coding.\n\n## Approved Plan:\n" + PlanText, ["title"] = "Exited Plan Mode" }
+                    : new JsonObject { ["_meta"] = exitMeta.DeepClone(), ["toolCallId"] = "plan-1", ["sessionUpdate"] = "tool_call_update", ["status"] = "failed" }));
+                await Answer(m["id"], new JsonObject { ["stopReason"] = cancelled ? "cancelled" : "end_turn" });
+                break;
+            case "hold":   // #wi255 1.35: a command is announced and the turn waits for the test (or a cancel): the owner's view changes meanwhile
+                await SendAsync(Update(new JsonObject { ["sessionUpdate"] = "tool_call", ["toolCallId"] = "t-hold", ["title"] = "Terminal", ["kind"] = "execute", ["status"] = "pending" }));
+                Held.TrySetResult();
+                await Task.WhenAny(HoldRelease.Task, Task.Delay(Timeout.Infinite, holdCancel.Token));
                 await Answer(m["id"], new JsonObject { ["stopReason"] = cancelled ? "cancelled" : "end_turn" });
                 break;
             case "all":
@@ -374,19 +421,20 @@ public sealed class FakeAcpAgent(string script = "reply") : IAgentLauncher, IAsy
     }
 
     /// <summary>Asks to edit README.md (the tool call <paramref name="toolCallId"/>) and waits for the answer; answers the client's whole response.</summary>
-    private async Task<JsonObject> AskAsync(string toolCallId)
+    private async Task<JsonObject> AskAsync(string toolCallId, string title = "Edit README.md", string? kind = null, JsonArray? options = null, bool numericId = false, JsonObject? toolCall = null)
     {
-        string id = "perm-" + toolCallId;
+        long number = Interlocked.Increment(ref requestNumber);
+        string id = numericId ? number.ToString(System.Globalization.CultureInfo.InvariantCulture) : "perm-" + toolCallId;   // the real adapter numbers its requests
         TaskCompletionSource<JsonObject> answer = new(TaskCreationOptions.RunContinuationsAsynchronously);
         waiting[id] = answer;
         await SendAsync(new JsonObject
         {
-            ["jsonrpc"] = "2.0", ["id"] = id, ["method"] = "session/request_permission",
+            ["jsonrpc"] = "2.0", ["id"] = numericId ? JsonValue.Create(number) : JsonValue.Create(id), ["method"] = "session/request_permission",
             ["params"] = new JsonObject
             {
                 ["sessionId"] = session,
-                ["toolCall"] = new JsonObject { ["toolCallId"] = toolCallId, ["title"] = "Edit README.md", ["kind"] = PermissionKind },
-                ["options"] = new JsonArray(
+                ["toolCall"] = toolCall ?? new JsonObject { ["toolCallId"] = toolCallId, ["title"] = title, ["kind"] = kind ?? PermissionKind },
+                ["options"] = options ?? new JsonArray(
                     new JsonObject { ["optionId"] = "allow", ["name"] = "Allow once", ["kind"] = "allow_once" },
                     new JsonObject { ["optionId"] = "reject", ["name"] = "Reject", ["kind"] = "reject_once" }),
             },

@@ -50,7 +50,7 @@ The project's sprints SHALL travel through the connected board storage as an eve
 - **THEN** the change becomes an event of this computer and reaches the other computers with the next sync
 
 ### Requirement: A sprint line offers a milestone
-Hovering a sprint line of the calendar SHALL show its day, and clicking it, or the strip of a few pixels around it, SHALL open a small menu with the entry "New milestone on" that day, labelled with a letter key. Choosing it SHALL create a work item in the project whose sprints are drawn, the way New work item does, due on that day, marked as a milestone and not started, and open it for its title.
+Hovering a sprint line of the calendar SHALL show its day, and clicking it, or the strip of a few pixels around it, SHALL open a small menu with the entry "New milestone on" that day, labelled with a letter key, whether or not a milestone is already due that day. Choosing it SHALL create a work item in the project whose sprints are drawn, the way New work item does, due on that day, marked as a milestone and not started, and open it for its title.
 
 #### Scenario: Clicking a line
 - **WHEN** the user clicks the sprint line of 16 December 2026
@@ -59,6 +59,10 @@ Hovering a sprint line of the calendar SHALL show its day, and clicking it, or t
 #### Scenario: Choosing it
 - **WHEN** the user chooses that entry
 - **THEN** a new work item is due on 2026-12-16, is marked as a milestone, and opens on its page with the title ready to be typed
+
+#### Scenario: A milestone is already due that day
+- **WHEN** a milestone is due on 16 December 2026 and the user clicks that day's sprint line
+- **THEN** the menu still offers "New milestone on 16 Dec 2026", and choosing it makes a second milestone due that day
 
 ### Requirement: Milestones are drawn as diamonds
 A work item marked as a milestone (x-rtm.milestone: true) SHALL be drawn on the calendar as a diamond on its due day, with its title beside it, in place of a bar, and the board's cards, the list's rows and the calendar's item rows SHALL show a small diamond before its title. Dragging the diamond SHALL move its day. The item's Details SHALL have a milestone toggle, labelled with a letter key, that sets or clears the mark.
@@ -78,6 +82,40 @@ A work item marked as a milestone (x-rtm.milestone: true) SHALL be drawn on the 
 #### Scenario: Setting and clearing it
 - **WHEN** the user ticks the milestone toggle in the item's Details
 - **THEN** the item is a milestone, and unticking it makes it an ordinary item again
+
+### Requirement: Several milestones can share a day
+Any number of milestones SHALL be able to be due on the same day. The calendar SHALL draw each one's diamond in its own row, all visible, and pressing and dragging a diamond SHALL move that milestone alone.
+
+#### Scenario: Two milestones on one day
+- **WHEN** two milestones are due on 16 December 2026
+- **THEN** the calendar draws two diamonds on that day, one in each item's row, each with its own title
+
+#### Scenario: Dragging one of them
+- **WHEN** the user drags the second milestone's diamond two days later and lets go
+- **THEN** only that milestone is due on 18 December 2026 and the first stays due on 16 December
+
+### Requirement: A bar let go on a sprint line offers a milestone
+When the user lets go of a bar of the calendar, moved or resized by its end, and its due day (the end of the bar) is a sprint start day whose line is drawn, a small menu with letter keys SHALL open there, with "Make milestone on" that day and "Keep as is". The first SHALL mark the item a milestone due that day; the second SHALL leave it as it is. Any other drop SHALL open nothing.
+
+#### Scenario: Resizing an end onto a line
+- **WHEN** the user drags the end of a bar due 11 December 2026 to 16 December, a sprint start, and lets go
+- **THEN** a menu offers "Make milestone on 16 Dec 2026" and "Keep as is", each with a letter key
+
+#### Scenario: Making it a milestone
+- **WHEN** the user chooses "Make milestone on 16 Dec 2026"
+- **THEN** the item is a milestone due on 2026-12-16 and the calendar draws it as a diamond there
+
+#### Scenario: Keeping it
+- **WHEN** the user chooses "Keep as is"
+- **THEN** the item stays an ordinary bar ending on that day
+
+#### Scenario: Moving a bar so its end lands on a line
+- **WHEN** the user moves a bar so that its end lands on a sprint start day
+- **THEN** the same menu opens
+
+#### Scenario: Any other drop
+- **WHEN** the end lands on a day with no sprint line, or only the start edge is moved, or the item is a milestone
+- **THEN** no menu opens
 
 ### Requirement: Milestones sync with the item
 The milestone mark SHALL be a header field of the work item, carried by the board sync like its title, status and dates, so every computer shows the same milestones.

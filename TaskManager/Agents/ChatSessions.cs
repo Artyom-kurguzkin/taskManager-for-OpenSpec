@@ -91,6 +91,13 @@ public sealed class ChatSessions(ChatSession window, Func<ChatSession>? make) : 
         lock (gate) return [.. held.Values.Concat(feeds.Values).Concat(threads.Values).Distinct()];
     }
 
+    /// <summary>
+    /// #wi255 1.34: the work items of project <paramref name="root"/> whose chat waits on the owner now (a permission to answer, a plan to approve): the one place the board's cards, the list's rows and the calendar's rows read it from.
+    /// An item is not listed once the request is answered or its chat has ended.
+    /// </summary>
+    public IReadOnlySet<int> WaitingItems(string root) =>
+        All().Where(c => c.FeedItem is not null && c.WaitsForOwner && c.BelongsTo(root) && c.Project is not null).Select(c => c.FeedItem!.Value).ToHashSet();
+
     /// <summary>The live session whose chat has this id, or null: the one session a feed and a pane both show.</summary>
     public ChatSession? Find(string chatId) => All().FirstOrDefault(c => c.Id == chatId);
 

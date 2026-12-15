@@ -59,6 +59,8 @@ public partial class Roadmap : IDisposable
     /// due that day and marked as a milestone, and opens it for its title.
     /// </summary>
     [Parameter] public EventCallback<(string Root, DateOnly Day)> OnMilestone { get; set; }
+    /// <summary>"Make milestone on <c>Day</c>" was chosen after a bar's end was let go on a sprint line (#wi274 1.14): the item's root and id and the day; the board marks it a milestone due that day.</summary>
+    [Parameter] public EventCallback<(string Root, int Id, DateOnly Day)> OnMakeMilestone { get; set; }
 
     [Inject] private IServiceProvider Services { get; set; } = default!;
     [Inject] private IJSRuntime Js { get; set; } = default!;
@@ -147,7 +149,24 @@ public partial class Roadmap : IDisposable
         if (Groups.SelectMany(g => g.Rows).FirstOrDefault(r => r.Root == root && r.Item.Id == id) is not { } row) return;
         if (RoadmapModel.Dragged(row.Item, edge, days) is not { } to) return;
         await OnDates.InvokeAsync((root, id, to.Started, to.Due));
+        // #wi274 1.14: an end let go on a sprint line asks, in a small menu, whether the item becomes a milestone on that day; any other drop asks nothing
+        if (RoadmapModel.SprintsOf(Projects) is { } sprints && RoadmapModel.SprintDrop(row.Item, edge, to, sprints, Window.Pd) is DateOnly day)
+        {
+            asked = new MilestoneAsk(root, id, day, ++pickSeq);
+            StateHasChanged();
+        }
     }
+
+    private sealed record MilestoneAsk(string Root, int Id, DateOnly Day, int Seq);
+    private MilestoneAsk? asked;
+
+    private void AskClosed()
+    {
+        asked = null;
+        StateHasChanged();
+    }
+
+    private async Task MakeMilestone(MilestoneAsk ask) => await OnMakeMilestone.InvokeAsync((ask.Root, ask.Id, ask.Day));
 
     /// <summary>The script: the splitter on the items column's edge was dragged (or moved by key) to <paramref name="px"/>; null puts the default back (a double click). Kept with the view options.</summary>
     [JSInvokable]

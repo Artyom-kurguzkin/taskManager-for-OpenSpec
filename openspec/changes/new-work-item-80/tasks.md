@@ -13,4 +13,6 @@
 - [x] 1.9 Milestone flag (x-rtm.milestone) in the item model, replay and sync; a diamond on the calendar's due day and before the title on the board, list and calendar; a toggle in the item's Details <!-- agent: Claude wi274 builder2 -->
 - [x] 1.10 A milestone's diamond on the calendar drags to another day like a bar's middle (app.js pointer drag takes .rm-ms, BarDragged move), moving its due date <!-- agent: Claude integrator 4 -->
 - [x] 1.11 Settings Sprints row: the start day keeps its 11rem width beside the length (rule moved to the page layer; it was stretched across the row) <!-- agent: Claude integrator 4 -->
-- [ ] 1.12 Multiple milestones #n1176
+- [x] 1.12 Multiple milestones #n1176
+- [x] 1.13 Several milestones can share a day: the sprint line's menu still offers New milestone when one exists there, and each diamond stays visible and draggable <!-- agent: Claude supervisor -->
+- [x] 1.14 Letting go of a bar whose end lands on a sprint line asks, in a small menu with letter keys, whether to make the item a milestone on that day <!-- agent: Claude supervisor -->

@@ -9,7 +9,7 @@
 <article class="card @(Options.Compact ? "collapsed" : "") @(Selected ? "selected" : "") @Examine" data-sk data-id="@Item.Id" data-examined="@(Examine == "ex-on" ? "" : null)"
          @ondragstart="() => OnDragStart.InvokeAsync(Item)" @onclick="OnClick"
          @ondrop="() => OnDrop.InvokeAsync(Item)" @ondrop:stopPropagation="true">
-    <span class="band" style="--band:var(@BoardModel.ColourOf(Item, Options.ColorBy, Day, Colours))">@if (Uncommitted) { <i class="dirty-dot" data-hint="Uncommitted changes"></i> }<MilestoneMark Item="Item" />@Item.Title</span>
+    <span class="band" style="--band:var(@BoardModel.ColourOf(Item, Options.ColorBy, Day, Colours))"><ItemDots Uncommitted="Uncommitted" Waiting="Waiting" /><MilestoneMark Item="Item" />@Item.Title</span>
     @if (!Options.Compact)
     {
         @* features as chips (when the view arranges by feature the status goes there; when it arranges by both, the line is empty). A field the view arranges by is left out: the column, row or colour already says it. *@
@@ -69,6 +69,8 @@
     [Parameter] public int OpenBugs { get; set; }
     /// <summary>The item has files that are not committed yet: a small muted dot before the title.</summary>
     [Parameter] public bool Uncommitted { get; set; }
+    /// <summary>#wi255 1.34: the item's chat waits on the owner: a second, red dot beside the uncommitted one.</summary>
+    [Parameter] public bool Waiting { get; set; }
     /// <summary>While an item is examined: ex-on (this one), ex-waits (it waits on the examined one), ex-needs (the examined one waits on it); the shadows are in app.css.</summary>
     [Parameter] public string? Examine { get; set; }
     /// <summary>The board's load this card was made for: its callbacks (and the columns they act on) are of that load, so a new one redraws the card.</summary>
@@ -93,14 +95,14 @@
     protected override bool Strict => true;
 
     /// <summary>Everything the card shows, and the load its handlers are of. A parameter set that leaves it equal draws nothing; the board's fresh lambdas do not count, the cached ones do not change.</summary>
-    protected override object? RenderKey => Environment.GetEnvironmentVariable("RTM_NOKEY") is not null ? null : new Shown(Version, Item, Options, Names, Colours, Overrides, Selected, Uncommitted, Examine, TestsFailing, Today, OpenBugs);
+    protected override object? RenderKey => Environment.GetEnvironmentVariable("RTM_NOKEY") is not null ? null : new Shown(Version, Item, Options, Names, Colours, Overrides, Selected, Uncommitted, Waiting, Examine, TestsFailing, Today, OpenBugs);
 
-    private readonly record struct Shown(long Version, object Item, object Options, object? Names, object? Colours, object? Overrides, bool Selected, bool Uncommitted, string? Examine, bool? TestsFailing, DateOnly? Today, int OpenBugs)
+    private readonly record struct Shown(long Version, object Item, object Options, object? Names, object? Colours, object? Overrides, bool Selected, bool Uncommitted, bool Waiting, string? Examine, bool? TestsFailing, DateOnly? Today, int OpenBugs)
     {
         // the objects by identity: a reload makes new ones, and a record's value equality would walk them
         public bool Equals(Shown o) => Version == o.Version && ReferenceEquals(Item, o.Item) && ReferenceEquals(Options, o.Options) && ReferenceEquals(Names, o.Names) && ReferenceEquals(Colours, o.Colours) && ReferenceEquals(Overrides, o.Overrides)
-            && Selected == o.Selected && Uncommitted == o.Uncommitted && Examine == o.Examine && TestsFailing == o.TestsFailing && Today == o.Today && OpenBugs == o.OpenBugs;
-        public override int GetHashCode() => HashCode.Combine(Version, Selected, Uncommitted, Examine);
+            && Selected == o.Selected && Uncommitted == o.Uncommitted && Waiting == o.Waiting && Examine == o.Examine && TestsFailing == o.TestsFailing && Today == o.Today && OpenBugs == o.OpenBugs;
+        public override int GetHashCode() => HashCode.Combine(Version, Selected, Uncommitted, Waiting, Examine);
     }
 
     private IEnumerable<string> FeatureNames => Item.Features.Select(f => (Names ?? Workspace.FeatureNames).GetValueOrDefault(f.Path, f.Path));

@@ -712,7 +712,7 @@
                     <div class="desc wk-body"><ChatReplyBody Text="@r.Chat.Text" Root="@ChatRoot" /></div>
                     break;
                 case ChatFeedRow.Command:
-                    <div class="wk-body"><ChatToolBody Tool="ToolOf(r.Chat)" /></div>
+                    <div class="wk-body"><ChatToolBody Tool="ToolOf(r.Chat)" Root="@ChatRoot" /></div>
                     break;
                 case ChatFeedRow.Run:
                     <div class="wk-body">

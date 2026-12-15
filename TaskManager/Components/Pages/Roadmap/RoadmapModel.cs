@@ -30,10 +30,10 @@ public sealed record RoadmapBar(int X, int Days, bool StartsBefore, bool EndsAft
 
 /// <summary>A project's board sections, the roadmap's source (its columns are the groups).</summary>
 public sealed record RoadmapSource(string Root, string Name, IReadOnlyList<BoardSection> Sections, IReadOnlyDictionary<string, string>? Colours = null,
-    IReadOnlyList<WorkItem>? Items = null, IReadOnlySet<int>? Dirty = null, SprintSetting? Sprints = null);   // Sprints: the project's sprint lines (#wi274); Items: the project's work items (its summary row); Dirty: the ids with uncommitted changes (#wi281, #wi282)
+    IReadOnlyList<WorkItem>? Items = null, IReadOnlySet<int>? Dirty = null, SprintSetting? Sprints = null, IReadOnlySet<int>? Waiting = null);   // Sprints: the project's sprint lines (#wi274); Items: the project's work items (its summary row); Dirty: the ids with uncommitted changes (#wi281, #wi282)
 
 /// <summary><see cref="Uncommitted"/>: the item has changes that are not committed (the board card's dot, #wi281).</summary>
-public sealed record RoadmapRow(string Root, WorkItem Item, bool Uncommitted = false);
+public sealed record RoadmapRow(string Root, WorkItem Item, bool Uncommitted = false, bool Waiting = false);   // Waiting: the item's chat waits on the owner (the red dot, #wi255 1.34)
 
 /// <summary>A column inside a row's group: its items.</summary>
 public sealed record RoadmapSubgroup(string Key, string Name, IReadOnlyList<RoadmapRow> Rows, string? Root = null, string? Column = null);
@@ -127,10 +127,6 @@ public static class RoadmapModel
         return to == (it.Started, it.Due) ? null : to;
     }
 
-    /// <summary>The calendar's order for a Shift+click range (#wi253): the dated items by start day, then end day, then number; undated ones are not on it.</summary>
-    public static IReadOnlyList<int> DateOrder(IEnumerable<WorkItem> items) =>
-        [.. items.DistinctBy(i => i.Id).Select(i => (i.Id, R: Range(i))).Where(x => x.R is not null).OrderBy(x => x.R!.Value.Start).ThenBy(x => x.R!.Value.End).ThenBy(x => x.Id).Select(x => x.Id)];
-
     private static (DateOnly Start, DateOnly End)? Range(WorkItem it)
     {
         if ((it.Started ?? it.Due) is not DateOnly s) return null;
@@ -190,6 +186,16 @@ public static class RoadmapModel
     /// <summary>The project whose sprints the calendar draws (the first open one that has some): where a milestone clicked on a sprint line goes.</summary>
     public static RoadmapSource? SprintSource(IEnumerable<RoadmapSource> projects) => projects.FirstOrDefault(p => p.Sprints is not null);
 
+    /// <summary>
+    /// The sprint start a bar's end landed on when it was let go (#wi274 1.14, #n1179): the end of the new dates <paramref name="to"/> when the drag moved it (by its end or its middle, not its start edge),
+    /// the item is no milestone yet and a sprint line is drawn on that day at <paramref name="pxPerDay"/>; otherwise null (any other drop asks nothing).
+    /// </summary>
+    public static DateOnly? SprintDrop(WorkItem item, string edge, (DateOnly? Started, DateOnly? Due) to, SprintSetting sprints, double pxPerDay)
+    {
+        if (item.Milestone || edge == "start" || (to.Due ?? to.Started) is not DateOnly end) return null;
+        return SprintLines(sprints, end, end, pxPerDay).Any() ? end : null;
+    }
+
     /// <summary>The Monday of <paramref name="today"/>'s week: the day the first sprint starts when sprints are first switched on.</summary>
     public static DateOnly DefaultSprintStart(DateOnly today) => Monday(today);
 
@@ -210,7 +216,7 @@ public static class RoadmapModel
         foreach (RoadmapSource p in sources)
         {
             string Name(string label) => multi ? p.Name + " · " + label : label;
-            List<RoadmapRow> Of(IEnumerable<WorkItem> items) => items.Select(i => new RoadmapRow(p.Root, i, p.Dirty?.Contains(i.Id) == true)).ToList();
+            List<RoadmapRow> Of(IEnumerable<WorkItem> items) => items.Select(i => new RoadmapRow(p.Root, i, p.Dirty?.Contains(i.Id) == true, p.Waiting?.Contains(i.Id) == true)).ToList();
             foreach (BoardSection s in p.Sections)
                 if (s.Rows is null)
                     groups.AddRange(s.Columns.Select(c => new RoadmapGroup(p.Root + "|" + c.Key, Name(c.Label), Of(c.Items), null, p.Root, c.Key)));

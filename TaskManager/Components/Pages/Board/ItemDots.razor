@@ -1,0 +1,12 @@
+@namespace TaskManager.Components.Pages
+@* The dots before a work item's title, one piece for the board's card, the list's row and the calendar's row (#wi281, #wi255 1.34): the muted dot of uncommitted changes, and a second, red one while the item's chat waits on the owner
+   (a permission to answer, a plan to approve). The views place them by their own CSS (.dirty-dot, .wait-dot). *@
+@if (Uncommitted) { <i class="dirty-dot" data-hint="Uncommitted changes"></i> }
+@if (Waiting) { <i class="wait-dot" data-hint="Waiting for your answer"></i> }
+
+@code {
+    /// <summary>The item has changes that are not committed.</summary>
+    [Parameter] public bool Uncommitted { get; set; }
+    /// <summary>The item's chat waits on the owner: a permission, a question, a plan's approval.</summary>
+    [Parameter] public bool Waiting { get; set; }
+}

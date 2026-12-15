@@ -320,6 +320,7 @@ public sealed partial class ChatSession(IAgentLauncher launcher, BoardBridge? bo
     public async Task CancelAsync()
     {
         if (current is not { } turn || connection is null || sessionId is null) return;
+        log.LogInformation("Cancelling the running turn of chat {Chat} (session/cancel; {Asks} permissions waiting)", Id, AsksOf(turn).Length);   // #wi255 1.35: a turn the agent ends as cancelled is traced to who cancelled it
         // the bubbles and the file say cancelled first (the turn's end line comes after them); the agent hears session/cancel before the answer, as the protocol has it
         List<TaskCompletionSource<PermissionOutcome>> open = [.. AsksOf(turn).Select(id => Settle(id, null, tell: false)).OfType<TaskCompletionSource<PermissionOutcome>>()];
         try { await connection.CancelAsync(sessionId); }
@@ -331,9 +332,48 @@ public sealed partial class ChatSession(IAgentLauncher launcher, BoardBridge? bo
     public Task AnswerAsync(PermissionPart part, string? optionId)
     {
         if (optionId is not null && part.Options.All(o => o.OptionId != optionId)) throw new ArgumentException($"The agent did not offer {optionId}.", nameof(optionId));
+        if (optionId is not null && IsApproval(part, optionId)) SavePlan(part);   // before the agent is told: the plan is on disk and linked when it starts to work
         Settle(part.Id, optionId);
         return Task.CompletedTask;
     }
+
+    /// <summary>#wi255 1.33: the plans folder of a project (repo-relative); set by the app from its settings, else the config's own, else the default.</summary>
+    public Func<string, string>? PlansDir { get; set; }
+
+    /// <summary>The permission is a plan's approval and <paramref name="optionId"/> approves it (an allow option; "No, keep planning" does not).</summary>
+    private static bool IsApproval(PermissionPart part, string optionId) =>
+        PlanFiles.IsPlanTool(part.ToolKind, null, part.Title) && part.Options.FirstOrDefault(o => o.OptionId == optionId) is { } option && (option.Kind.StartsWith("allow", StringComparison.Ordinal) || option.Name.StartsWith("Yes", StringComparison.Ordinal));
+
+    /// <summary>Where the last approved plan was written (repo-relative), or null.</summary>
+    public string? SavedPlan { get; private set; }
+
+    /// <summary>
+    /// #wi255 1.33: the owner approved the plan of <paramref name="part"/>: it is written to the project's plans folder and, when the chat is an item's, linked to the item (<see cref="PlanFiles"/>). A failure is logged, never thrown: the answer
+    /// still goes to the agent.
+    /// </summary>
+    private void SavePlan(PermissionPart part)
+    {
+        try
+        {
+            Turn? turn = TurnOf(p => p is PermissionPart q && q.Id == part.Id);
+            string? plan = turn?.Parts.OfType<ToolPart>().FirstOrDefault(t => t.Id == part.ToolCallId && t.Output is { Length: > 0 })?.Output;
+            string? root = turn?.Repo ?? project;
+            if (plan is null || root is null) return;
+            string dir = PlansDir?.Invoke(root) ?? NotesApi.ProjectPlansDir(root) ?? "DevResources/plans";
+            (string? path, string why) = PlanFiles.Write(root, dir, plan, DateOnly.FromDateTime(DateTime.Now));
+            if (path is null) { log.LogWarning("The approved plan could not be written: {Why}", why); return; }
+            SavedPlan = path;
+            if (FeedItem is int item)
+            {
+                (bool linked, string message) = PlanFiles.Link(root, item, path, AgentName, ViaOf(turn));
+                if (!linked) log.LogWarning("The approved plan {Path} could not be linked to #wi{Item}: {Why}", path, item, message);
+            }
+        }
+        catch (Exception e) { log.LogWarning(e, "The approved plan could not be saved"); }
+    }
+
+    /// <summary>#wi255 1.34: the agent waits for the owner's answer to a permission (a tool, a plan's approval); false once it is answered, or the turn or the chat ends.</summary>
+    public bool WaitsForOwner { get { lock (gate) return asks.Count > 0; } }
 
     // ── the session opened ahead of the first prompt: the bar lists the model and the mode before anything is sent ──
 
@@ -663,7 +703,7 @@ public sealed partial class ChatSession(IAgentLauncher launcher, BoardBridge? bo
             if (at >= 0) parts[at] = after; else Add(parts, after);
         });
         if ((late ? chat : turnLog) is { } file && after is { } now && (before is null || (now.Status != before.Status && now.Status is "completed" or "failed")))
-            file.Tool(now.Id, now.Title, now.Kind, now.Status, now.Paths, Output(u), now.At, index: late);
+            file.Tool(now.Id, now.Title, now.Kind, now.Status, now.Paths, now.Output, now.At, index: late);   // #wi255 1.36: the end keeps the output the call had (an approved plan came only with its request)
     }
 
     /// <summary>The tool call as this update leaves it: a field the update does not carry keeps its value.</summary>
@@ -683,6 +723,7 @@ public sealed partial class ChatSession(IAgentLauncher launcher, BoardBridge? bo
     private static string? Output(JsonObject u)
     {
         string[] texts = [.. (u["content"] as JsonArray ?? []).OfType<JsonObject>().Where(c => (string?)c["type"] == "content").Select(c => (string?)c["content"]?["text"]).OfType<string>()];
+        if (texts.Length == 0 && (string?)u["rawInput"]?["plan"] is { Length: > 0 } plan) return plan;   // #wi255 1.33: ExitPlanMode carries the plan in its input when the adapter sends no content
         return texts.Length == 0 ? null : string.Join("\n", texts);
     }
 
@@ -698,8 +739,13 @@ public sealed partial class ChatSession(IAgentLauncher launcher, BoardBridge? bo
     /// <summary>A permission request: a bubble with the agent's options, answered by the owner (<see cref="AnswerAsync"/>) or cancelled with the turn. Never approved by default.</summary>
     private Task<PermissionOutcome> OnPermission(PermissionRequest r)
     {
-        if (current is not { } turn) return Task.FromResult(PermissionOutcome.Cancelled);
+        if (current is not { } turn)
+        {
+            log.LogWarning("A permission request ({Title}) came while chat {Chat} runs no turn: answered cancelled", r.Title, Id);
+            return Task.FromResult(PermissionOutcome.Cancelled);
+        }
         PermissionPart part = new(Guid.NewGuid().ToString("N")[..8], r.Title, (string?)r.Raw["toolCall"]?["toolCallId"], (string?)r.Raw["toolCall"]?["kind"], r.Options);
+        if (r.Raw["toolCall"] is JsonObject call && PlanFiles.IsPlanTool(part.ToolKind, null, (string?)call["title"] ?? r.Title)) OnTool(turn, call);   // #wi255 1.33: the plan the owner is asked to approve reaches the tool's row even when only the request carries it
         if (AutoAllow(part) is { } allow)
         {   // the project's auto-answer, inside the sandbox: shown and kept as answered, never asked
             Edit(turn, parts => Add(parts, part with { Answer = allow.OptionId }));
@@ -712,6 +758,8 @@ public sealed partial class ChatSession(IAgentLauncher launcher, BoardBridge? bo
         Edit(turn, parts => Add(parts, part));
         return answer.Task;
     }
+
+    private string[] AllAsks() { lock (gate) return [.. asks.Keys]; }
 
     private string[] AsksOf(Turn turn) { lock (gate) return [.. asks.Where(a => a.Value.Turn == turn).Select(a => a.Key)]; }
 
@@ -816,11 +864,15 @@ public sealed partial class ChatSession(IAgentLauncher launcher, BoardBridge? bo
     public async ValueTask DisposeAsync()
     {
         disposed = true;
+        foreach (string waiting in AllAsks()) Settle(waiting, null);   // #wi255 1.34: the chat ends: nothing waits on the owner any more
         runsEnd.Cancel();   // #wi280 I: a command run from the feed is stopped with the window   // a start still waiting for the sandbox ends its agent as soon as it has one
         if (connection is not { } agent) return;
         agent.Ended -= OnEnded;
         if (sessionId is { } s && current is not null)
+        {
+            log.LogInformation("Chat {Chat} is disposed while a turn runs: session/cancel", Id);
             try { await agent.CancelAsync(s); } catch (AgentEndedException) { }
+        }
         connection = null;
         await agent.DisposeAsync();
     }

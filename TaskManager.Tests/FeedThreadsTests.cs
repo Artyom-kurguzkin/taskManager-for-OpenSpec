@@ -115,8 +115,16 @@ public sealed class FeedThreadsTests : FeedChatHarness
 
     private static string[] Methods(FakeAcpAgent agent) => [.. agent.Received.Select(m => (string?)m["method"] ?? "").Where(m => m.StartsWith("session/"))];
 
+    /// <summary>The prompts a chat's file holds, read beside the store's writer (it may be appending a line right then: a plain File.ReadAllLines would meet a sharing violation).</summary>
     private int PromptsOf(string chatId) =>
-        File.ReadAllLines(Path.Combine(store.Folder(repo.Path), chatId + ".jsonl")).Select(l => (JsonObject)JsonNode.Parse(l)!).Count(l => (string?)l["k"] == "prompt" && l["injected"] is null);
+        LinesOf(chatId).Select(l => (JsonObject)JsonNode.Parse(l)!).Count(l => (string?)l["k"] == "prompt" && l["injected"] is null);
+
+    private string[] LinesOf(string chatId)
+    {
+        using FileStream file = new(Path.Combine(store.Folder(repo.Path), chatId + ".jsonl"), FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        using StreamReader reader = new(file);
+        return reader.ReadToEnd().Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+    }
 
     // ── collapsed by default ──
 
@@ -369,6 +377,191 @@ public sealed class FeedThreadsTests : FeedChatHarness
         Assert.Equal("why is it so?", blocks[1]);
     }
 
+    [Fact(DisplayName = "A command the agent asks permission for in a thread waits for the owner in the feed, like in the feed-chat, and runs once allowed")]
+    public async Task ACommandInAThreadAsksThePermission()
+    {
+        int item = repo.CreateItem("Item");
+        WriteNote(item, 9001, "Anchor note", At(9, 0));
+        FakeAcpAgent agent = new("permission") { PermissionKind = "execute" };
+        await using Rig rig = new(store, agent);
+        await using BunitContext ctx = NewContext(rig.Window, rig.Sessions);
+        IRenderedComponent<Worklog> feed = await Feed(ctx, item);
+
+        await OpenMenu(feed, () => feed.Find(".wk-e[data-note='9001']"));
+        await Choose(feed, "Ask from here");
+        feed.WaitForElement(".wk-askbox textarea.chat-input", Wait);
+        ChatSummary thread = ThreadsOf(item).Single();
+        await Type(feed, "run tree command for me");
+        await Enter(feed);
+
+        await agent.PermissionAsked.Task.WaitAsync(Wait);
+        ChatSession session = rig.Sessions.Find(thread.Id)!;
+        Assert.True(session.Running, "the turn waits for the owner's answer");
+        feed.WaitForAssertion(() => Assert.Equal(["Allow once", "Reject"], feed.FindAll("article.wk-chat[data-kind=permission] .perm-option").Select(b => b.TextContent.Trim())), Wait);
+        await feed.InvokeAsync(() => feed.Find("article.wk-chat[data-kind=permission] .perm-option[data-option=allow]").Click());
+
+        JsonObject answer = await agent.PermissionAnswer.Task.WaitAsync(Wait);
+        Assert.Equal("allow", (string?)answer["result"]?["outcome"]?["optionId"]);
+        feed.WaitForAssertion(() => Assert.False(session.Running), Wait);
+        Assert.DoesNotContain(session.Turns.Single().Parts.OfType<ToolPart>(), t => t.Status == "failed");
+    }
+
+    /// <summary>Ask from here on note 9001, a first ask answered by the "reply" script: the thread's session, its turn over (#wi255 1.36: the next ask is the second of an adopted chat).</summary>
+    private async Task<(ChatSummary Thread, ChatSession Session)> ThreadAskedOnce(IRenderedComponent<Worklog> feed, Rig rig)
+    {
+        await OpenMenu(feed, () => feed.Find(".wk-e[data-note='9001']"));
+        await Choose(feed, "Ask from here");
+        feed.WaitForElement(".wk-askbox textarea.chat-input", Wait);
+        ChatSummary thread = ThreadsOf(ThreadItem).Single();
+        await Type(feed, "first");
+        await Enter(feed);
+        ChatSession session = rig.Sessions.Find(thread.Id)!;
+        feed.WaitForAssertion(() => Assert.False(session.Running), Wait);
+        feed.WaitForAssertion(() => Assert.Contains(FakeAcpAgent.ReplyChunks("first")[0].Trim(), string.Join("\n", Texts(feed))), Wait);
+        return (thread, session);
+    }
+
+    private int ThreadItem;
+
+    private async Task AskAgainInTheThread(IRenderedComponent<Worklog> feed, string text)
+    {
+        await OpenMenu(feed, () => ThreadRow(feed));
+        await Choose(feed, "Ask in this thread");
+        feed.WaitForElement(".wk-askbox textarea.chat-input", Wait);
+        await Type(feed, text);
+        await Enter(feed);
+    }
+
+    [Fact(DisplayName = "A plan to approve in a thread's second ask waits for the owner in the feed, with its plan and options, and the item wears the red dot until it is answered")]
+    public async Task APlanInAThreadsSecondAskWaitsInTheFeed()
+    {
+        int item = ThreadItem = repo.CreateItem("Item");
+        WriteNote(item, 9001, "Anchor note", At(9, 0));
+        FakeAcpAgent agent = new("reply");
+        await using Rig rig = new(store, agent);
+        await using BunitContext ctx = NewContext(rig.Window, rig.Sessions);
+        IRenderedComponent<Worklog> feed = await Feed(ctx, item);
+        (ChatSummary thread, ChatSession session) = await ThreadAskedOnce(feed, rig);
+
+        agent.Script = "plan";
+        await AskAgainInTheThread(feed, "plan it");
+
+        await agent.PermissionAsked.Task.WaitAsync(Wait);
+        feed.WaitForAssertion(() => Assert.True(session.WaitsForOwner), Wait);
+        Assert.Equal(item, session.FeedItem);   // the thread is still the item's after its first turn
+        Assert.Contains(item, rig.Sessions.WaitingItems(repo.Path));   // the red dot
+        feed.WaitForAssertion(() =>
+        {
+            Assert.Equal(["Yes, manually approve edits", "Yes, and bypass permissions", "Yes, and use auto mode", "No, keep planning"], feed.FindAll("article.wk-chat[data-kind=permission] .perm-option").Select(b => b.TextContent.Trim()));
+            Assert.Equal(2, feed.FindAll("article.wk-chat[data-kind=command] .tool-plan li").Count);   // the plan, as markdown
+        }, Wait);
+        await feed.InvokeAsync(() => feed.Find("article.wk-chat[data-kind=permission] .perm-option[data-option=exit-plan-default]").Click());
+        JsonObject answer = await agent.PermissionAnswer.Task.WaitAsync(Wait);
+        Assert.Equal("exit-plan-default", (string?)answer["result"]?["outcome"]?["optionId"]);
+        feed.WaitForAssertion(() => Assert.False(session.Running), Wait);
+        Assert.DoesNotContain(item, rig.Sessions.WaitingItems(repo.Path));
+        // the approved plan stays readable once the turn is over: its chat file keeps it with the call's end
+        JsonObject end = LinesOf(thread.Id).Select(l => (JsonObject)JsonNode.Parse(l)!).Last(l => (string?)l["k"] == "tool" && (string?)l["id"] == "plan-1");
+        Assert.Equal("completed", (string?)end["status"]);
+        Assert.Equal(FakeAcpAgent.PlanText, (string?)end["out"]);
+        feed.WaitForAssertion(() => Assert.Equal(2, feed.FindAll("article.wk-chat[data-kind=command] .tool-plan li").Count), Wait);
+    }
+
+    [Fact(DisplayName = "Esc in the feed's Ask while its turn runs closes the box and never cancels the turn: no session/cancel, the command goes on")]
+    public async Task EscInTheFeedsAskNeverCancels()
+    {
+        int item = ThreadItem = repo.CreateItem("Item");
+        WriteNote(item, 9001, "Anchor note", At(9, 0));
+        FakeAcpAgent agent = new("hold");
+        await using Rig rig = new(store, agent);
+        await using BunitContext ctx = NewContext(rig.Window, rig.Sessions);
+        IRenderedComponent<Worklog> feed = await Feed(ctx, item);
+
+        await OpenMenu(feed, () => feed.Find(".wk-e[data-note='9001']"));
+        await Choose(feed, "Ask from here");
+        feed.WaitForElement(".wk-askbox textarea.chat-input", Wait);
+        ChatSummary thread = ThreadsOf(item).Single();
+        await Type(feed, "run tree command for me");
+        await Enter(feed);
+        await agent.Held.Task.WaitAsync(Wait);   // the command is announced, not run yet (as in #n1168)
+        ChatSession session = rig.Sessions.Find(thread.Id)!;
+
+        await OnInput(feed, e => e.KeyDown(new KeyboardEventArgs { Key = "Escape" }));
+
+        feed.WaitForAssertion(() => Assert.Empty(feed.FindAll(".wk-askbox")), Wait);
+        Assert.True(session.Running, "the turn goes on");
+        Assert.DoesNotContain(agent.Received, m => (string?)m["method"] == "session/cancel");
+        agent.HoldRelease.TrySetResult();
+        feed.WaitForAssertion(() => Assert.False(session.Running), Wait);
+        Assert.Equal(StopReason.EndTurn, session.Turns.Single().StopReason);
+    }
+
+    [Fact(DisplayName = "A command still pending in a thread's running second ask shows as pending in the feed, not as ended, until it completes")]
+    public async Task APendingCommandOfALiveThreadIsNotEnded()
+    {
+        int item = ThreadItem = repo.CreateItem("Item");
+        WriteNote(item, 9001, "Anchor note", At(9, 0));
+        FakeAcpAgent agent = new("reply");
+        await using Rig rig = new(store, agent);
+        await using BunitContext ctx = NewContext(rig.Window, rig.Sessions);
+        IRenderedComponent<Worklog> feed = await Feed(ctx, item);
+        (_, ChatSession session) = await ThreadAskedOnce(feed, rig);
+
+        agent.Script = "hold";
+        await AskAgainInTheThread(feed, "run tree");
+        await agent.Held.Task.WaitAsync(Wait);
+        feed.WaitForAssertion(() =>
+        {
+            string command = feed.Find("article.wk-chat[data-kind=command]").TextContent;
+            Assert.Contains("pending", command);
+            Assert.DoesNotContain(ChatSession.ToolEnded, command);
+        }, Wait);
+        Assert.True(session.Running);
+        agent.HoldRelease.TrySetResult();
+        feed.WaitForAssertion(() => Assert.False(session.Running), Wait);
+    }
+
+    [Fact(DisplayName = "A thread's turn keeps running when its Ask box closes or the feed draws again after the first command appears: no session/cancel reaches the agent")]
+    public async Task ClosingTheAskBoxNeverCancelsTheTurn()
+    {
+        int item = repo.CreateItem("Item");
+        WriteNote(item, 9001, "Anchor note", At(9, 0));
+        FakeAcpAgent agent = new("hold");
+        await using Rig rig = new(store, agent);
+        await using BunitContext ctx = NewContext(rig.Window, rig.Sessions);
+        IRenderedComponent<Worklog> feed = await Feed(ctx, item);
+
+        await OpenMenu(feed, () => feed.Find(".wk-e[data-note='9001']"));
+        await Choose(feed, "Ask from here");
+        feed.WaitForElement(".wk-askbox textarea.chat-input", Wait);
+        ChatSummary thread = ThreadsOf(item).Single();
+        await Type(feed, "run tree command for me");
+        await Enter(feed);
+        await agent.Held.Task.WaitAsync(Wait);   // the first command is pending
+        ChatSession session = rig.Sessions.Find(thread.Id)!;
+
+        // the box loses the focus with nothing typed: it closes itself (and is disposed), as it does after a send
+        await feed.InvokeAsync(() => feed.FindComponent<ChatInput>().Find(".chat-compose").FocusOut());
+        feed.WaitForAssertion(() => Assert.Empty(feed.FindAll(".wk-askbox")), Wait);
+        // the feed draws again (a filter change) and the box is opened again on the same thread: a new input on the running session
+        ChatSession again = rig.Sessions.ForThread(item, thread.Id);
+        Assert.Same(session, again);
+        await OpenMenu(feed, () => ThreadRow(feed));
+        await Choose(feed, "Ask in this thread");
+        feed.WaitForElement(".wk-askbox textarea.chat-input", Wait);
+        UiService ui = ctx.Services.GetRequiredService<UiService>();
+        await feed.InvokeAsync(() => ui.FilterWorklog(ui.WorklogFilter with { Who = "all" }));
+        await feed.InvokeAsync(() => feed.FindComponent<ChatInput>().Find(".chat-compose").FocusOut());
+        feed.WaitForAssertion(() => Assert.Empty(feed.FindAll(".wk-askbox")), Wait);
+
+        Assert.True(session.Running, "the turn is still running");
+        Assert.DoesNotContain(agent.Received, m => (string?)m["method"] == "session/cancel");
+        agent.HoldRelease.TrySetResult();
+        feed.WaitForAssertion(() => Assert.False(session.Running), Wait);
+        Assert.Equal(StopReason.EndTurn, session.Turns.Single().StopReason);
+        Assert.DoesNotContain(agent.Received, m => (string?)m["method"] == "session/cancel");
+    }
+
     [Fact(DisplayName = "New thread (h), in Add entry and the day menu, makes a thread anchored at no entry and opens the Ask input on it: the first ask goes into it")]
     public async Task NewThreadFromTheMenus()
     {
@@ -573,7 +766,7 @@ public sealed class FeedThreadsTests : FeedChatHarness
 
         restarted.WaitForAssertion(() => Assert.NotEmpty(restarted.FindAll("article.wk-chat[data-kind=run]")), Wait);
         Assert.Equal(chatId, Assert.Single(store.List(repo.Path)).Id);
-        Assert.Contains(File.ReadAllLines(Path.Combine(store.Folder(repo.Path), chatId + ".jsonl")), l => l.Contains("\"k\":\"run\"") && l.Contains("git status"));
+        Assert.Contains(LinesOf(chatId), l => l.Contains("\"k\":\"run\"") && l.Contains("git status"));
     }
 
     [Fact(DisplayName = "After a restart a thread's Ask goes on in the thread's own chat file, with the thread hint")]
