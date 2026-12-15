@@ -257,12 +257,15 @@ else
         if (kind == Panes.ChatKind) Panes.Open(Panes.ChatPath); else Panes.OpenBrowser(Workspace.ViewRoot is string root ? Settings.Board(root) : null, Workspace.ViewRoot);   // a browser view opens on the board (#wi259 n1007)
     }
 
-    /// <summary>Esc (#wi259 n1007): the tracked pane goes back where it was (<see cref="Panes.Back"/>); false when it has nowhere to go, and the script uses the browser history.</summary>
+    /// <summary>
+    /// Esc (#wi259 n1007): the tracked pane goes back where it was (<see cref="Panes.Back"/>: a work item's page always to the browser, #wi289 1.2); false when it has nowhere to go, and the script uses
+    /// the browser history. A chat pane stays as it is (#wi289 1.2: the window's history would turn it into another page); only a separate window falls back on the history.
+    /// </summary>
     [JSInvokable]
     public async Task<bool> BackPane()
     {
         bool went = false;
-        await InvokeAsync(() => went = !Detached && Panes.Back(Panes.Active));
+        await InvokeAsync(() => went = !Detached && (Panes.Back(Panes.Active) || Panes.Active.IsChat));
         return went;
     }
 
@@ -273,6 +276,10 @@ else
     /// <summary>Ctrl+Shift+Left / Right: the side menu tracks the neighbouring pane (the yellow dot moves).</summary>
     [JSInvokable]
     public Task TrackPane(int direction) => InvokeAsync(() => { if (!Detached) Panes.Track(direction); });
+
+    /// <summary>#wi284: a labelled entry inside a pane was picked by its key (app.js): that pane becomes the active one (the yellow dot) before the entry acts.</summary>
+    [JSInvokable]
+    public Task ActivatePane(int number) => InvokeAsync(() => { if (!Detached && number >= 1 && number <= Panes.All.Count) Panes.Activate(Panes.All[number - 1]); });
 
     /// <summary>A drag of a border between panes ended (app.js): the shown panes' widths in px, left to right; none: back to equal widths. Kept with the layout.</summary>
     [JSInvokable]
@@ -408,13 +415,13 @@ else
 
     /// <summary>Theme comes from Settings (System or one of <see cref="Themes"/>); the script resolves it to a concrete
     /// html[data-theme] id and the CSS tokens switch on it. The window frame takes the same resolved theme, again when the OS
-    /// flips while the setting is System. The keyboard hints switch and the shortcuts map go to the script the same way.</summary>
+    /// flips while the setting is System. The menu letter labels switch and the shortcuts map go to the script the same way.</summary>
     private async Task ApplyTheme()
     {
         string setting = Themes.Normalize(Settings.Current.Theme);   // an unknown saved value applies as light
         Theme theme = Themes.Resolve(setting, systemDark);
         await Js.InvokeVoidAsync("rtm.setTheme", setting);
-        await Js.InvokeVoidAsync("rtm.setHints", Settings.Current.Hints);
+        await Js.InvokeVoidAsync("rtm.setMenuLabels", Settings.Current.MenuLabels);
         await Js.InvokeVoidAsync("rtm.setShortcuts", Shortcuts.Map(Settings.Current));   // #wi257 1.3: the keys the script matches
         (Services.GetService(typeof(WindowFrame)) as WindowFrame)?.Apply(theme);   // desktop host only
         StateHasChanged();   // the window buttons take the theme's caption colours

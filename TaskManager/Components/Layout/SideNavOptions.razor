@@ -40,19 +40,19 @@
         <div class="nav-sec-body" id="sec-organise-body" hidden="@(!openOrganise)">
         @if (openOrganise)
         {
-        <div class="field"><label>sort by</label><Dropdown Label="sort by" Class="@Look(o.SortBy, "")" Options="BoardPage.SortBys" Value="@o.SortBy" ValueChanged="v => Set(Saved with { SortBy = v, SortDir = 1 })" /></div>
+        <div class="field"><label>sort by<MenuKey Text="sort by" /></label><Dropdown Label="sort by" Class="@Look(o.SortBy, "")" Options="BoardPage.SortBys" Value="@o.SortBy" ValueChanged="v => Set(Saved with { SortBy = v, SortDir = 1 })" /></div>
         @if (ListView == "list")
         {
             @* the list has groups and subgroups of its own, flat (none) until chosen; the board's columns and rows are kept apart *@
-            <div class="field"><label>groups</label><Dropdown Label="groups" Class="@("is-group " + Look(ov.GroupBy, "none"))" Options="BoardPage.ListGroupBys" Value="@ov.GroupBy" ValueChanged="v => Set(Saved with { ListGroupBy = v })" /></div>
-            <div class="field"><label>subgroups</label><Dropdown Label="subgroups" Class="@Look(ov.Swimlane, "none")" Options="BoardPage.ListGroupBys" Value="@ov.Swimlane" ValueChanged="v => Set(Saved with { ListSwimlane = v })" /></div>
+            <div class="field"><label>groups<MenuKey Text="groups" /></label><Dropdown Label="groups" Class="@("is-group " + Look(ov.GroupBy, "none"))" Options="BoardPage.ListGroupBys" Value="@ov.GroupBy" ValueChanged="v => Set(Saved with { ListGroupBy = v })" /></div>
+            <div class="field"><label>subgroups<MenuKey Text="subgroups" /></label><Dropdown Label="subgroups" Class="@Look(ov.Swimlane, "none")" Options="BoardPage.ListGroupBys" Value="@ov.Swimlane" ValueChanged="v => Set(Saved with { ListSwimlane = v })" /></div>
         }
         else
         {
-            <div class="field"><label>columns</label><Dropdown Label="columns" Class="@("is-group " + Look(o.GroupBy, "none"))" Options="BoardPage.GroupBys" Value="@o.GroupBy" ValueChanged="v => Set(Saved with { GroupBy = v })" /></div>
-            <div class="field"><label>rows</label><Dropdown Label="rows" Class="@Look(o.Swimlane, "none")" Options="BoardPage.Swimlanes" Value="@o.Swimlane" ValueChanged="v => Set(Saved with { Swimlane = v })" /></div>
+            <div class="field"><label>columns<MenuKey Text="columns" /></label><Dropdown Label="columns" Class="@("is-group " + Look(o.GroupBy, "none"))" Options="BoardPage.GroupBys" Value="@o.GroupBy" ValueChanged="v => Set(Saved with { GroupBy = v })" /></div>
+            <div class="field"><label>rows<MenuKey Text="rows" /></label><Dropdown Label="rows" Class="@Look(o.Swimlane, "none")" Options="BoardPage.Swimlanes" Value="@o.Swimlane" ValueChanged="v => Set(Saved with { Swimlane = v })" /></div>
         }
-        <div class="field colour"><label>colour</label>
+        <div class="field colour"><label>colour<MenuKey Text="colour" /></label>
             <div class="field-ctl"><Dropdown Label="colour" Class="@Look(o.ColorBy, "none")" Options="BoardPage.ColorBys" Value="@o.ColorBy" ValueChanged="v => Set(Saved with { ColorBy = v })" />
                 @* the legend is hidden until asked for: this icon shows and hides it *@
                 @if (HasLegend) { <button type="button" class="ic nav-legend-btn @(showLegend ? "is-sel" : "")" aria-label="Colour legend" data-hint="@(showLegend ? "Hide the colour legend" : "Show the colour legend")" aria-pressed="@(showLegend ? "true" : "false")" @onclick="ToggleLegend">@Ui.Icon("swatch")</button> }
@@ -61,7 +61,7 @@
         @if (ListView == "board")
         {
             @* the properties the expanded cards show: a menu like the filter by category's, a tick on each one shown; the ones the columns, rows or colour already say stay off the card whatever is picked *@
-            <div class="field card-fields" data-field="card-fields"><label>cards</label>
+            <div class="field card-fields" data-field="card-fields"><label>cards<MenuKey Text="cards" /></label>
                 <Menu Label="Properties on the cards" Class="nav-cat-menu">
                     <Activator><button type="button" class="nav-pill nav-cat-add @(o.CardFields is null ? "" : "is-sel")" aria-haspopup="menu">@(o.CardFields is null ? "all properties" : $"{o.CardFields.Count} of {BoardModel.CardFields.Count}")</button></Activator>
                     <Items>
@@ -81,9 +81,14 @@
                 @if (shownCount is var (inPeriod, others)) { <span class="lg head count">@inPeriod of @others shown</span> }
                 @if (showLegend)
                 {
-                    @foreach ((string label, string colour) in legend.Take(BoardModel.Palette.Count))
+                    @foreach ((string label, string colour, string key) in legend.Take(BoardModel.Palette.Count))
                     {
-                        <span class="lg"><i style="--sw:var(@colour)"></i>@label</span>
+                        @if (BoardModel.Recolourable(o.ColorBy) && key.Length > 0)
+                        {
+                            string field = o.ColorBy, value = key;
+                            <span class="lg" data-legend="@value"><ColourMenu Value="@value" Current="@colour" Overridden="@BoardConfigCache.ColourOverride(field, value)" Picked="token => Recolour(field, value, token)">@label</ColourMenu></span>
+                        }
+                        else { <span class="lg"><i style="--sw:var(@colour)"></i>@label</span> }
                     }
                     @if (legend.Count > BoardModel.Palette.Count) { <span class="lg more">+@(legend.Count - BoardModel.Palette.Count) more</span> }
                 }
@@ -102,18 +107,18 @@
         <div class="nav-sec-body" id="sec-filters-body" hidden="@(!openFilters)">
         @if (openFilters)
         {
-    <div class="field" data-filter="contributor"><label>contributor</label>@if (gitPending) { <span class="muted loading">loading…</span> } else { <Dropdown Label="contributor" Class="@Look(o.Who, "all")" Options="people" Value="@o.Who" ValueChanged="v => Set(Saved with { Who = v })" /> }</div>
-    <div class="field"><label>period</label><Dropdown Label="period" Class="@Look(o.Period, "all")" Options="BoardPage.Periods" Value="@o.Period" ValueChanged="v => Set(Saved with { Period = v })" /></div>
+    <div class="field" data-filter="contributor"><label>contributor<MenuKey Text="contributor" /></label>@if (gitPending) { <span class="muted loading">loading…</span> } else { <Dropdown Label="contributor" Class="@Look(o.Who, "all")" Options="people" Value="@o.Who" ValueChanged="v => Set(Saved with { Who = v })" /> }</div>
+    <div class="field"><label>period<MenuKey Text="period" /></label><Dropdown Label="period" Class="@Look(o.Period, "all")" Options="BoardPage.Periods" Value="@o.Period" ValueChanged="v => Set(Saved with { Period = v })" /></div>
     @* the filter: only the work items one commit (or the work tree) changed *@
-    <div class="field commit" data-filter="commit"><label>commit</label>@if (gitPending) { <span class="muted loading">loading…</span> } else { <Dropdown Label="commit" Class="@Look(o.Commit, "any")" PopupStyle="max-width: 224px; min-width: 0 !important" Options="commits" Value="@o.Commit" ValueChanged="v => Set(Saved with { Commit = v })" /> }</div>
+    <div class="field commit" data-filter="commit"><label>commit<MenuKey Text="commit" /></label>@if (gitPending) { <span class="muted loading">loading…</span> } else { <Dropdown Label="commit" Class="@Look(o.Commit, "any")" PopupStyle="max-width: 224px; min-width: 0 !important" Options="commits" Value="@o.Commit" ValueChanged="v => Set(Saved with { Commit = v })" /> }</div>
     @* the filter: only work that changed between two days is shown *@
-    <div class="field changed"><label>changed</label>
+    <div class="field changed"><label>changed<MenuKey Text="changed" /></label>
         <DateRange Label="changed" Empty="any time" ClearLabel="Show all" WithTime="true" Start="@o.ChangedFrom" End="@o.ChangedTo" StartTime="@o.ChangedFromTime" EndTime="@o.ChangedToTime"
                    Changed="r => Set(Saved with { ChangedFrom = r.Start, ChangedTo = r.End, ChangedFromTime = r.Start is null ? null : Saved.ChangedFromTime, ChangedToTime = r.Start is null ? null : Saved.ChangedToTime })"
                    TimesChanged="t => Set(Saved with { ChangedFromTime = t.From, ChangedToTime = t.To })" />
     </div>
     @* the filter by category: a menu of categories; each one shown is a row of value pills (the feed's kind pills), for every open project at once *@
-    <div class="nav-cat-head" data-filter="category"><span class="nav-cat-l">filter by category:</span>
+    <div class="nav-cat-head" data-filter="category"><span class="nav-cat-l">filter by category:<MenuKey Text="filter by category" /></span>
         <Menu Label="Filter by category" Class="nav-cat-menu">
             <Activator><button type="button" class="nav-pill nav-cat-add" aria-haspopup="menu">+ add</button></Activator>
             <Items>
@@ -151,8 +156,8 @@
     @if (!Right)
     {
     @if (!analytics) { <div class="nav-sep" role="separator"></div> }
-    @if (ListView == "list") { @Pill("show subtasks", o.ShowSubtasks, v => Set(Saved with { ShowSubtasks = v }), opt: "subtasks") }
-    else if (!analytics) { @Pill("compact cards", o.Compact, v => Set(Saved with { Compact = v }), opt: "compact") }
+    @if (ListView == "list") { @Pill("show subtasks", o.ShowSubtasks, v => Set(Saved with { ShowSubtasks = v }), opt: "subtasks", labelled: true) }
+    else if (!analytics) { @Pill("compact cards", o.Compact, v => Set(Saved with { Compact = v }), opt: "compact", labelled: true) }
     }
 </div>
 @* hide from a column header (or a project header) on the board; hidden ones are listed here, to bring back, under the switch that shows them all.
@@ -165,7 +170,7 @@
     @if (openHidden)
     {
     @* one action, not a view: everything hidden comes back and the filters are reset; what an agent's resolution hid comes back from its own page *@
-    <button type="button" class="nav-pill" id="f-hidden" disabled="@(!canShowAll)" @onclick="Workspace.ShowAllHidden">show all hidden</button>
+    <button type="button" class="nav-pill" id="f-hidden" disabled="@(!canShowAll)" @onclick="Workspace.ShowAllHidden">show all hidden<MenuKey Text="show all hidden" /></button>
     @if (hiddenHere.Count > 0 || hiddenProjects.Count > 0 || hiddenRows.Count > 0 || hiddenItems.Count > 0)
     {
         foreach (string root in hiddenProjects)
@@ -228,7 +233,7 @@
     private int saves;   // the name box is a new element after each save, so it comes back empty
     private IReadOnlyList<(string, string)> people = [], commits = [("any", "any"), (BoardModel.UncommittedCommit, "uncommitted")];
     private bool gitPending;   // the project's git is still being read (the start): the contributor and commit filters say "loading" and ask git nothing
-    private IReadOnlyList<(string Label, string Colour)> legend = [];
+    private IReadOnlyList<(string Label, string Colour, string Key)> legend = [];
     private (int InPeriod, int Others)? shownCount;
     private IReadOnlyList<Feature> features = [];
     private IReadOnlyList<WorkItems.PublicDTOs.WorkItem> items = [];
@@ -383,14 +388,28 @@
     internal static string Look(string value, string neutral) => "nav-dd " + (value == neutral ? "is-off" : "is-on");
 
     /// <summary>An on/off option: a pill, filled when on and plain underlined text when off; a real button, so the keyboard reaches it.</summary>
-    private RenderFragment Pill(string label, bool on, Action<bool> set, string? id = null, string? opt = null) =>
-        @<button type="button" class="nav-pill @(on ? "is-sel" : "")" id="@id" data-opt="@opt" aria-pressed="@(on ? "true" : "false")" @onclick="() => set(!on)">@label</button>;
+    private RenderFragment Pill(string label, bool on, Action<bool> set, string? id = null, string? opt = null, bool labelled = false) =>
+        @<button type="button" class="nav-pill @(on ? "is-sel" : "")" id="@id" data-opt="@opt" aria-pressed="@(on ? "true" : "false")" @onclick="() => set(!on)">@label@if (labelled) { <MenuKey Text="@label" /> }</button>;
 
     /// <summary>The options as saved right now: a handler builds on these, not on the last draw (a pick made a moment ago may not have drawn yet).</summary>
     private BoardOptions Saved => Workspace.ViewRoot is string root ? Settings.Board(root, Popups.Panes.Active) : new();   // #wi267: the tracked pane's
 
     /// <summary>There are colours to explain. The changed period's line and the count of what is shown stay under the dropdown whatever the icon says: they are about the filter, not the colours.</summary>
     private bool HasLegend => legend.Count > 0;
+
+    /// <summary>Gives a value of the colour field a colour of its own in the project shown, or with a null token the default again (#wi285); the board, list, calendar and charts follow.</summary>
+    private async Task Recolour(string field, string value, string? token)
+    {
+        if (Workspace.ViewRoot is not string root) return;
+        CommandResult result = await Workspace.Writer(root).Do("SetColour", () =>
+        {
+            (bool Success, string Message) done = WorkItemsApi.SetColour(field, value, token);
+            if (done.Success) BoardConfigCache.Current();
+            return done;
+        });
+        if (result.Success) { Workspace.Notify(); Popups.Saved(); }
+        else Popups.Toast(result.Message, ToastKind.Warning);
+    }
 
     private void ToggleLegend()
     {

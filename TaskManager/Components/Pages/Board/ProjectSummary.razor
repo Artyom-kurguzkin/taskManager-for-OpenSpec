@@ -1,0 +1,26 @@
+@namespace TaskManager.Components.Pages
+@using TaskManager.Helpers
+@using WorkItems.PublicDTOs
+@* A project's summary beside its name (#wi282), one component for the board's project heading, the list's project row and the calendar's project row:
+   how many of its work items are active (not Backlog, not Completed) and, as the examine panel's sparkline (#wi215), how many were changed on each of the last 14 days. *@
+<span class="proj-sum">
+    <span class="ps-active" data-hint="Active work items: not in Backlog or Completed"><b>@active</b> active</span>
+    <svg class="ps-spark" width="84" height="18" viewBox="0 0 84 18" role="img" data-hint="@($"{changed} item{(changed == 1 ? "" : "s")} changed in the last {activity.Length} days")" aria-label="Work items changed per day, last @activity.Length days" style="overflow:visible">
+        <polyline points="@Velocity.Points(activity)" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round" />
+    </svg>
+</span>
+
+@code {
+    [Parameter, EditorRequired] public IReadOnlyList<WorkItem> Items { get; set; } = [];
+    [Parameter, EditorRequired] public DateOnly Today { get; set; }
+
+    private int active, changed;
+    private int[] activity = new int[14];
+
+    protected override void OnParametersSet()
+    {
+        active = Velocity.Active(Items);
+        activity = Velocity.PerDay(Items.Select(i => i.Modified), Today);
+        changed = activity.Sum();
+    }
+}

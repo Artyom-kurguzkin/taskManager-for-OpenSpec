@@ -24,7 +24,8 @@ public partial class BoardPage
         IReadOnlyDictionary<string, string> Names, IReadOnlyList<BoardSection> Sections, IReadOnlyDictionary<string, string> Colours, IReadOnlyList<string> Statuses,
         IReadOnlySet<int> Dirty,   // the items with uncommitted changes (the card's marker; empty while a commit is chosen)
         IReadOnlySet<int> Failing,   // the items a linked test of which failed in the newest results (the card's marker)
-        IReadOnlyDictionary<int, int> Bugs)   // each item's unresolved bugs: open subtasks too (SubtaskTally)
+        IReadOnlyDictionary<int, int> Bugs,   // each item's unresolved bugs: open subtasks too (SubtaskTally)
+        IReadOnlyDictionary<string, IReadOnlyDictionary<string, string>> Overrides)   // the project's colour overrides (#wi285), by identity
     {
         public IEnumerable<(string? Category, BoardColumn Column)> Flat => Sections.SelectMany(s => s.Columns.Select(c => (s.Category, c)));
     }
@@ -300,7 +301,8 @@ public partial class BoardPage
 
     /// <summary>What one project's read of the repository gave: the page projects from it again, with no read, when only the options change.</summary>
     private sealed record Read(string Root, IReadOnlyList<WorkItem> Items, IReadOnlyList<Feature> Features, IReadOnlyDictionary<string, string> Names,
-        IReadOnlyDictionary<string, IReadOnlyList<string>> Lanes, IReadOnlyList<string> Statuses, IReadOnlySet<int> Dirty, IReadOnlySet<int> Failing, IReadOnlyDictionary<int, int> Bugs);
+        IReadOnlyDictionary<string, IReadOnlyList<string>> Lanes, IReadOnlyList<string> Statuses, IReadOnlySet<int> Dirty, IReadOnlySet<int> Failing, IReadOnlyDictionary<int, int> Bugs,
+        IReadOnlyDictionary<string, IReadOnlyDictionary<string, string>> Overrides);   // the project's colour overrides (#wi285): the config's own instance, the same while they are
 
     private List<Read> reads = [];
     private string readFor = "";   // the commit filter the reads were made for: it changes what is read
@@ -337,7 +339,7 @@ public partial class BoardPage
             BoardConfigCache.BoardConfig config = BoardConfigCache.Snapshot();   // features, lanes, statuses: what was read last, read again on the pool when the files moved (#wi247 1.43)
             return new Read(r, items, config.Features, config.FeatureNames, config.Lanes, config.Statuses,
                 O.Commit == "any" && Workspace.IsGitReady(r) ? BoardModel.Uncommitted(items) : new HashSet<int>(),   // the uncommitted marker reads the project's own git history and files (the commit filter); not before git is ready (the pool reads it at the start)
-                FailingTests(items), SubtaskTally.OpenBugs());
+                FailingTests(items), SubtaskTally.OpenBugs(), config.Colours);
         }))];
         completedCounts = done;
         MergesFromTheLogs(roots);
@@ -414,6 +416,7 @@ public partial class BoardPage
             && t.First.Names.Count == t.Second.Names.Count && !t.First.Names.Except(t.Second.Names).Any()
             && t.First.Lanes.Count == t.Second.Lanes.Count && t.First.Lanes.All(l => t.Second.Lanes.TryGetValue(l.Key, out IReadOnlyList<string>? o) && l.Value.SequenceEqual(o))
             && t.First.Statuses.SequenceEqual(t.Second.Statuses)
+            && ReferenceEquals(t.First.Overrides, t.Second.Overrides)
             && t.First.Dirty.SetEquals(t.Second.Dirty) && t.First.Failing.SetEquals(t.Second.Failing) && SubtaskTally.Same(t.First.Bugs, t.Second.Bugs));
 
     /// <summary>Whether the persisted item holds the fields a projection changed as it was shown (the stamps the write made are not compared).</summary>
@@ -440,7 +443,7 @@ public partial class BoardPage
         IReadOnlyList<FieldValue> statusColumns = BoardModel.StatusColumns(reads.Select(x => x.Statuses), reads.Count > 1 ? O.Merges : null);
         // Build reads the project's own git history and files (the commit filter, which waits for git at the start), so it runs inside it
         projects = reads.Select(x => new Project(x.Root, Path.GetFileName(x.Root), x.Items, x.Features, x.Names,
-            Workspace.In(x.Root, () => BoardModel.Build(x.Items, x.Features, x.Lanes, (Workspace.IsGitReady(x.Root) ? Opt : Opt with { Commit = "any" }), Today, statusColumns)), SameColours(x.Root, BoardModel.ColourMap(O.ColorBy, x.Items, x.Features)), x.Statuses, x.Dirty, x.Failing, x.Bugs)).ToList();
+            Workspace.In(x.Root, () => BoardModel.Build(x.Items, x.Features, x.Lanes, (Workspace.IsGitReady(x.Root) ? Opt : Opt with { Commit = "any" }), Today, statusColumns)), SameColours(x.Root, Workspace.In(x.Root, () => BoardModel.ColourMap(O.ColorBy, x.Items, x.Features))), x.Statuses, x.Dirty, x.Failing, x.Bugs, x.Overrides)).ToList();
         // statuses are per project: a column its project lacks stays (empty, unavailable) only under a shared header row, else it is left out
         bool aligned = Aligned;
         projects = [.. projects.Select(p => p with { Sections = BoardModel.MarkAbsent(p.Sections, Opt, p.Statuses, aligned) })];
@@ -579,7 +582,7 @@ public partial class BoardPage
     }
 
     // ── Calendar view: the Roadmap component draws the board's columns as groups, or the rows with the columns inside them ──
-    private IReadOnlyList<RoadmapSource> RoadmapProjects => projects.Select(p => new RoadmapSource(p.Root, p.Name, p.Sections, p.Colours)).ToList();
+    private IReadOnlyList<RoadmapSource> RoadmapProjects => projects.Select(p => new RoadmapSource(p.Root, p.Name, p.Sections, p.Colours, p.Items, p.Dirty, Workspace.In(p.Root, () => BoardConfigCache.Snapshot().Sprints))).ToList();   // #wi274: each project's own sprints
     /// <summary>A click on a calendar bar or row: Ctrl/⌘ toggles it in the selection, Shift selects the range in date order (#wi253), a plain one selects it alone or opens it (ItemClick).</summary>
     private void PickFrom((string Root, int Id, MouseEventArgs E) at)
     {
@@ -961,7 +964,7 @@ public partial class BoardPage
         Project p = ProjectOf(root);
         if (!IsActive(p)) Workspace.Open(p.Root);
         if (Pane is { } here) Popups.Panes.Activate(here);   // the new pane goes right of the pane the click was in
-        Popups.Panes.Open($"item/{id}");
+        Popups.Panes.OpenItemFromBrowser($"item/{id}", Saved(root), root);   // #wi289 1.2: Esc on the item turns that pane into the list
     }
 
     /// <summary>"Open in new window": the item's page alone in a separate window of this app (the one "Separate window" on the item page opens).</summary>
@@ -1416,6 +1419,18 @@ public partial class BoardPage
         Popups.Toast($"Created #wi{id}", ToastKind.Success);
         Popups.JustCreated = id;   // its page: Tab from the title goes into the description
         if (p is not null) OpenItem(p, id); else Nav.NavigateTo($"item/{id}");
+    }
+
+    /// <summary>"New milestone on a day" from a sprint line of the calendar (#wi274): a new work item in that project, due that day and marked as a milestone, opened for its title as a new item is.</summary>
+    private async Task NewMilestone((string Root, DateOnly Day) at)
+    {
+        Project p = ProjectOf(at.Root);
+        (bool ok, string message, int id) = await Workspace.CreateItem(project: at.Root, milestoneOn: at.Day);
+        if (!ok) { Popups.Toast(message, ToastKind.Warning); return; }
+        LogAction("CreateMilestone", $"#wi{id} {at.Day:yyyy-MM-dd}");
+        Popups.Toast($"Created milestone #wi{id}", ToastKind.Success);
+        Popups.JustCreated = id;   // its page: Tab from the title goes into the description
+        OpenItem(p, id);
     }
 
     private int Linked(Project p, string path) => Workspace.In(p.Root, () => ItemsCache.All(includeHidden: true).Count(i => !i.Archived && i.Features.Any(f => f.Path == path)));

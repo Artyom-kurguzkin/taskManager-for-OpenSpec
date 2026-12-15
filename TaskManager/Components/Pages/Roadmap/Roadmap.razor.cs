@@ -54,6 +54,12 @@ public partial class Roadmap : IDisposable
     /// <summary>A bar was dragged (#wi259): the project's root, the item and its new start and due dates.</summary>
     [Parameter] public EventCallback<(string Root, int Id, DateOnly? Started, DateOnly? Due)> OnDates { get; set; }
 
+    /// <summary>
+    /// "New milestone on <paramref name="Day"/>" was chosen from a sprint line (#wi274): the root of the project whose sprints are drawn and the day. The board makes the work item,
+    /// due that day and marked as a milestone, and opens it for its title.
+    /// </summary>
+    [Parameter] public EventCallback<(string Root, DateOnly Day)> OnMilestone { get; set; }
+
     [Inject] private IServiceProvider Services { get; set; } = default!;
     [Inject] private IJSRuntime Js { get; set; } = default!;
 
@@ -172,6 +178,29 @@ public partial class Roadmap : IDisposable
         scrollTo = (Window.DayOf(anchor) + days - Math.Floor(days)) * Window.Pd - at;   // the anchor, as far into the view as it was
         StateHasChanged();
         await Saved();
+    }
+
+    private sealed record SprintPick(DateOnly Day, double Y, int Seq);
+    private SprintPick? picked;
+    private int pickSeq;
+
+    /// <summary>A sprint line was clicked: its menu opens where the click was, offering a milestone on the line's day.</summary>
+    private void SprintClicked(DateOnly day, MouseEventArgs e)
+    {
+        picked = new SprintPick(day, e.OffsetY, ++pickSeq);
+        StateHasChanged();
+    }
+
+    private void SprintMenuClosed()
+    {
+        picked = null;
+        StateHasChanged();
+    }
+
+    private async Task NewMilestone(DateOnly day)
+    {
+        if (RoadmapModel.SprintSource(Projects) is not { } source) return;
+        await OnMilestone.InvokeAsync((source.Root, day));
     }
 
     private void GoToday()

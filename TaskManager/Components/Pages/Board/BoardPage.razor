@@ -43,7 +43,7 @@ else if (projects.Count == 0)
 else if (View == "calendar")
 {
     <Roadmap Projects="RoadmapProjects" Multi="Multi" ColorBy="@O.ColorBy" OnOpen="PickFrom" SelectedOf="SelectedOf" OnBackground="CalendarBackgroundHandler" ExamineOf="ExamineOf" GroupMenu="CalendarGroupMenu" ColumnShut="c => Shut(c) is not null" OnColumnFold="ToggleCollapsed"
-              Scale="@O.CalendarScale" At="O.CalendarAt" ItemsOpen="O.CalendarItemsOpen" OnView="CalendarViewHandler" OnDates="CalendarDates"
+              Scale="@O.CalendarScale" At="O.CalendarAt" ItemsOpen="O.CalendarItemsOpen" OnView="CalendarViewHandler" OnDates="CalendarDates" OnMilestone="NewMilestone"
               ItemsPx="O.CalendarItemsWidth" OnItemsWidth="CalendarItemsWidthHandler" OnKey="KeyDown" />
 }
 else if (View == "analytics")
@@ -78,6 +78,7 @@ else if (View == "list")
                 {
                     string pname = (string)context.Data.Key;
                     <b class="gname proj-name">@if (projects.FirstOrDefault(pr => pr.Name == pname) is { } gp) { @ProjectName(gp) } else { @pname }</b>
+                    @if (projects.FirstOrDefault(pr => pr.Name == pname) is { } sp) { <ProjectSummary Items="sp.Items" Today="Today" /> }
                 }
                 else if (IsSwimGroup(context))
                 {
@@ -120,13 +121,14 @@ else if (View == "list")
                         @if (row.Item is WorkItem it)
                         {
                             <span class="tcell">
+                                @if (ProjectOf(row.Root).Dirty.Contains(it.Id)) { <i class="dirty-dot" data-hint="Uncommitted changes"></i> }   @* #wi281: as the board's card marks it *@
                                 @if (it.Subtasks.Count > 0)
                                 {
                                     bool open = grid?.IsRowExpanded(row) == true;
                                     <button class="chev @(open ? "open" : "")" @onclick="() => ToggleRow(row)" aria-expanded="@open" aria-label="Subtasks">@Ui.Icon("chev")</button>
                                 }
                                 @* every click on the row is the row's (RowRender): it selects, as on a card; a click on the one selected row opens it *@
-                                <button class="row-title" data-hint="@it.Title">@it.Title</button>
+                                <button class="row-title" data-hint="@it.Title"><MilestoneMark Item="it" />@it.Title</button>
                             </span>
                         }
                         else { <span class="muted">No items</span> }
@@ -220,6 +222,7 @@ else
                             <button class="chev @(Collapsed(p) ? "" : "open")" @onclick:stopPropagation="true" aria-expanded="@(Collapsed(p) ? "false" : "true")" aria-label="@(Collapsed(p) ? $"Expand {p.Name}" : $"Collapse {p.Name}")"
                                     @onclick="() => Settings.ToggleProjectCollapsed(p.Root)">@Ui.Icon("chev")</button>
                             <h2>@ProjectName(p)</h2>
+                            <ProjectSummary Items="p.Items" Today="Today" />
                         </div>
                     }
                     @if (!Multi || !Collapsed(p))
@@ -428,7 +431,7 @@ else
             {
                 CardHandlers h = HandlersOf(p, col, it, swim);
                 @* a card draws when what it shows changed (its RenderKey): the page drawing is not that; its callbacks are cached per load *@
-                <WorkItemCard @key="it.Id" Item="it" Options="O" Names="p.Names" Colours="p.Colours" Uncommitted="p.Dirty.Contains(it.Id)" Selected="selected.Contains((p.Root, it.Id))" Examine="@ExamineClass(p, it.Id)"
+                <WorkItemCard @key="it.Id" Item="it" Options="O" Names="p.Names" Colours="p.Colours" Overrides="p.Overrides" Uncommitted="p.Dirty.Contains(it.Id)" Selected="selected.Contains((p.Root, it.Id))" Examine="@ExamineClass(p, it.Id)"
                               Version="cardVersion" TestsFailing="p.Failing.Contains(it.Id)" Today="today" OpenBugs="p.Bugs.GetValueOrDefault(it.Id)"
                               OnClick="h.Click" OnDragStart="h.DragStart" OnDrop="h.Drop" OnReview="h.Review" />
             }

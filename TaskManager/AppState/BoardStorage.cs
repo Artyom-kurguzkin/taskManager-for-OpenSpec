@@ -693,11 +693,12 @@ public sealed class BoardStorageSettings(string dataFolder, IReadOnlyList<Storag
         return all.Protected.Count > 0 && all.Address != AddressHash(root);
     }
 
-    private static string Protect(string value) =>
+    /// <summary>Seals a value for this Windows user (DPAPI); elsewhere it is only encoded, the file being readable by this user only. The S3 secret and the SharePoint session (#wi272) use it.</summary>
+    internal static string Protect(string value) =>
         OperatingSystem.IsWindows() ? "dpapi:" + Convert.ToBase64String(ProtectedData.Protect(Encoding.UTF8.GetBytes(value), null, DataProtectionScope.CurrentUser))
             : "file:" + Convert.ToBase64String(Encoding.UTF8.GetBytes(value));   // no per-user protection here: the file is readable by this user only
 
-    private static string? Unprotect(string stored)
+    internal static string? Unprotect(string stored)
     {
         try
         {
@@ -793,12 +794,16 @@ public sealed class BoardStorageSettings(string dataFolder, IReadOnlyList<Storag
     }
 
     /// <summary>When the project is connected to SharePoint, approved and complete but has no live session yet, the site address to sign in to; null otherwise.</summary>
-    public string? SignInSite(string root)
+    public string? SignInSite(string root) =>
+        SharePointSite(root) is { } site && StorageProviders.SharePointSession?.Invoke(site) is null ? site : null;
+
+    /// <summary>When the project is connected to SharePoint, approved and complete, its site address; null otherwise.</summary>
+    public string? SharePointSite(string root)
     {
         (StorageProvider? provider, Dictionary<string, string> values, string? problem) = Resolve(root);
         if (provider?.Id != AddressRules.ProviderSharePoint || problem is not null) return null;
         string site = values.GetValueOrDefault("site", "").Trim();
-        return site.Length > 0 && StorageProviders.SharePointSession?.Invoke(site) is null ? site : null;
+        return site.Length > 0 ? site : null;
     }
 
     /// <summary>This computer's short id, made once and kept in the data folder.</summary>

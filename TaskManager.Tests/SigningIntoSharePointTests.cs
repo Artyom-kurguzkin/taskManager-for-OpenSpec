@@ -68,7 +68,7 @@ public sealed class SigningIntoSharePointTests
             RunDialog = (site, _) =>
             {
                 dialogs++;
-                return Task.FromResult<HttpMessageHandler>(SharePointSignIn.BuildHandler([("FedAuth", "v-" + site.Host, site.Host)], site));
+                return Task.FromResult<IReadOnlyList<SessionCookie>>([new("FedAuth", "v-" + site.Host, site.Host)]);
             },
         };
 
@@ -86,7 +86,7 @@ public sealed class SigningIntoSharePointTests
     [Fact(DisplayName = "Forget drops a host's cached session, so Open asks to sign in again")]
     public async Task ForgetDropsTheSession()
     {
-        SharePointSignIn signIn = new() { RunDialog = (site, _) => Task.FromResult<HttpMessageHandler>(SharePointSignIn.BuildHandler([("FedAuth", "v", site.Host)], site)) };
+        SharePointSignIn signIn = new() { RunDialog = (site, _) => Task.FromResult<IReadOnlyList<SessionCookie>>([new("FedAuth", "v", site.Host)]) };
         await signIn.SignInAsync("https://contoso.sharepoint.com/sites/Team");
         Assert.NotNull(signIn.TryGetHandler("https://contoso.sharepoint.com/sites/Team"));
 
@@ -98,7 +98,7 @@ public sealed class SigningIntoSharePointTests
     public async Task ForceInteractiveReopens()
     {
         int dialogs = 0;
-        SharePointSignIn signIn = new() { RunDialog = (site, _) => { dialogs++; return Task.FromResult<HttpMessageHandler>(SharePointSignIn.BuildHandler([("FedAuth", "v", site.Host)], site)); } };
+        SharePointSignIn signIn = new() { RunDialog = (site, _) => { dialogs++; return Task.FromResult<IReadOnlyList<SessionCookie>>([new("FedAuth", "v", site.Host)]); } };
         await signIn.SignInAsync("https://contoso.sharepoint.com/sites/Team");
         await signIn.SignInAsync("https://contoso.sharepoint.com/sites/Team", forceInteractive: true);
         Assert.Equal(2, dialogs);

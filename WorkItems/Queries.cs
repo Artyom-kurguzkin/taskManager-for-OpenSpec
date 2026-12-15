@@ -241,11 +241,26 @@ internal static partial class Queries
         return (OpenSpecStoreApi.ReadConfigSection<Dictionary<string, List<string>>>("lanes").Value ?? []).ToDictionary(k => k.Key, k => (IReadOnlyList<string>)k.Value);
     }
 
+    /// <summary>The colour overrides of the project: <c>x-rtm.colours</c> in config.yaml, field (status, label, priority, feature, contributor) to value to palette token; none when it has none or does not parse.</summary>
+    internal static IReadOnlyDictionary<string, IReadOnlyDictionary<string, string>> GetColours() =>
+        (OpenSpecStoreApi.ReadConfigSection<Dictionary<string, Dictionary<string, string>>>("colours").Value ?? [])
+            .Where(f => f.Value is not null).ToDictionary(f => f.Key, f => (IReadOnlyDictionary<string, string>)f.Value);
+
+    /// <summary>The project's sprints (<c>x-rtm.sprints</c> in config.yaml, #wi274); null when it has none, or they do not parse or name an unknown length.</summary>
+    internal static SprintSetting? GetSprints()
+    {
+        if (OpenSpecStoreApi.ReadConfigSection<Dictionary<string, string>>("sprints").Value is not { } v || !v.TryGetValue("length", out string? length) || !SprintSetting.Lengths.Contains(length)) return null;
+        bool dated = v.TryGetValue("start", out string? text) && DateOnly.TryParseExact(text, "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out _);
+        return dated ? new SprintSetting(length, DateOnly.ParseExact(text!, "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture)) : length == "month" ? new SprintSetting(length, default) : null;
+    }
+
     /// <summary>What is wrong with the project's lanes and statuses in config.yaml (each reads as its default until the file is fixed); none when both are fine.</summary>
     internal static IEnumerable<string> GetConfigProblems()
     {
         if (OpenSpecStoreApi.ReadConfigSection<Dictionary<string, List<string>>>("lanes") is { Unavailable: false, Problem: { } lanes }) yield return lanes;
         if (OpenSpecStoreApi.ReadConfigSection<List<string>>("statuses") is { Unavailable: false, Problem: { } statuses }) yield return statuses;
+        if (OpenSpecStoreApi.ReadConfigSection<Dictionary<string, Dictionary<string, string>>>("colours") is { Unavailable: false, Problem: { } colours }) yield return colours;
+        if (OpenSpecStoreApi.ReadConfigSection<Dictionary<string, string>>("sprints") is { Unavailable: false, Problem: { } sprints }) yield return sprints;
     }
 
     /// <summary>
@@ -317,7 +332,7 @@ internal static partial class Queries
             meta.Lanes ?? [],
             archived, created, modified, warning, meta.Hidden == true, meta.Contributors,
             meta.Label, meta.Commits ?? [], (meta.Tests ?? []).Select(t => new TestLink(t.Suite, t.Test, t.Note)).ToList(), meta.DependsOn ?? [], meta.MergedFrom ?? [], unlinked,
-            meta.AgentBy, Time(meta.AgentAt), Time(meta.ReviewedAt), Day(meta.Started), Day(meta.Due), Day(meta.Moved), meta.Plan, meta.Docs ?? [], meta.MergedFolders ?? []) { RevisionOf = new RevisionSource(() => Revision(dir, root)) };
+            meta.AgentBy, Time(meta.AgentAt), Time(meta.ReviewedAt), Day(meta.Started), Day(meta.Due), Day(meta.Moved), meta.Plan, meta.Docs ?? [], meta.MergedFolders ?? [], meta.Milestone == true) { RevisionOf = new RevisionSource(() => Revision(dir, root)) };
     }
 
     /// <summary>The revisions worked out, by folder, with the look of the folder they were worked out for (see <see cref="Revision"/>).</summary>

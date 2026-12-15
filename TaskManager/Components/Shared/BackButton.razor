@@ -3,11 +3,14 @@
 @using TaskManager.AppState
 @inject IJSRuntime Js
 @inject IServiceProvider Services
-<button class="sheet-close" aria-label="Back" data-hint="Back to the previous page (Esc)" @onclick="Back">@Ui.Icon("back")</button>
+<button class="sheet-close" aria-label="Back" data-hint="@Hint" @onclick="Back">@Ui.Icon("back")</button>
 
 @code {
     /// <summary>The pane the page sits in while the window is split; null: the window's one pane.</summary>
     [CascadingParameter] public Pane? Pane { get; set; }
+
+    /// <summary>What the button's hint says: a work item's page returns to the board (#wi289 1.2, Panes.Back), the other pages to the page before.</summary>
+    [Parameter] public string Hint { get; set; } = "Back to the previous page (Esc)";
 
     private async Task Back()
     {

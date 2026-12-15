@@ -34,3 +34,6 @@
 - [x] 1.30 No bubbles #n1010: chat entries plain on the pane, straight dividers as the feed, kind by a solid coloured tag and left mark (prompt, reply, event, tool, plan, permission) <!-- agent: Claude wi255h -->
 - [x] 1.31 Flake (4 Dec): SendingAndKeepingAnswersTests TrayByKeyboard, one ArrowRight landed on mode. The tray's keyboard order followed when each MenuItem was made; it is now the drawn order (MenuItem.Order), and the bar reads ConfigOptions once per render <!-- agent: Claude flake3 -->
 - [x] 1.32 make the scroller part of the dot thing navigator. it should not stand out as it is now #n1018
+- [ ] 1.33 plans should be readable #n1163
+- [ ] 1.34 identify work items waiting for action #n1166
+- [ ] 1.35 this didnt work at all #n1168

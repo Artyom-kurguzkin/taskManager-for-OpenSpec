@@ -58,12 +58,13 @@ public sealed class TellingTheAgentWhereTheFeedIsTests : IDisposable
     public async Task BoardGetUntilStopsTheFeed()
     {
         int item = repo.CreateItem("An item with a long feed");
-        DateTime start = DateTime.Now.AddHours(-5).Date.AddHours(1);   // all before now: the item's own "created" event is the only entry after them
-        int early = AddNote(item, "Early note", start), middle = AddNote(item, "Middle note", start.AddHours(1)), late = AddNote(item, "Late note", start.AddHours(2));
+        // all before now and on today's date: a note titled on a later day than it was written shows at that edit (#wi215 1.37), and the titles are set now (fails only in the 4 minutes after midnight)
+        DateTime now = DateTime.Now, start = new DateTime(now.Year, now.Month, now.Day, now.Hour, now.Minute, now.Second, now.Kind).AddMinutes(-4);
+        int early = AddNote(item, "Early note", start), middle = AddNote(item, "Middle note", start.AddMinutes(1)), late = AddNote(item, "Late note", start.AddMinutes(2));
         BoardTools tools = new();
 
-        GetResult upTo = await tools.BoardGet(item, format: "detailed", until: FeedHint.Stamp(start.AddHours(1)), repo: repo.Path);
-        GetResult from = await tools.BoardGet(item, format: "detailed", since: FeedHint.Stamp(start.AddMinutes(30)), until: FeedHint.Stamp(start.AddHours(1).AddMinutes(30)), repo: repo.Path);
+        GetResult upTo = await tools.BoardGet(item, format: "detailed", until: FeedHint.Stamp(start.AddMinutes(1)), repo: repo.Path);
+        GetResult from = await tools.BoardGet(item, format: "detailed", since: FeedHint.Stamp(start.AddSeconds(30)), until: FeedHint.Stamp(start.AddSeconds(90)), repo: repo.Path);
         GetResult all = await tools.BoardGet(item, format: "detailed", repo: repo.Path);
 
         Assert.Equal([early, middle], upTo.Notes.Select(n => n.Id));   // up to and including the entry written at that very time

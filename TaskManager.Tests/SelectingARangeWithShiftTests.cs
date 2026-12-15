@@ -84,16 +84,6 @@ public sealed class SelectingARangeWithShiftTests : IDisposable
         Assert.Equal([3, 6, 1], BoardModel.Range([days], 1, 3));
     }
 
-    /// <summary>#wi253b (found by 1.6): the hint overlay's Shift-pick (app.js, node over Js/keys-harness.js) is a Ctrl+click on a board card or list row (adds one; Shift+click is a range now), but stays a Shift+click on anything else.</summary>
-    [Fact(DisplayName = "Hint Shift-pick: Ctrl+click on a board card and a list row, Shift+click on a worklog entry")]
-    public void HintShiftPick()
-    {
-        static string[] Clicks(string scenario) => [.. System.Text.Json.JsonDocument.Parse(MovingThroughMenusByKeyboardTests.RunKeysHarness(scenario)).RootElement.GetProperty("clicks").EnumerateArray().Select(c => c.GetString()!)];
-        Assert.Equal(["click+ctrl"], Clicks("hint-card"));
-        Assert.Equal(["click+ctrl"], Clicks("hint-row"));
-        Assert.Equal(["click+shift"], Clicks("hint-entry"));   // its menu opens on Shift-click
-    }
-
     /// <summary>#wi253 n997 (owner, 4 Dec): the bar at the bottom ("1 selected · select one more to merge · Hide · Clear") is noise for one item; it shows for two or more.</summary>
     [Fact(DisplayName = "Selection bar: shown only while two or more items are selected")]
     public async Task SelectionBarNeedsTwoItems()

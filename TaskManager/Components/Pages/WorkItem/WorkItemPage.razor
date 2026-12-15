@@ -26,18 +26,18 @@
 }
 
 <div class="sheet" data-sk="soft">
-    <div class="head">
+    <div class="head icons-first">   @* #wi215 1.42: the pop-out and back icons come before the number, at the left of the row *@
+        @if (!Detached)
+        {
+            <button type="button" class="ic split-btn" aria-label="Separate window" data-hint="Open in a separate window" @onclick="OpenSeparateWindow">⇱</button>
+            <BackButton Hint="Back to the board (Esc)" />
+        }
         <h2 class="num">#wi@(item.Id)</h2>
         <input @ref="titleBox" class="title-in hov" data-sk value="@item.Title" aria-label="Title"
                @onchange="e => SetTitle((string)e.Value!)" @onkeydown="TitleKey" @onfocusout="TitleLeft" />
         @if (item.Hidden)
         {
             <button class="btn ghost hide-item" data-hint="Shows it on the board again" @onclick="() => RunInBackground(() => WorkItemsApi.Unhide(Id))">Restore</button>
-        }
-        @if (!Detached)
-        {
-            <button type="button" class="ic split-btn" aria-label="Separate window" data-hint="Open in a separate window" @onclick="OpenSeparateWindow">⇱</button>
-            <BackButton />
         }
     </div>
     @if (item.Hidden && Resolution is null) { <p class="warning">Hidden in this app. Restore it from the side menu's Hidden section.</p> }

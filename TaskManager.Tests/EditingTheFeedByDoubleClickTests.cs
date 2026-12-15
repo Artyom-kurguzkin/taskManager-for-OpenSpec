@@ -108,6 +108,7 @@ public sealed class EditingTheFeedByDoubleClickTests : IDisposable
             Assert.True(NotesApi.ConvertKind(agents, NoteKinds.Bug).Success);
             Assert.True(NotesApi.SetResolved(agents, true).Success);
             Assert.True(NotesApi.SetResolved(agents, false).Success);
+            Assert.True(NotesApi.SetTitle(mine, "my note").Success);   // a draft that never got a title is not shown when it goes (#wi283)
             Assert.True(NotesApi.Delete(mine).Success);
         }
         await using BunitContext ctx = NewContext();
@@ -370,6 +371,57 @@ public sealed class EditingTheFeedByDoubleClickTests : IDisposable
             Assert.True(NotesApi.Get(draft) is null, "the empty subtask was kept as a note");
         using (OpenSpecStoreApi.InRepo(repo.Path)) Assert.Empty(WorkItemsApi.Get(item)!.Subtasks);
         feed.WaitForAssertion(() => Assert.Empty(feed.FindAll($"article.wk-e[data-note='{draft}']")), Wait);
+    }
+
+    // #wi283: "deleted #n1143 New note" after "attached pasted-….png to #n1143": the Subtask draft with only an image was deleted with its image
+    [Fact(DisplayName = "Add entry's Subtask left with only a pasted image keeps the note and its image, and nothing is deleted")]
+    public async Task SubtaskDraftWithOnlyAnImageIsKept()
+    {
+        (int item, _, _) = Item();
+        await using BunitContext ctx = NewContext();
+        UiService ui = ctx.Services.GetRequiredService<UiService>();
+        IRenderedComponent<Worklog> feed = Feed(ctx, item);
+
+        ui.WorklogOpen!.AddSubtask();
+        feed.WaitForElement(".wk-edit.wk-subtask-new", Wait);
+        int draft = int.Parse(feed.Find(".wk-edit").GetAttribute("data-note") ?? "0");
+        await feed.InvokeAsync(() => feed.Instance.PastedImage("pasted-1.png", Convert.ToBase64String([0x89, 0x50, 0x4E, 0x47, 1, 2, 3])));
+        await feed.InvokeAsync(() => feed.Find(".wk-edit").FocusOut());   // no title, no text: only the image
+
+        await Quiet.WritersAsync();
+        using (OpenSpecStoreApi.InRepo(repo.Path))
+        {
+            Note kept = NotesApi.Get(draft) ?? throw new Xunit.Sdk.XunitException("the draft with an image was deleted");
+            string image = Assert.Single(kept.Attachments);
+            Assert.True(File.Exists(Path.Combine(repo.Path, image.Replace('/', Path.DirectorySeparatorChar))), "the image file is gone");
+            Assert.Empty(WorkItemsApi.Get(item)!.Subtasks);   // a plain note, not a subtask
+            Assert.DoesNotContain(WorkItemsApi.GetEvents(item), e => e.Kind == "note-deleted");
+        }
+        feed.WaitForAssertion(() => Assert.NotEmpty(feed.FindAll($"article.wk-e[data-note='{draft}']")), Wait);
+    }
+
+    [Fact(DisplayName = "A draft left with nothing in it goes without a trace in the feed: no deleted line, no added line")]
+    public async Task DiscardedDraftLeavesNoRowInTheFeed()
+    {
+        (int item, _, _) = Item();
+        await using BunitContext ctx = NewContext();
+        UiService ui = ctx.Services.GetRequiredService<UiService>();
+        IRenderedComponent<Worklog> feed = Feed(ctx, item);
+        await feed.InvokeAsync(() => ui.FilterWorklog(ui.WorklogFilter with { Who = "all" }));
+
+        ui.WorklogOpen!.AddSubtask();
+        feed.WaitForElement(".wk-edit.wk-subtask-new", Wait);
+        int draft = int.Parse(feed.Find(".wk-edit").GetAttribute("data-note") ?? "0");
+        await feed.InvokeAsync(() => feed.Find(".wk-edit").FocusOut());
+
+        await Quiet.WritersAsync();
+        using (OpenSpecStoreApi.InRepo(repo.Path))
+        {
+            Assert.Null(NotesApi.Get(draft));
+            Assert.Contains(WorkItemsApi.GetEvents(item), e => e.Kind == "note-deleted");   // the tombstone stays in the log, for the sync
+            Assert.DoesNotContain(NotesApi.GetWorklog(item), w => w.Kind == "note-deleted" || w.Text.StartsWith($"n{draft}:"));
+        }
+        feed.WaitForAssertion(() => Assert.Empty(feed.FindAll(".wk-e[data-kind='note-deleted'], .wk-e[data-kind='note-added']")), Wait);
     }
 
     // #wi215 1.32 (n1032, owner 5 Dec): a bug or a subtask entry is promoted to a work item of its own from its menu; any note is moved to another work item through a picker with a search box.

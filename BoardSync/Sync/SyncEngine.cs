@@ -25,7 +25,7 @@ internal static class SyncEngine
         {
             return await Once(options, root, hooks, ct);
         }
-        catch (BoardStorageException e) { return SyncReport.Of(SyncOutcome.Failed, e.Message); }
+        catch (BoardStorageException e) { return SyncReport.Of(SyncOutcome.Failed, e.Message) with { SignInExpired = e.SignInExpired }; }
         catch (SyncFailure e) { return SyncReport.Of(SyncOutcome.Failed, e.Message); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {

@@ -1103,16 +1103,16 @@ public sealed class NumberingWithoutReadingEveryWorktreeTests : IDisposable
 
         using (FileStream held = new(settingsFile, FileMode.Open, FileAccess.ReadWrite, FileShare.None))   // another process (a backup, an editor) holds the file
         {
-            Exception? thrown = Record.Exception(() => page.Find("#f-hints").Change(true));
+            Exception? thrown = Record.Exception(() => page.Find("#f-menu-labels").Change(false));
             Assert.Null(thrown);   // the window's thread did not write the file (it would fail while held)
-            Assert.True(settings.Current.Hints);   // known at once
+            Assert.False(settings.Current.MenuLabels);   // known at once
             Assert.Equal(writes, settings.Writes);
             clock.Advance(TimeSpan.Zero);   // the pool's turn while the file is still held: the write waits and tries again
             Assert.Equal(writes, settings.Writes);
         }
         clock.Advance(TimeSpan.FromSeconds(1));
         Assert.Equal(writes + 1, settings.Writes);
-        Assert.True(new SettingsStore(settingsFile).Current.Hints);   // what the file holds
+        Assert.False(new SettingsStore(settingsFile).Current.MenuLabels);   // what the file holds
     }
 
     // ── #wi247 1.46: the folders in config.yaml, and the settings file at exit ──
@@ -1181,7 +1181,7 @@ public sealed class NumberingWithoutReadingEveryWorktreeTests : IDisposable
         HandClock clock = new();
         SettingsStore settings = new(settingsFile) { Time = clock, FlushWait = TimeSpan.FromSeconds(10) };
         FileStream held = new(settingsFile, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
-        settings.Update(s => s with { Hints = true });
+        settings.Update(s => s with { MenuLabels = false });
         Task letGo = Task.Run(async () => { await Task.Delay(400); held.Dispose(); });
 
         Exception? thrown = Record.Exception(settings.Flush);   // the exit: waits for the other program
@@ -1189,7 +1189,7 @@ public sealed class NumberingWithoutReadingEveryWorktreeTests : IDisposable
 
         Assert.Null(thrown);
         Assert.False(File.Exists(Pending), "the change was set aside although the file came free in time");
-        Assert.True(new SettingsStore(settingsFile).Current.Hints);
+        Assert.False(new SettingsStore(settingsFile).Current.MenuLabels);
     }
 
     [Fact(DisplayName = "Flush while the settings file stays held keeps the last change in settings.json.pending; the next start applies it and deletes the file")]
@@ -1201,7 +1201,7 @@ public sealed class NumberingWithoutReadingEveryWorktreeTests : IDisposable
         System.Diagnostics.Stopwatch watch = System.Diagnostics.Stopwatch.StartNew();
         using (FileStream held = new(settingsFile, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
         {
-            settings.Update(s => s with { Hints = true, Theme = "dark" });
+            settings.Update(s => s with { MenuLabels = false, Theme = "dark" });
             Exception? thrown = Record.Exception(settings.Flush);
             Assert.Null(thrown);   // the exit goes on
             Assert.InRange(watch.ElapsedMilliseconds, 250, 5000);   // it waited for the file before giving up
@@ -1210,7 +1210,7 @@ public sealed class NumberingWithoutReadingEveryWorktreeTests : IDisposable
         Assert.DoesNotContain("dark", File.ReadAllText(settingsFile));   // the file itself was never reachable
 
         SettingsStore next = new(settingsFile);   // the next start
-        Assert.True(next.Current.Hints);
+        Assert.False(next.Current.MenuLabels);
         Assert.Equal("dark", next.Current.Theme);
         Assert.False(File.Exists(Pending), "the pending file was applied and must go");
         Assert.Contains("dark", File.ReadAllText(settingsFile));   // now in settings.json
@@ -1305,7 +1305,7 @@ public sealed class NumberingWithoutReadingEveryWorktreeTests : IDisposable
     [Fact(DisplayName = "The app starts with default settings, within 3 s, while another process holds the settings file; a write after it let go recovers the file")]
     public void StartingWhileTheSettingsFileIsHeld()
     {
-        File.WriteAllText(settingsFile, "{\"Hints\": true}");
+        File.WriteAllText(settingsFile, "{\"MenuLabels\": false}");
         HandClock clock = new();
         System.Diagnostics.Stopwatch watch = System.Diagnostics.Stopwatch.StartNew();
         SettingsStore settings;
@@ -1314,7 +1314,7 @@ public sealed class NumberingWithoutReadingEveryWorktreeTests : IDisposable
             settings = new SettingsStore(settingsFile) { Time = clock };   // must not throw
             Assert.InRange(watch.ElapsedMilliseconds, 0, 3000);
         }
-        Assert.False(settings.Current.Hints);   // the file could not be read: defaults
+        Assert.True(settings.Current.MenuLabels);   // the file could not be read: defaults
 
         settings.Update(s => s with { Theme = "dark" });
         settings.Flush();   // the file is free now
@@ -1325,14 +1325,14 @@ public sealed class NumberingWithoutReadingEveryWorktreeTests : IDisposable
     public void AHeldSettingsFileIsRetriedThenTheStoreStarts()
     {
         File.WriteAllText(settingsFile, "{}");
-        File.WriteAllText(Pending, "{\"Hints\": true, \"Theme\": \"dark\"}");
+        File.WriteAllText(Pending, "{\"MenuLabels\": false, \"Theme\": \"dark\"}");
         using FileStream held = new(settingsFile, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
         System.Diagnostics.Stopwatch watch = System.Diagnostics.Stopwatch.StartNew();
 
         SettingsStore settings = new(settingsFile);
 
         Assert.InRange(watch.ElapsedMilliseconds, 1500, 3000);
-        Assert.True(settings.Current.Hints);   // the content kept at the last exit
+        Assert.False(settings.Current.MenuLabels);   // the content kept at the last exit
         Assert.Equal("dark", settings.Current.Theme);
         Assert.True(File.Exists(Pending), "the pending file went although the settings file could not be written");
     }
@@ -1340,14 +1340,14 @@ public sealed class NumberingWithoutReadingEveryWorktreeTests : IDisposable
     [Fact(DisplayName = "A settings file that is let go of during the start's retries is read as usual")]
     public async Task AFileLetGoOfDuringTheStartIsRead()
     {
-        File.WriteAllText(settingsFile, "{\"Hints\": true}");
+        File.WriteAllText(settingsFile, "{\"MenuLabels\": false}");
         FileStream held = new(settingsFile, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
         Task letGo = Task.Run(async () => { await Task.Delay(400); held.Dispose(); });
 
         SettingsStore settings = new(settingsFile);
         await letGo;
 
-        Assert.True(settings.Current.Hints);
+        Assert.False(settings.Current.MenuLabels);
     }
 
     [Fact(DisplayName = "Pointing the plans or images folder while openspec/config.yaml's write lock stays held is refused with a reason, and nothing is thrown")]
@@ -1408,14 +1408,14 @@ public sealed class NumberingWithoutReadingEveryWorktreeTests : IDisposable
         {
             SettingsStore first = SettingsStore.Open(settingsFile, pointer);
             Assert.True(first.MoveTo(folder).Success);
-            File.WriteAllText(Pending, "{\"Hints\": true}");   // left at the old place (a second program, an older build) after the move
+            File.WriteAllText(Pending, "{\"MenuLabels\": false}");   // left at the old place (a second program, an older build) after the move
 
             SettingsStore next = SettingsStore.Open(settingsFile, pointer);   // the pointer leads to the new folder
 
             Assert.Equal(Path.Combine(folder, "settings.json"), next.FilePath);
-            Assert.True(next.Current.Hints);
+            Assert.False(next.Current.MenuLabels);
             Assert.False(File.Exists(Pending), "the pending file beside the old location was not used up");
-            Assert.True(SettingsStore.Open(settingsFile, pointer).Current.Hints);   // it is in the file now
+            Assert.False(SettingsStore.Open(settingsFile, pointer).Current.MenuLabels);   // it is in the file now
         }
         finally
         {
@@ -1433,14 +1433,14 @@ public sealed class NumberingWithoutReadingEveryWorktreeTests : IDisposable
         {
             File.WriteAllText(settingsFile, "{}");
             SettingsStore store = new(settingsFile);
-            File.WriteAllText(Pending, "{\"Hints\": true}");
+            File.WriteAllText(Pending, "{\"MenuLabels\": false}");
 
             Assert.True(store.MoveTo(folder).Success);
 
             Assert.False(File.Exists(Pending), "the pending file stayed at the old place");
             string moved = Path.Combine(folder, "settings.json");
             Assert.True(File.Exists(moved + ".pending"));
-            Assert.True(new SettingsStore(moved).Current.Hints);
+            Assert.False(new SettingsStore(moved).Current.MenuLabels);
             Assert.False(File.Exists(moved + ".pending"));
         }
         finally { try { Directory.Delete(folder, recursive: true); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { } }
@@ -1451,7 +1451,7 @@ public sealed class NumberingWithoutReadingEveryWorktreeTests : IDisposable
     [Fact(DisplayName = "Settings changed while the file was held at start are written over what the file holds once it is free: nothing of the owner's settings is lost")]
     public void ChangesMadeWhileTheFileWasUnreadKeepTheFile()
     {
-        File.WriteAllText(settingsFile, "{\"Hints\": true, \"Name\": \"Owner\", \"Editor\": \"code\"}");
+        File.WriteAllText(settingsFile, "{\"MenuLabels\": false, \"Name\": \"Owner\", \"Editor\": \"code\"}");
         HandClock clock = new();
         SettingsStore settings;
         FileStream held = new(settingsFile, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
@@ -1467,19 +1467,19 @@ public sealed class NumberingWithoutReadingEveryWorktreeTests : IDisposable
         settings.Flush();   // free now: read first, then the two changes on top, then written
 
         AppSettings saved = new SettingsStore(settingsFile).Current;
-        Assert.True(saved.Hints);   // the owner's own settings are still there
+        Assert.False(saved.MenuLabels);   // the owner's own settings are still there
         Assert.Equal("Owner", saved.Name);
         Assert.Equal("code", saved.Editor);
         Assert.Equal("dark", saved.Theme);   // and both changes
         Assert.Contains("Tools", saved.OpenMenuSections ?? []);
-        Assert.True(settings.Current.Hints);   // the running store took the file's settings in too
+        Assert.False(settings.Current.MenuLabels);   // the running store took the file's settings in too
         Assert.Equal("dark", settings.Current.Theme);
     }
 
     [Fact(DisplayName = "Settings changed while the file stays held from start to exit go to settings.json.pending only: the file is untouched, and the next start puts the changes on top of it")]
     public void ChangesWhileTheFileIsNeverReadGoToThePendingFile()
     {
-        const string original = "{\"Hints\": true, \"Name\": \"Owner\"}";
+        const string original = "{\"MenuLabels\": false, \"Name\": \"Owner\"}";
         File.WriteAllText(settingsFile, original);
         HandClock clock = new();
         using (FileStream held = new(settingsFile, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
@@ -1496,13 +1496,13 @@ public sealed class NumberingWithoutReadingEveryWorktreeTests : IDisposable
         Assert.Contains("Tools", pending);
 
         SettingsStore next = new(settingsFile);   // the next start, the file free
-        Assert.True(next.Current.Hints);
+        Assert.False(next.Current.MenuLabels);
         Assert.Equal("Owner", next.Current.Name);
         Assert.Equal("dark", next.Current.Theme);
         Assert.Contains("Tools", next.Current.OpenMenuSections ?? []);
         Assert.False(File.Exists(Pending), "the pending file was applied and must go");
         AppSettings saved = new SettingsStore(settingsFile).Current;
-        Assert.True(saved.Hints);
+        Assert.False(saved.MenuLabels);
         Assert.Equal("dark", saved.Theme);
     }
 

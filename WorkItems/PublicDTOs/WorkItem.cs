@@ -36,7 +36,8 @@ public sealed record WorkItem(
     DateOnly? Moved = null,                    // x-rtm.moved: the day the item last moved to its status (null = never recorded: read it as Created)
     string? Plan = null,                       // x-rtm.plan: repo-relative path of a plan file
     IReadOnlyList<string>? Docs = null,        // x-rtm.docs: repo-relative paths of linked documents
-    IReadOnlyList<string>? MergedFolders = null)   // x-rtm.mergedFolders: folder names of the items merged away, never reused
+    IReadOnlyList<string>? MergedFolders = null,   // x-rtm.mergedFolders: folder names of the items merged away, never reused
+    bool Milestone = false)                         // x-rtm.milestone (#wi274): it marks its due day: a diamond on the calendar
 {
     /// <summary>Where <see cref="Revision"/> is computed from, when it is asked for (null for an item that was not read from a folder).</summary>
     [System.Text.Json.Serialization.JsonIgnore]

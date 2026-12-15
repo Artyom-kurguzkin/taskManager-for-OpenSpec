@@ -1,13 +1,15 @@
 schema: spec-driven
-skip_specs: true
 created: 2026-12-14
 x-rtm:
   id: 282
   title: projects list
-  status: Planning
+  status: In Review
   contributors: [Artyom-kurguzkin]
   features: [general-ux]
   label: enhancement
   started: 2026-12-14
   due: 2026-12-14
-  moved: 2026-12-14
+  moved: 2026-12-16
+  tests: [{suite: SummarisingAProjectInItsHeadingTests, test: Work items in Backlog and Completed are not active and the others are}, {suite: SummarisingAProjectInItsHeadingTests, test: A project's summary says its active work items and draws the last 14 days of changes as the examine panel's line}, {suite: SummarisingAProjectInItsHeadingTests, test: 'The calendar with several projects has a summary row for each project in front of its groups, in line with a row on the timeline'}, {suite: SummarisingAProjectInItsHeadingTests, test: The board's heading of each project has the summary}, {suite: SummarisingAProjectInItsHeadingTests, test: The list's project row of each project has the summary}]
+  agentBy: Claude wi281-282 builder
+  agentAt: 2026-12-15T20:02:16

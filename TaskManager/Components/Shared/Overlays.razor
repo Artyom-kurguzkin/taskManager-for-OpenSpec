@@ -38,7 +38,7 @@
     <div class="toasts" aria-live="polite">
         @foreach (Toast t in Ui.Toasts)
         {
-            <div class="toast @t.Kind.ToString().ToLowerInvariant()" data-sk>@t.Text@if (t.ActionLabel is { } label) { <button type="button" class="toast-action" @onclick="() => Ui.RunToast(t)">@label</button> }</div>
+            <div class="toast @t.Kind.ToString().ToLowerInvariant()" data-sk>@t.Text@if (t.ActionLabel is { } label) { <button type="button" class="toast-action" @onclick="() => Ui.RunToast(t)">@label</button> }@if (t.Sticky) { <button type="button" class="toast-close" aria-label="Close" title="Close" @onclick="() => Ui.Dismiss(t)">×</button> }</div>
         }
     </div>
 }

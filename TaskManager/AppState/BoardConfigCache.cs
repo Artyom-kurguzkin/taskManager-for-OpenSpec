@@ -18,8 +18,15 @@ public static class BoardConfigCache
     /// <param name="ProjectFilesDir">The old one-folder key x-rtm.filesDir, tidied; null when it has none.</param>
     /// <param name="ProjectAttachmentsDir">x-rtm.attachmentsDir, tidied; null when it has none or it is not allowed.</param>
     public sealed record BoardConfig(IReadOnlyList<Feature> Features, IReadOnlyDictionary<string, IReadOnlyList<string>> Lanes, IReadOnlyList<string> Statuses, IReadOnlyList<StatusEvent> StatusEvents, IReadOnlyList<string> Problems,
-        string? ProjectPlansDir = null, string? ProjectFilesDir = null, string? ProjectAttachmentsDir = null)
+        string? ProjectPlansDir = null, string? ProjectFilesDir = null, string? ProjectAttachmentsDir = null,
+        IReadOnlyDictionary<string, IReadOnlyDictionary<string, string>>? ProjectColours = null, SprintSetting? ProjectSprints = null)
     {
+        /// <summary>The project's sprints (x-rtm.sprints, #wi274); null when it has none.</summary>
+        public SprintSetting? Sprints { get; } = ProjectSprints;
+
+        /// <summary>The project's colour overrides (x-rtm.colours, #wi285): field to value to palette token.</summary>
+        public IReadOnlyDictionary<string, IReadOnlyDictionary<string, string>> Colours { get; } = ProjectColours ?? new Dictionary<string, IReadOnlyDictionary<string, string>>();
+
         /// <summary>Feature path to name.</summary>
         public IReadOnlyDictionary<string, string> FeatureNames { get; } = Features.ToDictionary(f => f.Path, f => f.Name);
     }
@@ -70,7 +77,7 @@ public static class BoardConfigCache
         long outside = OpenSpecStoreApi.OutsideVersion;   // before the version and before reading: a change that lands meanwhile shows as a mismatch next time, never as a match
         long version = OpenSpecStoreApi.Version;
         (string? plans, string? files, string? attachments) = root.Length == 0 ? (null, null, null) : SettingsStore.ReadProjectFolders(root);
-        BoardConfig read = new(FeaturesCache.Get(), WorkItemsApi.GetLanes(), WorkItemsApi.GetStatuses(), WorkItemsApi.GetStatusEvents(), WorkItemsApi.GetConfigProblems(), plans, files, attachments);
+        BoardConfig read = new(FeaturesCache.Get(), WorkItemsApi.GetLanes(), WorkItemsApi.GetStatuses(), WorkItemsApi.GetStatusEvents(), WorkItemsApi.GetConfigProblems(), plans, files, attachments, WorkItemsApi.GetColours(), WorkItemsApi.GetSprints());
         Interlocked.Increment(ref s.Reads);
         Held? before = s.Published.TryGetValue(root, out Held? h) && h.Generation == generation ? h : null;
         if (before is not null && Same(before.Value, read)) read = before.Value;   // nothing that shows changed: the same instance, so nothing redraws
@@ -86,7 +93,18 @@ public static class BoardConfigCache
         && a.Statuses.SequenceEqual(b.Statuses)
         && (ReferenceEquals(a.StatusEvents, b.StatusEvents) || a.StatusEvents.SequenceEqual(b.StatusEvents))
         && a.Problems.SequenceEqual(b.Problems)
+        && a.Colours.Count == b.Colours.Count && a.Colours.All(f => b.Colours.TryGetValue(f.Key, out IReadOnlyDictionary<string, string>? o) && f.Value.Count == o.Count && f.Value.All(c => o.TryGetValue(c.Key, out string? t) && t == c.Value))
+        && a.Sprints == b.Sprints
         && a.ProjectPlansDir == b.ProjectPlansDir && a.ProjectFilesDir == b.ProjectFilesDir && a.ProjectAttachmentsDir == b.ProjectAttachmentsDir;
+
+    /// <summary>The override of the project in scope for a value of a colour field (status, label, priority, feature, contributor): its palette token, or null (#wi285). Nothing is read for a window with no project.</summary>
+    public static string? ColourOverride(string field, string value) => ColoursOf(field).TryGetValue(value, out string? token) ? token : null;
+
+    /// <summary>The overrides of one colour field in the project in scope, value to palette token; none for a window with no project.</summary>
+    public static IReadOnlyDictionary<string, string> ColoursOf(string field) =>
+        (OpenSpecStoreApi.RepoRoot ?? "").Length > 0 && Snapshot().Colours.TryGetValue(field, out IReadOnlyDictionary<string, string>? own) ? own : NoColours;
+
+    private static readonly IReadOnlyDictionary<string, string> NoColours = new Dictionary<string, string>();
 
     /// <summary>Asks for <see cref="Current"/> on the pool, once: a request while it runs makes it run once more after.</summary>
     private static void Schedule(State s, string root)

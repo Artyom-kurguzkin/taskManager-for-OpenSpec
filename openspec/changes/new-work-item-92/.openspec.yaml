@@ -1,0 +1,14 @@
+schema: spec-driven
+created: 2026-12-16
+x-rtm:
+  id: 289
+  title: pane manager UI pathces
+  status: In Review
+  contributors: [Artyom-kurguzkin]
+  features: [general-ux]
+  started: 2026-12-16
+  due: 2026-12-27
+  moved: 2026-12-16
+  tests: [{suite: ReturningFromAnItemToTheBrowserTests, test: "Esc on a work item's page that was reached from another item returns the pane to the browser, not to the item it showed before"}, {suite: ReturningFromAnItemToTheBrowserTests, test: "Esc on a work item's page opened in a pane that showed a chat before returns the pane to the browser, not to the chat"}, {suite: ReturningFromAnItemToTheBrowserTests, test: "Esc on a work item's page returns the pane to the browser layout it last showed, whichever view that was"}, {suite: ReturningFromAnItemToTheBrowserTests, test: 'A pane opened on an item from the browser with Open in new pane returns to the browser in list view on Esc, and the pane it came from keeps its own view'}, {suite: ReturningFromAnItemToTheBrowserTests, test: Esc on a work item's page opened as a thread of the feed returns the pane to the browser too}, {suite: ReturningFromAnItemToTheBrowserTests, test: Esc in a chat pane leaves the pane as it is and does not fall back on the window's history}, {suite: ReturningFromAnItemToTheBrowserTests, test: Esc on a page that is not a work item's still goes back to the page the pane showed before}, {suite: ReturningFromAnItemToTheBrowserTests, test: "The feed's strip is placed again when its pane moves without changing size, so it is never left in the middle of the pane that took the place"}, {suite: ReturningFromAnItemToTheBrowserTests, test: "The feed's rows span the whole width of the pane: the worklog has no maximum width"}, {suite: ReturningFromAnItemToTheBrowserTests, test: "The back button of a work item's page says it returns to the board, while the other pages' says it goes to the previous page"}]
+  agentBy: Claude integrator 3
+  agentAt: 2026-12-16T03:02:11

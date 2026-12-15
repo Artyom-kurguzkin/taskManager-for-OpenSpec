@@ -49,6 +49,20 @@ internal static class Rules
         return null;
     }
 
+    /// <summary>
+    /// The sprints an event or a config says (#wi274), in the one shape the views compare: <c>{length, start}</c> for a weekly length, <c>{length}</c> for a month (its start is not used),
+    /// null for none, an unknown length or a weekly one with no valid start.
+    /// </summary>
+    internal static JsonNode? Sprints(JsonObject f)
+    {
+        string? length = Str(f, "length");
+        if (length is null || !WorkItems.PublicDTOs.SprintSetting.Lengths.Contains(length)) return null;
+        if (length == "month") return new JsonObject { ["length"] = length };
+        string? start = Str(f, "start");
+        return start is not null && DateOnly.TryParseExact(start, "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out _)
+            ? new JsonObject { ["length"] = length, ["start"] = start } : null;
+    }
+
     internal static bool Has(JsonObject f, string name) => f.ContainsKey(name);
 
     internal static string? Str(JsonObject f, params string[] names) => Get(f, names) is JsonValue v && v.TryGetValue(out string? s) ? s : null;

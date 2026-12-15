@@ -1,4 +1,6 @@
 using BoardSync.Storage;
+using Bunit;
+using Microsoft.Extensions.DependencyInjection;
 using TaskManager.AppState;
 using TaskManager.BackgroundJobs;
 using TaskManager.Tests.Fakes;
@@ -66,6 +68,39 @@ public sealed class PromptingSharePointSignInTests : IDisposable
 
         Assert.Equal(storage.SignInSite(repo.Path), asked);
         Assert.Equal("contoso.sharepoint.com", new Uri(asked).Host);
+    }
+
+    // #wi272 1.9 (n1151): the toast stays until the user closes it
+    [Fact(DisplayName = "The Sign in toast never times out, and its x closes it without signing in")]
+    public async Task TheToastStaysUntilClosed()
+    {
+        UiService timed = new() { ToastLifetime = TimeSpan.FromMilliseconds(20) };   // a plain toast goes in 20 ms
+        timed.ToastSticky("Sign in to SharePoint (x) to keep this board in sync.", ToastKind.Warning, "Sign in", () => throw new InvalidOperationException("closing must not sign in"));
+        timed.Toast("plain");
+        Toast sticky = Assert.Single(timed.Toasts, t => t.Sticky);
+
+        for (int i = 0; i < 200 && timed.Toasts.Any(t => t.Text == "plain"); i++) await Task.Delay(25);   // the plain one expired: the clock did run
+        Assert.DoesNotContain(timed.Toasts, t => t.Text == "plain");
+        await Task.Delay(100);   // five lifetimes more
+        Assert.Contains(sticky, timed.Toasts);
+
+        timed.Dismiss(sticky);
+        Assert.Empty(timed.Toasts);
+    }
+
+    [Fact(DisplayName = "The Sign in toast draws its Sign in button and a close x, and the x removes it")]
+    public async Task TheToastDrawsAClose()
+    {
+        await using BunitContext ctx = new();
+        ctx.JSInterop.Mode = JSRuntimeMode.Loose;
+        ctx.Services.AddSingleton(ui);
+        ui.ToastSticky("Sign in to SharePoint (contoso) to keep this board in sync.", ToastKind.Warning, "Sign in", () => { });
+        IRenderedComponent<TaskManager.Components.Shared.Overlays> overlays = ctx.Render<TaskManager.Components.Shared.Overlays>();
+        Assert.Equal("Sign in", overlays.Find(".toast .toast-action").TextContent.Trim());
+
+        await overlays.InvokeAsync(() => overlays.Find(".toast .toast-close").Click());
+        Assert.Empty(ui.Toasts);
+        overlays.WaitForAssertion(() => Assert.Empty(overlays.FindAll(".toast")));
     }
 
     [Fact(DisplayName = "No sign-in is asked for while there is a session, or when the project is not connected to SharePoint")]

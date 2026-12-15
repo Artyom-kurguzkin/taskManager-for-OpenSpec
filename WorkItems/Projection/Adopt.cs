@@ -28,7 +28,7 @@ internal static class Adopt
             bool ok = true;
             switch (key)
             {
-                case "title" or "status" or "priority" or "label":
+                case "title" or "status" or "priority" or "label" or "milestone":
                     ok = Emit(key, target, new JsonObject { [key] = text }, $"{Shown(before)} -> {Shown(text)}");
                     break;
                 case "started" or "due":
@@ -185,6 +185,10 @@ internal static class Adopt
                     HashSet<(string, string)> was = Lanes(p), are = Lanes(f);
                     foreach ((string column, string lane) in was.Except(are)) ok &= Project("lane-removed", $"lane:{column}/{lane}", new JsonObject { ["column"] = column, ["lane"] = lane }, $"{column}: {lane}", o);
                     foreach ((string column, string lane) in are.Except(was)) ok &= Project("lane-added", $"lane:{column}/{lane}", new JsonObject { ["column"] = column, ["lane"] = lane }, $"{column}: {lane}", o);
+                    break;
+                case "sprints":   // the file's sprints, as the same event the settings page writes; none is length "none"
+                    JsonObject sprintsFile = f is JsonObject sf ? (JsonObject)sf.DeepClone() : new JsonObject { ["length"] = "none" };
+                    ok = Project("sprints-set", "proj", sprintsFile, Text(sprintsFile["length"]) ?? "none", o);
                     break;
                 default:   // plansDir, attachmentsDir
                     ok = Project(key == "plansDir" ? "plans-dir-set" : "attachments-dir-set", "proj", new JsonObject { ["from"] = Text(p), ["to"] = Text(f) }, $"{Text(p)} -> {Text(f)}", o);

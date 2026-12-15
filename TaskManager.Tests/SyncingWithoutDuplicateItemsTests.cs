@@ -810,4 +810,97 @@ public sealed class SyncingWithoutDuplicateItemsTests : IDisposable
             Assert.Contains(reads, r => r.File == file);
         Assert.All(reads.Where(r => r.File is "status-events.json" or "board-events.json" or "attachments-dir.txt"), r => Assert.Contains(r.Running, commands));
     }
+
+    private static SprintSetting? SprintsOn(string repo)
+    {
+        using IDisposable scope = OpenSpecStoreApi.InRepo(repo);
+        return WorkItemsApi.GetSprints();
+    }
+
+    [Fact(DisplayName = "Sprints set on one computer reach the other through the board storage like the statuses do, the last write winning")]
+    public async Task SprintsSyncThroughTheStorage()
+    {
+        Caches.Install();
+        using DemoRepo a = new();
+        a.CreateItem("Shared");
+        using App app = await Connected(a);
+        await SyncB();
+
+        OnB(() => Assert.True(WorkItemsApi.SetSprints("2w", new DateOnly(2026, 12, 2)).Success));   // computer B sets them: an event of the project's log
+        await SyncB();
+        await app.Sync.SyncNow(a.Path).WaitAsync(Wait);
+        await app.Workspace.Resolved.WaitAsync(Wait);
+        Assert.Equal(new SprintSetting("2w", new DateOnly(2026, 12, 2)), SprintsOn(a.Path));   // A's replay wrote them into its config.yaml
+        Assert.Contains("2w", File.ReadAllText(Path.Combine(a.Path, "openspec", "config.yaml")));
+        SprintSetting? shown = null;   // the pages' snapshot of the configuration follows the write on its own (a read on the pool)
+        for (int tries = 0; tries < 100 && shown is null; tries++)
+        {
+            using (OpenSpecStoreApi.InRepo(a.Path)) shown = BoardConfigCache.Snapshot().Sprints;
+            if (shown is null) await Task.Delay(50);
+        }
+        Assert.Equal(new SprintSetting("2w", new DateOnly(2026, 12, 2)), shown);
+
+        CommandResult mine = await app.Writer.Do("SetSprints", () => { using IDisposable scope = OpenSpecStoreApi.InRepo(a.Path); return WorkItemsApi.SetSprints("3w", new DateOnly(2026, 12, 7)); }).WaitAsync(Wait);   // A changes them later
+        Assert.True(mine.Success, mine.Message);
+        await app.Sync.SyncNow(a.Path).WaitAsync(Wait);
+        await SyncB();
+        Assert.Contains(File.ReadAllLines(Path.Combine(ComputerB(), "openspec", "changes", "events.log")), l => l.Contains("sprints-set") && l.Contains("3w"));   // B holds A's event
+
+        OnB(() => Assert.True(WorkItemsApi.SetSprints("month", null).Success));   // B changes them again, after A: its word is the last
+        await SyncB();
+        await app.Sync.SyncNow(a.Path).WaitAsync(Wait);
+        await app.Workspace.Resolved.WaitAsync(Wait);
+        Assert.Equal("month", SprintsOn(a.Path)?.Length);
+
+        OnB(() => Assert.True(WorkItemsApi.SetSprints("none", null).Success));   // taking them away travels too
+        await SyncB();
+        await app.Sync.SyncNow(a.Path).WaitAsync(Wait);
+        await app.Workspace.Resolved.WaitAsync(Wait);
+        Assert.Null(SprintsOn(a.Path));
+        Assert.DoesNotContain("sprints", File.ReadAllText(Path.Combine(a.Path, "openspec", "config.yaml")));
+    }
+
+    [Fact(DisplayName = "A sprint setting edited in config.yaml by a pull, with no event, becomes this computer's event and reaches the other computer")]
+    public async Task SprintsEditedInTheFileGoUp()
+    {
+        Caches.Install();
+        using DemoRepo a = new();
+        a.CreateItem("Shared");
+        using App app = await Connected(a);
+        CommandResult wrote = await app.Writer.Do("Pull", () =>   // the section as a pull leaves it: written to config.yaml with no event
+        {
+            using IDisposable scope = OpenSpecStoreApi.InRepo(a.Path);
+            return OpenSpecStoreApi.WriteConfigSection("sprints", new Dictionary<string, string> { ["length"] = "1w", ["start"] = "2026-12-07" }, flowLists: true);
+        }).WaitAsync(Wait);
+        Assert.True(wrote.Success, wrote.Message);
+        await app.Sync.SyncNow(a.Path).WaitAsync(Wait);
+        await SyncB();
+        Assert.Contains(File.ReadAllLines(Path.Combine(ComputerB(), "openspec", "changes", "events.log")), l => l.Contains("sprints-set") && l.Contains("1w") && l.Contains("2026-12-07"));
+    }
+
+    [Fact(DisplayName = "A milestone flag set on one computer reaches the other with the item, and clearing it travels too")]
+    public async Task MilestonesSyncWithTheItem()
+    {
+        Caches.Install();
+        using DemoRepo a = new();
+        int x = a.CreateItem("A day to hit");
+        using App app = await Connected(a);
+        await SyncB();
+
+        OnB(() => { Assert.True(WorkItemsApi.SetMilestone(x, true).Success); Assert.True(WorkItemsApi.SetDue(x, new DateOnly(2026, 12, 16)).Success); });
+        await SyncB();
+        await app.Sync.SyncNow(a.Path).WaitAsync(Wait);
+        await app.Workspace.Resolved.WaitAsync(Wait);
+        WorkItem there = ItemOn(a, x);
+        Assert.True(there.Milestone);
+        Assert.Equal(new DateOnly(2026, 12, 16), there.Due);
+        Assert.Contains("milestone: true", File.ReadAllText(Path.Combine(there.Path, ".openspec.yaml")));
+
+        OnB(() => Assert.True(WorkItemsApi.SetMilestone(x, false).Success));
+        await SyncB();
+        await app.Sync.SyncNow(a.Path).WaitAsync(Wait);
+        await app.Workspace.Resolved.WaitAsync(Wait);
+        Assert.False(ItemOn(a, x).Milestone);
+        Assert.DoesNotContain("milestone", File.ReadAllText(Path.Combine(ItemOn(a, x).Path, ".openspec.yaml")));
+    }
 }

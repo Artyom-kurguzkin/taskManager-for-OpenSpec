@@ -9,7 +9,7 @@
 @* #wi255 n1001: the body of the side menu's "Chats" section for the tracked chat pane: New chat, and the chat's project's stored chats, newest first; a click makes one the pane's
    chat (#wi263 2.2, ChatSession.AdoptAsync: its next message continues it; the chat that was shown stays in the list like any other). Read again when the chat, its project or its prompts change. *@
 <div class="ov-chats-sec" role="group" aria-label="Chats">
-    <button type="button" class="chat-back ov-new" data-hint="Ends this chat (kept in its project's list) and starts a new one" @onclick="NewChat">New chat</button>
+    <button type="button" class="chat-back ov-new" data-hint="Ends this chat (kept in its project's list) and starts a new one" @onclick="NewChat">New chat<MenuKey Text="Start chat" /></button>
     @if (chats.Count == 0) { <p class="ov-empty">No stored chats in this project yet.</p><ul class="ov-chats"></ul> }   @* no group at all: the list stays, empty, as before *@
     @foreach ((string key, string title, IReadOnlyList<ChatSummary> group) in Groups())
     {

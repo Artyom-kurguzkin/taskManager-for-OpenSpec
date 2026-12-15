@@ -1136,7 +1136,7 @@
             bool shown = !leaving && (body is not null || title is not null);
             if (subtaskDraft == id)
             {
-                // never a plain note (#wi215 1.27): with no title the text's first line is the subtask's title; with nothing written the entry goes
+                // never a plain note (#wi215 1.27): with no title the text's first line is the subtask's title; with nothing written the draft goes (unless it holds an attachment: it stays a plain note, #wi283)
                 subtaskDraft = null;
                 if (NotesApi.SubtaskText(n with { Title = title ?? n.Title, Body = body?.Replace("\r\n", "\n") ?? n.Body }) is not string line) { _ = SaveAsSubtask(id, null, null, null); return true; }
                 if (title is null && line != n.Title) (title, shown) = (line, !leaving);
@@ -1150,7 +1150,7 @@
 
     /// <summary>
     /// Add entry's Subtask (#wi215 n995): the note written at the top of the feed is saved and promoted to a subtask in one command on the pool (its title or first line is the
-    /// subtask, which ends in the note's #nN; the note keeps the description). Left with nothing written, the note goes again. The entry shown ahead of the write is the promoted
+    /// subtask, which ends in the note's #nN; the note keeps the description). Left with nothing written (no title, text or attachment), the note goes again; with an attachment it stays as a plain note (#wi283). The entry shown ahead of the write is the promoted
     /// note, a subtask entry (#wi215 n1003: it was drawn as a plain note, the feed's own echo being skipped, so nothing read the promotion back); the feed then reads the subtask's events.
     /// </summary>
     private async Task SaveAsSubtask(int id, string? body, string? title, Action? show)
@@ -1159,8 +1159,8 @@
         Action? shown = show is null ? null : () => { if (written) promoted.Add(id); show(); };
         bool ok = await RunInBackground(() =>
         {
-            if (!written) return NotesApi.Delete(id);   // nothing written
-            (bool made, string message, string num) = NotesApi.SaveAsSubtask(id, body, title);            return (made, message);
+            (bool made, string message, _) = NotesApi.SaveAsSubtask(id, body, title);   // nothing written: the draft goes, or stays a note when it holds an attachment
+            return (made, message);
         }, shown, $"#wi{item.Id} #n{id}");
         if (!ok) return;
         if (shown is not null) Refresh();   // the subtask and its events are more than the entry shows: read again (without a show every page was told already)

@@ -1,0 +1,12 @@
+schema: spec-driven
+skip_specs: true
+created: 2026-12-16
+x-rtm:
+  id: 290
+  title: browser select vs move
+  status: In Progress
+  contributors: [Artyom-kurguzkin]
+  label: enhancement
+  started: 2026-12-16
+  due: 2026-12-16
+  moved: 2026-12-16

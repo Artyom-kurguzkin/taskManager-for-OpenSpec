@@ -6,7 +6,7 @@
 <button type="button" class="nav-h nav-sec-h @(Open ? "is-open" : "")" data-sec="@Sec" aria-expanded="@(Open ? "true" : "false")" aria-controls="@($"sec-{Sec}-body")"
         data-hint="@(Summary is null ? $"{Title} · drag to the other side menu" : $"{Title} · {Summary}")" @onclick="() => Settings.ToggleMenuSection(Sec)"
         draggable="true" @ondragstart="() => Popups.DragSection(Sec)" @ondragend="() => Popups.DragSection(null)">
-    <span class="nav-sec-chev" aria-hidden="true">@Ui.Icon("caret")</span><span class="nav-sec-t">@Title</span>@if (!Open && Summary is not null) { <span class="nav-sec-sum">@(" · " + Summary)</span> }
+    <span class="nav-sec-chev" aria-hidden="true">@Ui.Icon("caret")</span><span class="nav-sec-t">@Title</span><MenuKey Text="@Title" />@if (!Open && Summary is not null) { <span class="nav-sec-sum">@(" · " + Summary)</span> }
 </button>
 
 @code {

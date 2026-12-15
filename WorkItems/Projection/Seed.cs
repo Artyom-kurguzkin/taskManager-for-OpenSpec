@@ -92,6 +92,7 @@ internal static class Seed
         JsonObject f = [];
         if (!known.ContainsKey("features")) f["features"] = file["features"]?.DeepClone();
         if (!known.ContainsKey("lanes")) f["lanes"] = file["lanes"]?.DeepClone();
+        if (!known.ContainsKey("sprints") && file["sprints"] is { } sprints) f["sprints"] = sprints.DeepClone();
         if (hooks.ReadFolder is not null)
             foreach (string k in Replay.Folders) if (p is { } && (k == "plansDir" ? p.PlansDir : p.AttachmentsDir) is null && file[k] is not null) f[k] = file[k]!.DeepClone();
         return f.Count > 0 && Write(folder, "proj", f, "project settings", Hlc.FromLine(EventLog.Newest(folder) ?? DateTime.UnixEpoch, Origin)) ? 1 : 0;   // config.yaml is written by connecting itself: its time says nothing, so a project log with no line yet seeds at the epoch

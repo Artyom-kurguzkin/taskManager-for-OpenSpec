@@ -54,7 +54,7 @@ public sealed record WorklogDay(DateTime Date, string Label, int Count, string? 
 }
 
 /// <summary>A toast; with <paramref name="ActionLabel"/> it carries one button ("Undo") that runs <paramref name="OnAction"/> and closes it.</summary>
-public sealed record Toast(int Id, string Text, ToastKind Kind, string? ActionLabel = null, Action? OnAction = null);
+public sealed record Toast(int Id, string Text, ToastKind Kind, string? ActionLabel = null, Action? OnAction = null, bool Sticky = false);
 
 /// <summary>A confirm or a one-line prompt; <see cref="Result"/> completes with the typed text / "yes", or null when cancelled.</summary>
 public sealed record DialogRequest(string Title, string Text, string Yes, string No, bool IsPrompt, string Placeholder, TaskCompletionSource<string?> Result,
@@ -505,6 +505,17 @@ public sealed class UiService
     /// <summary>A toast with one action (#wi247 C7: "Undo" after a chat reply became a note): its button runs <paramref name="action"/> and closes the toast. It stays twice as long.</summary>
     public void Toast(string text, ToastKind kind, string actionLabel, Action action) => Show(text, kind, actionLabel, action, ToastLifetime == Timeout.InfiniteTimeSpan ? ToastLifetime : ToastLifetime * 2);
 
+    /// <summary>#wi272 1.9: a toast with one action that never times out: it stays until its action is clicked or <see cref="Dismiss"/> (the × button) closes it.</summary>
+    public void ToastSticky(string text, ToastKind kind, string actionLabel, Action action) => Show(text, kind, actionLabel, action, Timeout.InfiniteTimeSpan, sticky: true);
+
+    /// <summary>The × of a sticky toast: it goes, its action does not run.</summary>
+    public void Dismiss(Toast t)
+    {
+        bool had;
+        lock (toasts) had = toasts.Remove(t);
+        if (had) Changed?.Invoke();
+    }
+
     /// <summary>#wi264: a toast that takes the place of the ones before it starting with <paramref name="prefix"/> ("Pane 1: 110%" goes when "Pane 1: 125%" comes), so repeated keys show one.</summary>
     public void ToastReplacing(string prefix, string text)
     {
@@ -521,14 +532,14 @@ public sealed class UiService
         if (had) t.OnAction?.Invoke();
     }
 
-    private void Show(string text, ToastKind kind, string? actionLabel, Action? action, TimeSpan lifetime)
+    private void Show(string text, ToastKind kind, string? actionLabel, Action? action, TimeSpan lifetime, bool sticky = false)
     {
         Toast t;
         lock (toasts)
         {
             if (text != "Saved") toasts.RemoveAll(x => x.Text == "Saved");   // the specific message replaces the plain one
             lastToast = DateTime.UtcNow;
-            toasts.Add(t = new Toast(++nextToast, text, kind, actionLabel, action));
+            toasts.Add(t = new Toast(++nextToast, text, kind, actionLabel, action, sticky));
         }
         Changed?.Invoke();
         if (lifetime == Timeout.InfiniteTimeSpan) return;

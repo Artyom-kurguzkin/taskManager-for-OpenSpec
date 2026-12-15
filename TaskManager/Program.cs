@@ -65,7 +65,7 @@ internal static class Program
         {
             builder.Services.AddSingleton(updates);
             builder.Services.AddSingleton(settings);
-            SharePointSignIn sharePointSignIn = new();   // #wi272: the cross-platform SharePoint sign-in window and its per-host sessions
+            SharePointSignIn sharePointSignIn = new(new SharePointSessionStore(Paths.Home));   // #wi272: the cross-platform SharePoint sign-in window and its per-host sessions, kept across restarts
             builder.Services.AddSingleton(sharePointSignIn);
             StorageProviders.SharePointSession = sharePointSignIn.TryGetHandler;   // the SharePoint provider's Open uses the cached session for the site's host; the Sign in button opens the window
             builder.Services.AddSingleton(new BoardStorageSettings(Paths.Home, StorageProviders.Builtin));   // connected storage, per project (Settings → Board storage)
@@ -100,6 +100,7 @@ internal static class Program
             return true;
         };
         main.Services.GetRequiredService<BoardSyncService>().SignIn = site => main.Services.GetRequiredService<SharePointSignIn>().SignInAsync(site);   // the sync's "Sign in" toast opens the sign-in window
+        main.Services.GetRequiredService<BoardSyncService>().SessionExpired = site => main.Services.GetRequiredService<SharePointSignIn>().Forget(site);   // SharePoint refused the kept session: drop it, so the toast asks to sign in
         updates.RestartRequested += () => main.MainWindow.Invoke(() => main.MainWindow.Close());   // "Restart now": the helper is waiting for this process to end
         log.LogInformation("The window's dispatcher is {Watched}", failures.WatchDispatcher(main.Services.GetService<Microsoft.AspNetCore.Components.Dispatcher>()) ? "watched" : "not watchable (Photino exposes no event)");
 

@@ -16,6 +16,10 @@ namespace TaskManager.AppState;
 /// hosted on a dedicated UI thread of its own so it never touches the Photino main window. Handlers are cached per tenant host, so a second project on the same tenant reuses one sign-in, and a
 /// host's cookies are scoped to that exact host so they can never leak into another tenant's handler.
 /// </para>
+/// <para>
+/// A sign-in is kept on this computer (<see cref="SharePointSessionStore"/>), so a restart reuses it the way a browser does: <see cref="TryGetHandler"/> rebuilds the handler from the kept cookies, and the user
+/// is asked to sign in only when there is none, or when SharePoint refuses it (the sync then calls <see cref="Forget"/>).
+/// </para>
 /// </summary>
 public sealed class SharePointSignIn
 {
@@ -24,19 +28,41 @@ public sealed class SharePointSignIn
     private readonly ConcurrentDictionary<string, HttpMessageHandler> _handlers = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, SemaphoreSlim> _gates = new(StringComparer.OrdinalIgnoreCase);
     private readonly object _avaLock = new();
+    private readonly SharePointSessionStore? _store;
     private Task<Dispatcher>? _ui;   // the Avalonia UI thread's dispatcher, started once and kept for the app's life
 
-    /// <summary>Test/opening seam: how the dialog is run. The real one opens the native web dialog; a test replaces it so no window and no network are needed.</summary>
-    internal Func<Uri, CancellationToken, Task<HttpMessageHandler>> RunDialog { get; init; }
+    /// <summary>Test/opening seam: how the dialog is run, giving the site host's session cookies. The real one opens the native web dialog; a test replaces it so no window and no network are needed.</summary>
+    internal Func<Uri, CancellationToken, Task<IReadOnlyList<SessionCookie>>> RunDialog { get; init; }
 
-    public SharePointSignIn() => RunDialog = RunNativeDialogAsync;
+    /// <summary>Sessions kept in <paramref name="store"/> across restarts; without one (tests) they last for this run only.</summary>
+    public SharePointSignIn(SharePointSessionStore? store = null)
+    {
+        _store = store;
+        RunDialog = RunNativeDialogAsync;
+    }
 
-    /// <summary>The cached session handler for the site's tenant host, or null when there is none yet. Synchronous and window-free: the storage's <c>Open</c> calls this, never the interactive sign-in.</summary>
-    public HttpMessageHandler? TryGetHandler(string? siteUrl) =>
-        Host(siteUrl) is { } host && _handlers.TryGetValue(host, out HttpMessageHandler? h) ? h : null;
+    /// <summary>
+    /// The session handler for the site's tenant host, or null when there is none. The one in memory, else one rebuilt from the session kept on this computer. Synchronous and window-free: the
+    /// storage's <c>Open</c> calls this, never the interactive sign-in.
+    /// </summary>
+    public HttpMessageHandler? TryGetHandler(string? siteUrl)
+    {
+        if (Host(siteUrl) is not { } host) return null;
+        if (_handlers.TryGetValue(host, out HttpMessageHandler? h)) return h;
+        if (_store?.Load(host) is not { } kept) return null;
+        return _handlers.GetOrAdd(host, _ => BuildHandler(kept.Select(c => (c.Name, c.Value, c.Domain)), new Uri($"https://{host}/")));
+    }
 
-    /// <summary>Forgets the cached session for the site's host, so the next sync says "sign in again" and the next sign-in opens the window afresh.</summary>
-    public void Forget(string? siteUrl) { if (Host(siteUrl) is { } host) _handlers.TryRemove(host, out _); }
+    /// <summary>Forgets the session for the site's host, here and on this computer, so the next sync asks to sign in again and the next sign-in opens the window afresh.</summary>
+    public void Forget(string? siteUrl)
+    {
+        if (Host(siteUrl) is not { } host) return;
+        _handlers.TryRemove(host, out _);
+        _store?.Forget(host);
+    }
+
+    /// <summary>True when there is a session for the site's host, in memory or kept on this computer.</summary>
+    public bool HasSession(string? siteUrl) => TryGetHandler(siteUrl) is not null;
 
     /// <summary>
     /// Returns an authenticated handler for the site's tenant host: the cached one when there is a live session (unless <paramref name="forceInteractive"/>), otherwise it opens the sign-in dialog on the
@@ -53,7 +79,9 @@ public sealed class SharePointSignIn
         try
         {
             if (!forceInteractive && _handlers.TryGetValue(host, out cached)) return cached;
-            HttpMessageHandler handler = await RunDialog(site, ct);
+            IReadOnlyList<SessionCookie> cookies = await RunDialog(site, ct);
+            HttpMessageHandler handler = BuildHandler(cookies.Select(c => (c.Name, c.Value, c.Domain)), site);
+            _store?.Save(host, cookies.Where(c => DomainMatches(c.Domain, host)));   // kept for the next run: only this host's cookies
             _handlers[host] = handler;
             return handler;
         }
@@ -135,10 +163,10 @@ public sealed class SharePointSignIn
         }
     }
 
-    private async Task<HttpMessageHandler> RunNativeDialogAsync(Uri site, CancellationToken ct)
+    private async Task<IReadOnlyList<SessionCookie>> RunNativeDialogAsync(Uri site, CancellationToken ct)
     {
         Dispatcher ui = await AvaloniaUi();
-        TaskCompletionSource<HttpMessageHandler> done = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        TaskCompletionSource<IReadOnlyList<SessionCookie>> done = new(TaskCreationOptions.RunContinuationsAsynchronously);
         await ui.InvokeAsync(() =>
         {
             NativeWebDialog dialog = new()
@@ -161,7 +189,7 @@ public sealed class SharePointSignIn
                 if (!mine.Any(c => string.Equals(c.Name, FedAuth, StringComparison.OrdinalIgnoreCase) && !string.IsNullOrEmpty(c.Value))) return;
                 finished = true;
                 poll.Stop();
-                done.TrySetResult(BuildHandler(mine.Select(c => (c.Name, c.Value, c.Domain)), site));
+                done.TrySetResult([.. mine.Select(c => new SessionCookie(c.Name, c.Value, c.Domain, c.Expires == DateTime.MinValue ? null : c.Expires.ToUniversalTime()))]);
                 dialog.Close();
             }
 

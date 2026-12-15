@@ -39,6 +39,9 @@ public sealed record SyncReport(
     /// </summary>
     public IReadOnlyList<string> ArrivedProjected { get; init; } = [];
 
+    /// <summary>True when the sync failed because the storage refused the signed-in session (see <see cref="BoardStorageException.SignInExpired"/>): signing in again is what fixes it.</summary>
+    public bool SignInExpired { get; init; }
+
     /// <summary>Why the sync was <see cref="SyncOutcome.Blocked"/> (<see cref="SyncBlock.None"/> for every other outcome).</summary>
     public SyncBlock Blocked { get; init; } = blocked;
 

@@ -15,6 +15,10 @@ public static class Velocity
         return counts;
     }
 
+    /// <summary>How many of the work items are active (#wi282): not in Backlog and not Completed (archived).</summary>
+    public static int Active(IEnumerable<WorkItems.PublicDTOs.WorkItem> items) =>
+        items.Count(i => !i.Archived && i.Status is not ("Backlog" or "Completed"));
+
     /// <summary>The polyline's points for <paramref name="counts"/> in a <paramref name="width"/> x <paramref name="height"/> box: one point a day, the busiest day at the top.</summary>
     public static string Points(int[] counts, double width = 84, double height = 18)
     {

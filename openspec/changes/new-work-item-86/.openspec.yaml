@@ -4,11 +4,15 @@ created: 2026-12-14
 x-rtm:
   id: 283
   title: note deleted
-  status: Planning
+  status: In Review
   priority: high
   contributors: [Artyom-kurguzkin]
   features: [work-item-details]
   label: bug
   started: 2026-12-14
   due: 2026-12-14
-  moved: 2026-12-14
+  moved: 2026-12-16
+  commits: [12bcfc1]
+  tests: [{suite: EditingTheFeedByDoubleClickTests, test: "Add entry's Subtask left with only a pasted image keeps the note and its image, and nothing is deleted"}, {suite: EditingTheFeedByDoubleClickTests, test: 'A draft left with nothing in it goes without a trace in the feed: no deleted line, no added line'}]
+  agentBy: Claude wi272-283 builder
+  agentAt: 2026-12-15T20:01:55

@@ -221,6 +221,21 @@ public sealed class BoardSyncService : IDisposable
     /// <summary>Opens the interactive SharePoint sign-in for a site address (the host wires it); the "Sign in" toast's button calls it.</summary>
     public Func<string, Task>? SignIn { get; set; }
 
+    /// <summary>Drops the SharePoint session for a site address (the host wires it): called when SharePoint refused the session, so the next pass asks to sign in instead of retrying it.</summary>
+    public Action<string>? SessionExpired { get; set; }
+
+    /// <summary>
+    /// True when a failed sync failed because SharePoint refused the session (#wi272): the session is dropped and the "Sign in" toast is shown in place of a "sync failed" one. The toast is for when
+    /// the board cannot sync, never merely because the app restarted: a session kept from an earlier run is tried first.
+    /// </summary>
+    private bool SessionRefused(string root, SyncReport? report)
+    {
+        if (report is not { Outcome: SyncOutcome.Failed, SignInExpired: true } || settings.SharePointSite(root) is not { } site) return false;
+        SessionExpired?.Invoke(site);
+        ToastSignIn(root, site);
+        return true;
+    }
+
     /// <summary>One "sign in to SharePoint" toast per host while there is no session: its button opens the sign-in window and re-syncs.</summary>
     private void ToastSignIn(string root, string site)
     {
@@ -231,7 +246,7 @@ public sealed class BoardSyncService : IDisposable
             if (signInToasted.TryGetValue(key, out string? shown) && shown == host) return;
             signInToasted[key] = host;
         }
-        ui.Toast($"Sign in to SharePoint ({host}) to keep this board in sync.", ToastKind.Warning, "Sign in", () => _ = SignInThenSync(root, site));
+        ui.ToastSticky($"Sign in to SharePoint ({host}) to keep this board in sync.", ToastKind.Warning, "Sign in", () => _ = SignInThenSync(root, site));
     }
 
     private async Task SignInThenSync(string root, string site)
@@ -574,7 +589,7 @@ public sealed class BoardSyncService : IDisposable
             l.Quiet?.Change(Timeout.Infinite, Timeout.Infinite);
         }
         try { return await RunOnce(l); }
-        catch (Exception e) { SyncReport report = new(SyncOutcome.Failed, settings.Scrub(l.Root, e.Message), [], [], [], [], [], [], []); Handle(l, report, []); return report; }   // a bug in here must never end the app: it shows as a failed sync
+        catch (Exception e) { SyncReport report = new(SyncOutcome.Failed, settings.Scrub(l.Root, e.Message), [], [], [], [], [], [], []) { SignInExpired = e is BoardStorageException { SignInExpired: true } }; Handle(l, report, []); return report; }   // a bug in here must never end the app: it shows as a failed sync
     }
 
     /// <summary>Syncs now (after the one running, if any) and returns what that sync did; null when the project is not connected.</summary>
@@ -1090,7 +1105,7 @@ public sealed class BoardSyncService : IDisposable
             SyncOptions options = new(dir, state, view, settings.DeviceId(), setup.UtcNow, null, null, WholeFilesOnly: true, SettleWindow: setup.SettleWindow, RemovedOnPurpose: removed.Contains);
             report = await Engine(options);
         }
-        catch (BoardStorageException e) { report = new SyncReport(SyncOutcome.Failed, e.Message, [], [], [], [], [], [], []); }
+        catch (BoardStorageException e) { report = new SyncReport(SyncOutcome.Failed, e.Message, [], [], [], [], [], [], []) { SignInExpired = e.SignInExpired }; }
         if (report.Message is { Length: > 0 } message) report = report with { Message = settings.Scrub(root, message) };
         return report;
     }
@@ -1382,10 +1397,12 @@ public sealed class BoardSyncService : IDisposable
                 l.BlockedToasted = null;
             }
         }
+        if (report.Outcome is SyncOutcome.Synced or SyncOutcome.NothingToDo)
+            lock (gate) signInToasted.Remove(SettingsStore.Key(l.Root));   // the session works: a later refusal prompts again, however the sign-in was made
         switch (report.Outcome)
         {
             case SyncOutcome.Failed:
-                if (!l.FailedInRow) ui.Toast($"Sync failed for {project}: {report.Message}", ToastKind.Warning);   // once: not at every sync while offline
+                if (!SessionRefused(l.Root, report) && !l.FailedInRow) ui.Toast($"Sync failed for {project}: {report.Message}", ToastKind.Warning);   // once: not at every sync while offline
                 l.FailedInRow = true;
                 break;
             case SyncOutcome.Blocked:
@@ -1436,7 +1453,7 @@ public sealed class BoardSyncService : IDisposable
         switch (report)
         {
             case { Outcome: SyncOutcome.Failed }:
-                if (!l.AttFailedInRow) ui.Toast($"Attachments sync failed for {project}: {report.Message}", ToastKind.Warning);   // once: not at every sync while offline
+                if (!SessionRefused(l.Root, report) && !l.AttFailedInRow) ui.Toast($"Attachments sync failed for {project}: {report.Message}", ToastKind.Warning);   // once: not at every sync while offline
                 l.AttFailedInRow = true;
                 return;
             case { Outcome: SyncOutcome.Blocked }:

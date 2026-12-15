@@ -61,7 +61,6 @@ public sealed class ChangingShortcutsTests : IDisposable
         Assert.Equal("Alt+\\", Chord("open-palette"));
         Assert.Equal("Alt+Win+\\", Chord("open-window"));
         Assert.Equal("Ctrl+Alt+Left", Chord("swap-pane-left"));
-        Assert.Equal("F", Chord("hints"));
         Assert.Empty(section.QuerySelectorAll(".sc-conflict"));
         Assert.True(section.QuerySelector(".sc-reset")!.HasAttribute("disabled"));   // nothing to reset
         await Task.CompletedTask;

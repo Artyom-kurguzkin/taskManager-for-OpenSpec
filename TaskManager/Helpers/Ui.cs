@@ -10,7 +10,10 @@ namespace TaskManager.Helpers;
 /// <summary>Small shared view helpers: status band colours and the inline line icons from the design system.</summary>
 public static class Ui
 {
-    public static string Band(string status) => status switch
+    /// <summary>The status's band colour: the project's override (Settings, the legend; #wi285) first, else the built-in one.</summary>
+    public static string Band(string status) => BoardConfigCache.ColourOverride("status", status) ?? BuiltInBand(status);
+
+    private static string BuiltInBand(string status) => status switch
     {
         "Planned" => "--sky",
         "Confirmed" => "--lilac",
@@ -18,7 +21,7 @@ public static class Ui
         "Blocked" => "--peach",
         "In Review" => "--mint",
         "Completed" => "--sage",
-        _ => WorkItemsApi.LookAlikeOf(status) is string fixedStatus ? Band(fixedStatus) : "--stone",   // "completed" and "in progress" wear the fixed status's colour
+        _ => WorkItemsApi.LookAlikeOf(status) is string fixedStatus ? BuiltInBand(fixedStatus) : "--stone",   // "completed" and "in progress" wear the fixed status's colour
     };
     /// <summary>What a window's event handlers and reads run inside: a separate window (its <see cref="AppMode.Repo"/>) keeps to its own project whatever tab the main window is on; null for the main window.</summary>
     public static IDisposable? WindowScope(IServiceProvider? services) =>
@@ -157,10 +160,10 @@ public static class Ui
     /// </summary>
     public static string Colour(string field, string key, IReadOnlyDictionary<string, string>? map = null) => field switch
     {
-        "status" => Band(key),
-        "label" => LabelColor(key),
-        "priority" => PriorityColor(key),
-        "feature" or "contributor" => map is not null && map.TryGetValue(key, out string? token) ? token : "--stone",
+        "status" => map is not null && map.TryGetValue(key, out string? band) ? band : Band(key),
+        "label" => map is not null && map.TryGetValue(key, out string? label) ? label : LabelColor(key),
+        "priority" => map is not null && map.TryGetValue(key, out string? priority) ? priority : PriorityColor(key),
+        "feature" or "contributor" => map is not null && map.TryGetValue(key, out string? token) ? token : BoardConfigCache.ColourOverride(field, key) ?? "--stone",
         _ => "--stone",
     };
 
@@ -170,7 +173,7 @@ public static class Ui
     /// <summary>The colour of a start period (earlier, week, next, later; none is neutral).</summary>
     public static string StartedColor(string period) => period switch { "earlier" => "--sage", "week" => "--sun", "next" => "--sky", "later" => "--lilac", _ => "--stone" };
 
-    public static string PriorityColor(string priority) => priority == "high" ? "--peach" : "--stone";
+    public static string PriorityColor(string priority) => BoardConfigCache.ColourOverride("priority", priority) ?? (priority == "high" ? "--peach" : "--stone");
 
     /// <summary>What a priority is called where it is a group or a series: "High priority" or "Lower priority".</summary>
     public static string PriorityLabel(string priority) => priority == "high" ? "High priority" : "Lower priority";
@@ -179,7 +182,13 @@ public static class Ui
     public static readonly IReadOnlyList<(string Value, string Label)> PriorityOptions = [.. WorkItems.WorkItemsApi.Priorities.Select(p => (p, p == "high" ? "high" : "lower"))];   // the values are WorkItems', the one list an agent is held to too
     public static readonly IReadOnlyList<(string Value, string Label)> LabelOptions = [("", "none"), .. WorkItemsApi.Labels.Select(l => (l, l))];
 
-    public static string LabelColor(string label) => label switch
+    public static string LabelColor(string label) => BoardConfigCache.ColourOverride("label", label) ?? BuiltInLabelColor(label);
+
+    /// <summary>A label's colour in a given project (#wi285): its <paramref name="overrides"/> (the project's x-rtm.colours) first, else the built-in one; null overrides read the project in scope.</summary>
+    public static string LabelColor(string label, IReadOnlyDictionary<string, IReadOnlyDictionary<string, string>>? overrides) =>
+        overrides is null ? LabelColor(label) : overrides.GetValueOrDefault("label")?.GetValueOrDefault(label) ?? BuiltInLabelColor(label);
+
+    private static string BuiltInLabelColor(string label) => label switch
     {
         "bug" => "--peach",
         "feature" => "--sky",

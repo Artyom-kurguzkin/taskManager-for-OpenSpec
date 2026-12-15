@@ -27,6 +27,8 @@ internal sealed class ProjectState
     internal Stamped? PlansDir { get; set; }
     internal Stamped? AttachmentsDir { get; set; }
     internal Stamped? TestGlobs { get; set; }
+    /// <summary>The project's sprints (#wi274), last write wins: <c>{length, start}</c> as the latest <c>sprints-set</c> says, or <c>{length: none}</c> where they were taken away.</summary>
+    internal Stamped? Sprints { get; set; }
     /// <summary>The latest storage address proposed (provider, endpoint, bucket, path): never applied without this computer's approval.</summary>
     internal Stamped? StorageProposal { get; set; }
 
@@ -52,6 +54,7 @@ internal sealed class ProjectState
             ["plansDir"] = PlansDir?.Value?.DeepClone(),
             ["attachmentsDir"] = AttachmentsDir?.Value?.DeepClone(),
             ["testGlobs"] = TestGlobs?.Value?.DeepClone(),
+            ["sprints"] = Sprints?.Value?.DeepClone(),
             ["storageProposal"] = StorageProposal?.Value?.DeepClone(),
             ["fields"] = Rules.Describe(Fields),
         };

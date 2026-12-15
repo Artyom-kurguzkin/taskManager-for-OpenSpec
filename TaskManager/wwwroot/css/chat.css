@@ -108,10 +108,10 @@ main:has(> .chat-pane) { overflow: hidden; }
 .strip-thumb { position: absolute; left: 50%; top: 0; height: 0; width: 4px; transform: translateX(-50%); background: color-mix(in srgb, var(--ink-2) 35%, transparent); pointer-events: none; }
 .strip-dot { position: absolute; left: 50%; width: 12px; height: 12px; padding: 0; transform: translateX(-50%); border: 2px solid var(--ink-2); border-radius: 50%; background: var(--card); cursor: pointer; }
 .strip-dot:hover, .strip-dot:focus-visible { background: var(--ink-2); }
-.strip-dot.marked { width: 14px; height: 14px; border-color: var(--alert); background: var(--alert); }
+.strip-dot.marked { width: 14px; height: 14px; border-color: var(--alert-fill); background: var(--alert-fill); }
 /* #wi280 G: the strip in a work item's feed, in place of its scrollbar: fixed at the right edge of the pane that scrolls it (chat.js sets its top, height and right), the pane's own scrollbar hidden; a dot is filled with its entry's kind colour */
 .feed-strip { position: fixed; z-index: 4; top: 0; right: 0; height: 100vh; background: var(--paper); }
-.feed-strip-host { scrollbar-width: none; padding-right: 28px; }
+.feed-strip-host, .pane:has(.feed-strip) { scrollbar-width: none; overflow-x: hidden; padding-right: 28px; }   /* no scrollbar to show a sideways scroll, so there is none: a wide child scrolls inside itself (.desc pre, table) and never moves the feed's text out of the pane */  /* :has as well: Blazor rewrites the pane's class when the active pane changes, dropping the class chat.js adds */
 .feed-strip .strip-dot { border-color: var(--kind, var(--ink-2)); background: var(--kind, var(--card)); }
 .feed-strip .strip-dot:hover, .feed-strip .strip-dot:focus-visible { background: var(--card); }
 .strip-mark { display: block; color: var(--on-alert); font-size: 9px; font-weight: 800; line-height: 10px; text-align: center; }
@@ -239,4 +239,6 @@ body.is-splitting-rows { cursor: row-resize; user-select: none; }
 /* a toast's one action (Undo) */
 .toast-action { margin-left: 12px; padding: 1px 10px; border: 1px solid currentColor; border-radius: 999px; background: none; color: inherit; font: inherit; cursor: pointer; }
 .toast-action:hover, .toast-action:focus-visible { background: var(--hover); color: var(--on-fill); }
+.toast-close { margin-left: 10px; padding: 0 6px; border: 0; border-radius: 4px; background: none; color: inherit; font: inherit; font-size: 1.2em; line-height: 1; cursor: pointer; }
+.toast-close:hover, .toast-close:focus-visible { background: var(--hover); color: var(--on-fill); }
 .bubble-pick { width: 0; height: 0; padding: 0; border: 0; overflow: hidden; }   /* the item picker opened from "Turn into note": only its list shows */

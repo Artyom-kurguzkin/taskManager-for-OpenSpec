@@ -7,14 +7,15 @@
 @inject Workspace Workspace
 @inject UiService Popups
 @inject IServiceProvider Services
-@* A work item's Details (#wi252, #wi265 1.1): its fields with the editors, then a Summary of what hangs on it (notes, bugs, a sparkline of its feed per day, dependencies). One
+@* #wi284 1.11: each field with a control ends its label with its key (MenuKey): the key opens its dropdown or picker (app.js presses the first button of the row); the read-only lines (in <status> since, updated, last commit, the Summary) have none.
+   A work item's Details (#wi252, #wi265 1.1): its fields with the editors, then a Summary of what hangs on it (notes, bugs, a sparkline of its feed per day, dependencies). One
    component for the item page's Details section and for the examine panel beside the board, so the fields are edited from either; every edit is one write in the item's board writer.
    Both show every field, even one the view beside the panel already shows by its columns, rows, colour or a filter (#wi277). *@
 <div class="head kvs item-details">
-    <div class="kv" data-line="feature"><label>feature</label>
+    <div class="kv" data-line="feature"><label>feature<MenuKey Text="feature" /></label>
         <Dropdown @key="featureKey" Label="feature" Class="mini" Placeholder="no feature" Options="featureChoices" Value="@(shown.Features.FirstOrDefault()?.Path ?? "")" ValueChanged="SetFeature" />
     </div>
-    <div class="kv contributors" data-line="who"><label>contributors</label>
+    <div class="kv contributors" data-line="who"><label>contributors<MenuKey Text="people" /></label>   @* its key is worked out from "people", not "contributors": that text starts with the Filters' "contributor", which would leave it a twelve-letter key *@
         @* saved persons only: the item's agent is not a contributor (#wi217) *@
         @foreach (string p in shown.Contributors)
         {
@@ -24,11 +25,13 @@
         <PickerMenu TItem="string" Label="Add a contributor" ButtonClass="box dd mini" Boxed Placeholder="Type a name…" Items="PeopleChoices" Text="p => [p]"
                     OnPick="p => SetContributors([.. shown.Contributors.Append(p)])" OnTyped="p => SetContributors([.. shown.Contributors.Append(p)])"><ItemTemplate Context="p">@p</ItemTemplate></PickerMenu>
     </div>
-    <div class="kv status-field" data-line="status"><label>status</label><Pill Kind="status" Value="@shown.Status" ReadOnly="shown.Archived" ValueChanged="SetStatus" /></div>
-    <div class="kv" data-line="priority"><label>priority</label><Pill Kind="priority" Value="@shown.Priority" ValueChanged="SetPriority" /></div>
-    <div class="kv" data-line="label"><label>label</label><Pill Kind="label" Value="@(shown.Label ?? "")" ValueChanged="SetLabel" /></div>
+    <div class="kv status-field" data-line="status"><label>@("status")@if (!shown.Archived) { <MenuKey Text="status" /> }</label><Pill Kind="status" Value="@shown.Status" ReadOnly="shown.Archived" ValueChanged="SetStatus" /></div>
+    <div class="kv" data-line="priority"><label>priority<MenuKey Text="priority" /></label><Pill Kind="priority" Value="@shown.Priority" ValueChanged="SetPriority" /></div>
+    <div class="kv" data-line="label"><label>label<MenuKey Text="label" /></label><Pill Kind="label" Value="@(shown.Label ?? "")" ValueChanged="SetLabel" /></div>
+    @* #wi274: a milestone marks its due day (a diamond on the calendar and before its title on the board and the list) *@
+    <div class="kv" data-line="milestone"><label>milestone<MenuKey Text="milestone" /></label><input type="checkbox" class="milestone-toggle" aria-label="Milestone" checked="@shown.Milestone" @onchange="e => SetMilestone((bool)e.Value!)" /></div>
     @* start and due as one range *@
-    <div class="kv" data-line="dates"><label>dates</label><DateRange Start="shown.Started" End="shown.Due" Changed="SetDates" /></div>
+    <div class="kv" data-line="dates"><label>dates<MenuKey Text="dates" /></label><DateRange Start="shown.Started" End="shown.Due" Changed="SetDates" /></div>
     <div class="kv moved-field" data-line="since"><label>in @shown.Status since</label><span class="chip">@Ui.Day(shown.Moved ?? DateOnly.FromDateTime(shown.Created))</span></div>
     <div class="kv" data-line="updated"><label>updated</label><span class="chip">@Ui.Day(DateOnly.FromDateTime(shown.Modified))</span></div>
     @* the newest commit that touched the item's folder, or "uncommitted" while its files are changed or new *@
@@ -150,6 +153,7 @@
     private Task SetContributors(List<string> now) => Write(() => WorkItemsApi.SetContributors(shown.Id, now), i => i with { Contributors = now });
     private Task SetPriority(string priority) => Write(() => WorkItemsApi.SetPriority(shown.Id, priority), i => i with { Priority = priority });
     private Task SetLabel(string label) => Write(() => WorkItemsApi.SetLabel(shown.Id, label), i => i with { Label = label.Length == 0 ? null : label });
+    private Task SetMilestone(bool on) => Write(() => WorkItemsApi.SetMilestone(shown.Id, on), i => i with { Milestone = on });
     private Task SetDates((DateOnly? Start, DateOnly? End) r) => Write(() => WorkItemsApi.SetDates(shown.Id, r.Start, r.End), i => i with { Started = r.Start, Due = r.End });
 
     private async Task SetStatus(string status)

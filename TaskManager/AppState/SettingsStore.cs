@@ -12,7 +12,7 @@ public sealed record AppSettings(
     Dictionary<string, BoardOptions>? Boards = null,
     string? Editor = null,      // command used by "Edit in …"; null = ask next time
     List<string>? OpenRepos = null,    // repos open as tabs, in display order
-    bool Hints = false,                // F shows keyboard hints on every clickable element (off until switched on)
+    bool MenuLabels = true,            // #wi284: every menu entry ends with its key, [ay]; typing it picks the entry when the cursor is not in a field (on for a new user)
     List<string>? HiddenProjects = null,      // tabs taken off the board and list (by Key); the side menu brings them back
     List<string>? HiddenItems = null,         // work items taken off the board and list by the user (Key of the repository + "#" + the item's number): a view choice, never written into the repository
     List<string>? CollapsedProjects = null,   // tabs folded to their heading on the board (by Key)
@@ -270,7 +270,7 @@ public sealed class SettingsStore
             {
                 object? was = p.GetValue(before), now = p.GetValue(after);
                 if (JsonSerializer.Serialize(was) == JsonSerializer.Serialize(now)) continue;
-                TaskManager.Helpers.UiLog.Action("Settings", "Update", p.Name is "Theme" or "Hints" ? $"{p.Name}={now}" : p.Name);
+                TaskManager.Helpers.UiLog.Action("Settings", "Update", p.Name is "Theme" or "MenuLabels" ? $"{p.Name}={now}" : p.Name);
             }
         Changed?.Invoke();
     }

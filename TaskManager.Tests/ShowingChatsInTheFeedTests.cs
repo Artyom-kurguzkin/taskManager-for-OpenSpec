@@ -305,6 +305,22 @@ public sealed class ShowingChatsInTheFeedTests : IDisposable
         Assert.All(WorklogFilters.Kinds, kind => Assert.True(colour.ContainsKey(kind.ToLowerInvariant()), kind));   // every pill has its colour
     }
 
+    [Fact(DisplayName = "The feed's pane never scrolls sideways, and a code block wider than it scrolls inside itself, so the feed's text is never cut at the pane's left edge")]
+    public void TheFeedPaneDoesNotScrollSideways()
+    {
+        string? dir = AppContext.BaseDirectory;
+        while (dir is not null && !File.Exists(Path.Combine(dir, "TaskManager", "wwwroot", "css", "app.css"))) dir = Path.GetDirectoryName(dir);
+        Assert.NotNull(dir);
+        string css = Path.Combine(dir!, "TaskManager", "wwwroot", "css");
+        string chat = File.ReadAllText(Path.Combine(css, "chat.css")), app = File.ReadAllText(Path.Combine(css, "app.css"));
+        // the feed's pane hides its scrollbar (the strip is its thumb), so a sideways scroll would be invisible: it has none
+        Assert.Matches(@"(?m:^)\.feed-strip-host, \.pane:has\(\.feed-strip\)\s*\{[^}]*overflow-x:\s*hidden", chat);
+        // a short fenced block in a reply is a plain <pre>: it scrolls on its own, as a table does, instead of widening the pane
+        Assert.Matches(@"\.desc pre\s*\{[^}]*max-width:\s*100%;[^}]*overflow-x:\s*auto", app);
+        // the panes' row is clipped, not scrollable: focusing a pane beside the others (the chat settings) cannot slide the earlier ones out of sight
+        Assert.Matches(@"(?m:^)main\.panes\s*\{[^}]*overflow:\s*clip", app);
+    }
+
     [Fact(DisplayName = "The chat pills follow the pill rules: a click with every kind on shows only that kind, and the last one off brings all back")]
     public void TheNewPillsFollowThePillRules()
     {

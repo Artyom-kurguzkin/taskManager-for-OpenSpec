@@ -69,7 +69,7 @@ public sealed class ShowingItemFieldsInTheSideMenuTests : IDisposable
 
         nav.WaitForAssertion(() => Assert.True(Unfolded(nav)), Wait);
         foreach (string field in new[] { "feature", "contributors", "status", "priority", "label", "dates" })
-            Assert.Contains(nav.FindAll(".nav-item-meta .kv > label"), l => l.TextContent.Trim() == field);
+            Assert.Contains(nav.FindAll(".nav-item-meta .kv > label"), l => System.Text.RegularExpressions.Regex.Replace(l.TextContent, @"\[[a-z]+\]$", "").Trim() == field);
         Assert.Empty(page.FindAll(".head.kvs"));
         Assert.Equal($"#wi{item}", page.Find(".head h2.num").TextContent.Trim());   // the number and the title stay in the header
     }

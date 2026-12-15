@@ -42,7 +42,7 @@
         {
             <button type="button" class="ex-link ex-sub-folded" aria-expanded="@(showDone ? "true" : "false")" @onclick="() => showDone = !showDone">@(showDone ? "hide done" : $"{v.Item.Subtasks.Count(s => s.Done)} done")</button>
         }
-        <button type="button" class="ex-link ex-all-subtasks" data-hint="The board shows every work item's subtasks as cards" @onclick="ShowAllSubtasks">All subtasks on the board</button>
+        <button type="button" class="ex-link ex-all-subtasks" data-hint="The board shows every work item's subtasks as cards" @onclick="ShowAllSubtasks">All subtasks on the board<MenuKey Text="All subtasks on the board" /></button>
     </div>
 }
 

@@ -86,14 +86,16 @@ window.rtmChat = (() => {
 
   /** The feed strip at the pane's right edge, over its full visible height; each dot at its entry's place in the pane's content; the thumb at the pane's scroll position. */
   function feedPlace(strip, host) {
+    // #wi264: the strip is fixed inside a pane that may be zoomed: its top, right and the entries' offsets are in the pane's own px, the rects in window px
+    const z = strip.currentCSSZoom || 1;
     const r = host.getBoundingClientRect(), total = Math.max(1, host.scrollHeight), view = host.clientHeight;
-    strip.style.top = `${r.top + host.clientTop}px`;
+    strip.style.top = `${r.top / z + host.clientTop}px`;
     strip.style.height = `${view}px`;
-    strip.style.right = `${document.documentElement.clientWidth - r.right + host.clientLeft}px`;
+    strip.style.right = `${(document.documentElement.clientWidth - r.right) / z + host.clientLeft}px`;
     strip.querySelectorAll(".strip-dot[data-entry]").forEach((dot) => {
       const entry = host.querySelector(`article[data-entry="${CSS.escape(dot.dataset.entry)}"]`);
       if (!entry) return;
-      const p = Math.min(100, (100 * (entry.getBoundingClientRect().top - r.top - host.clientTop + host.scrollTop)) / total);
+      const p = Math.min(100, (100 * ((entry.getBoundingClientRect().top - r.top) / z - host.clientTop + host.scrollTop)) / total);
       dot.style.top = `min(${p.toFixed(1)}%, calc(100% - 14px))`;
     });
     const thumb = strip.querySelector(".strip-thumb");
@@ -116,7 +118,7 @@ window.rtmChat = (() => {
       const run = () => {
         f.queued = false;
         if (strip.isConnected) feedPlace(strip, host);
-        else { f.mo.disconnect(); f.ro.disconnect(); host.removeEventListener("scroll", f.update); window.removeEventListener("resize", f.update); host.classList.remove("feed-strip-host"); }
+        else { f.mo.disconnect(); f.po?.disconnect(); f.ro.disconnect(); host.removeEventListener("scroll", f.update); window.removeEventListener("resize", f.update); host.classList.remove("feed-strip-host"); }
       };
       f.update = () => { if (!f.queued) { f.queued = true; requestAnimationFrame(run); } };
       host.addEventListener("scroll", f.update, { passive: true });
@@ -125,6 +127,11 @@ window.rtmChat = (() => {
       f.mo.observe(host, { childList: true, subtree: true });
       f.ro = new ResizeObserver(f.update);
       f.ro.observe(host);
+      // #wi289 1.1: the strip is fixed, so it must follow a pane that moves without changing size (swapped with a neighbour of the same width: no resize, no change inside the pane): the panes' row re-ordering or changing its columns
+      if (host.parentElement) {
+        f.po = new MutationObserver(f.update);
+        f.po.observe(host.parentElement, { childList: true, attributes: true, attributeFilter: ["style", "class"] });
+      }
     }
     feedPlace(strip, host);
   }

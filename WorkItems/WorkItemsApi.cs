@@ -146,6 +146,21 @@ public static partial class WorkItemsApi
     /// <summary>Sub-categories per board column, from openspec/config.yaml x-rtm.lanes.</summary>
     public static IReadOnlyDictionary<string, IReadOnlyList<string>> GetLanes() => Queries.GetLanes();
 
+    // ── Colour overrides of the open project ──
+    /// <summary>The open project's colour overrides, <c>x-rtm.colours</c> in its openspec/config.yaml: field to value to palette token.</summary>
+    public static IReadOnlyDictionary<string, IReadOnlyDictionary<string, string>> GetColours() => Queries.GetColours();
+    /// <summary>Gives a value of a colour field a palette token (a CSS variable name such as --rose); a null or empty <paramref name="token"/> removes the override.</summary>
+    public static (bool Success, string Message) SetColour(string field, string value, string? token) => Commands.SetColour(field, value, token);
+
+    /// <summary>Marks the item as a milestone, or takes the mark off (#wi274).</summary>
+    public static (bool Success, string Message) SetMilestone(int id, bool milestone) => Commands.SetMilestone(id, milestone);
+
+    // ── Sprints of the open project ──
+    /// <summary>The open project's sprints, <c>x-rtm.sprints</c> in its openspec/config.yaml; null when it has none.</summary>
+    public static PublicDTOs.SprintSetting? GetSprints() => Queries.GetSprints();
+    /// <summary>Sets the open project's sprints (length 1w, 2w, 3w or month, from the start day); a null, empty or "none" length takes them away.</summary>
+    public static (bool Success, string Message) SetSprints(string? length, DateOnly? start) => Commands.SetSprints(length, start);
+
     // ── Statuses of the open project ──
     /// <summary>The open project's statuses in board order: <c>x-rtm.statuses</c> in its openspec/config.yaml, else <see cref="Statuses"/>; the fixed three are always in it.</summary>
     public static IReadOnlyList<string> GetStatuses() => Queries.GetStatuses();

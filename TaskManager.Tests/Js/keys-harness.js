@@ -106,20 +106,33 @@ globalThis.innerHeight = 800; globalThis.innerWidth = 1200;
 
 new Function(fs.readFileSync(appPath, "utf8"))();
 
-// #wi253b: the hint overlay's Shift-pick. F shows the hints, Shift+A picks the one element on the page (label a); prints the clicks it got: { clicks: ["click+ctrl"] }.
-if (scenario.startsWith("hint-")) {
-  const target = {
-    "hint-card": h("article", { class: "card", "data-sk": "", "data-id": "7" }),            // a board card (WorkItemCard)
-    "hint-row": h("button", { type: "button", class: "row-title" }),                        // a list row's title (the row is its tr[data-id])
-    "hint-entry": h("button", { type: "button", class: "wk-e" }),                           // a worklog entry (its menu opens on Shift-click)
-  }[scenario];
-  target.rect = { left: 0, top: 0, right: 100, bottom: 20, width: 100, height: 20 };
-  body.append(h("main", {}, h("div", { class: "lane" }, scenario === "hint-row" ? h("tr", { "data-id": "7" }, target) : target)));
-  rtm.setHints(true);
-  const press = (key, shiftKey) => { const e = { type: "keydown", key, code: "Key" + key.toUpperCase(), target: body, isTrusted: true, shiftKey, ctrlKey: false, altKey: false, metaKey: false, preventDefault() { }, stopPropagation() { }, stopImmediatePropagation() { } }; for (const l of [...winListeners, ...docListeners]) if (l.type === "keydown" && l.capture) l.f(e); };
-  press("f", false); press("A", true);
-  process.stdout.write(JSON.stringify({ clicks: target.got }));
-  process.exit(0);
+// #wi284: the side menu's letter labels. A nav.side with three entries (New work item n, Settings se, sort by so, the last inside a .field: its label is a span, the button is the field's), and a
+// second pane (not active) with one more (zz). Presses the letters of the scenario; prints { calls: [the calls to .NET], clicks: { n, se, so, zz: the clicks each got } }.
+if (scenario.startsWith("menukey-")) {
+  const calls = [];
+  rtm.watchPanes({ invokeMethodAsync: (m, ...a) => { calls.push([m, ...a]); return Promise.resolve(); } });
+  const label = (key) => { const l = h("span", { class: "menu-key", "data-menu-key": key }); l.getClientRects = () => [1]; return l; };
+  const entry = (key) => { const b = h("button", { type: "button" }, label(key)); b.click = () => b.got.push("click"); return b; };
+  const n = entry("n"), se = entry("se"), zz = entry("zz");
+  const so = h("button", { type: "button" }); so.click = () => so.got.push("click");
+  const field = h("div", { class: "field" }, h("label", {}, label("so")), so);
+  const box = h("input", { type: "text" });
+  const pane1 = h("section", { class: "pane active", "data-pane": "1" }, box), pane2 = h("section", { class: "pane", "data-pane": "2" }, zz);
+  // #wi284 1.11: a Details row (.kv: the label holds the key, the row's first button is the dropdown), and the chat filter's search box
+  const kvButton = h("button", { type: "button" }); kvButton.click = () => kvButton.got.push("click");
+  const kvRow = h("div", { class: "kv" }, h("label", {}, label("fe")), h("span", { class: "chip" }), kvButton);
+  const searchBox = h("input", { type: "search" }); searchBox.click = () => searchBox.got.push("click");
+  const searchRow = h("div", { class: "ov-search-row" }, searchBox, label("sx"));
+  body.append(h("nav", { class: "side" }, n, se, field, kvRow, searchRow)); body.append(h("main", { class: "panes" }, pane1, pane2));
+  const press = (key, target) => { const e = { type: "keydown", key, code: "Key" + key.toUpperCase(), target: target ?? body, isTrusted: true, ctrlKey: false, altKey: false, shiftKey: false, metaKey: false, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; }, stopPropagation() { }, stopImmediatePropagation() { } }; for (const l of [...winListeners, ...docListeners]) if (l.type === "keydown" && l.capture) l.f(e); };
+  if (scenario === "menukey-pick") { press("n"); press("s"); press("e"); press("s"); press("o"); }       // n; se; so (the field's button)
+  if (scenario === "menukey-field") { press("n", box); press("s", box); press("e", box); }               // the cursor is in a text box: typed letters are the box's
+  if (scenario === "menukey-off") { rtm.setMenuLabels(false); press("n"); rtm.setMenuLabels(true); press("n"); }
+  if (scenario === "menukey-popup") { body.append(h("div", { class: "menu-backdrop" })); press("n"); }    // a popup list is open: its own keys
+  if (scenario === "menukey-pane") { press("z"); press("z"); }
+  if (scenario === "menukey-row") { press("f"); press("e"); press("s"); press("x"); }   // fe: the row's button; sx: the search box takes the cursor, no click
+  setTimeout(() => { process.stdout.write(JSON.stringify({ calls, clicks: { n: n.got, se: se.got, so: so.got, zz: zz.got, fe: kvButton.got, sx: searchBox.got }, focused: document.activeElement === searchBox })); process.exit(0); }, 100);
+  return;
 }
 
 // #wi259: the calendar (rtm.rmWatch): a bar dragged by a grip or its middle, Esc, plain and modified clicks, and a sideways scroll. 26px a day; the bar starts on day 10, five days long.
@@ -133,9 +146,14 @@ if (scenario.startsWith("rm-")) {
   bar.style.props["--x"] = "10"; bar.style.props["--d"] = "5";
   const clicks = [];
   bar.addEventListener("click", (e) => clicks.push("click" + (e.ctrlKey ? "+ctrl" : "") + (e.shiftKey ? "+shift" : "")));   // Blazor's @onclick on the bar
+  // #wi274: a milestone's diamond (no grips) on day 12; rm-drag-ms drags it
+  const msTitle = h("span", { class: "rm-bt" });
+  const ms = h("button", { type: "button", class: "rm-ms", "data-id": "8", "data-root": "R", "data-x": "12", "data-d": "1" }, msTitle);
+  ms.style.props["--x"] = "12";
+  ms.addEventListener("click", () => clicks.push("ms-click"));
   const left = h("div", { class: "rm-left" }); left.offsetWidth = 300;
   const split = h("div", { class: "rm-split", "data-rm-split": "", tabindex: "0" }); left.append(split);   // #wi256: the items column's splitter, on its right edge
-  const grid = h("div", { class: "rm-grid", "data-pd": "26" }, left, h("div", { class: "rm-right" }, h("div", { class: "rm-trow" }, bar)));
+  const grid = h("div", { class: "rm-grid", "data-pd": "26" }, left, h("div", { class: "rm-right" }, h("div", { class: "rm-trow" }, bar), h("div", { class: "rm-trow" }, ms)));
   const scroller = h("div", { class: "rm-scroll" }, grid);
   Object.assign(scroller, { scrollLeft: 0, scrollWidth: 5000, clientWidth: 1000 });
   body.append(h("main", {}, h("div", { class: "rm" }, scroller)));
@@ -152,7 +170,8 @@ if (scenario.startsWith("rm-")) {
     for (const s of steps) { if (stopped) break; s(); }
     return ev;
   };
-  const at = () => ({ x: bar.style.props["--x"], d: bar.style.props["--d"] });
+  const subject = scenario === "rm-drag-ms" ? ms : bar;
+  const at = () => ({ x: subject.style.props["--x"], d: subject.style.props["--d"] });
   let during = null;
   const drag = (target, moves, esc) => {
     fire("pointerdown", target, { clientX: 100 });
@@ -164,6 +183,7 @@ if (scenario.startsWith("rm-")) {
   };
   if (scenario === "rm-drag-end") drag(bar.children[2], [130, 152]);
   if (scenario === "rm-drag-move") drag(title, [150, 204]);
+  if (scenario === "rm-drag-ms") drag(msTitle, [130, 152]);   // #wi274: the diamond moved 52px, two days on
   if (scenario === "rm-drag-esc") drag(bar.children[0], [80, 48], true);
   if (scenario === "rm-click") for (const m of [{}, { ctrlKey: true }, { shiftKey: true }]) {
     fire("pointerdown", title, { clientX: 100, ...m }); fire("pointermove", title, { clientX: 101, ...m }); fire("pointerup", title, { clientX: 101, ...m }); fire("click", title, { clientX: 101, ...m });

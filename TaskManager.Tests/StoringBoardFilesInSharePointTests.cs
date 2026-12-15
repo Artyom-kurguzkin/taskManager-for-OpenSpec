@@ -517,6 +517,7 @@ public sealed class StoringBoardFilesInSharePointTests
             Assert.Contains("403", error.Message);
             Assert.Contains("Sign in", error.Message);
             Assert.Contains(FakeSharePoint.Site, error.Message);
+            Assert.True(error.SignInExpired);   // the sync drops the session and asks to sign in again
         }
     }
 
@@ -528,6 +529,7 @@ public sealed class StoringBoardFilesInSharePointTests
         BoardStorageException e = await Assert.ThrowsAsync<BoardStorageException>(() => store.Storage.Get("objects/ab/one"));
 
         Assert.Contains("sign", e.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.True(e.SignInExpired);
         Assert.Single(store.Fake.Log);
     }
 
@@ -540,6 +542,7 @@ public sealed class StoringBoardFilesInSharePointTests
 
         Assert.Contains(FakeSharePoint.Site, e.Message);
         Assert.Contains("network", e.Message);
+        Assert.False(e.SignInExpired);   // offline is not a sign-in problem: no prompt to sign in
     }
 
     [Fact(DisplayName = "Test connection writes, reads back and removes a probe, and says what failed when SharePoint refuses")]

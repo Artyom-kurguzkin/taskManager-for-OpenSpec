@@ -1,13 +1,16 @@
 schema: spec-driven
-skip_specs: true
 created: 2026-12-14
 x-rtm:
   id: 284
   title: not all menus have letter shortcuts
-  status: Planning
+  status: In Review
   contributors: [Artyom-kurguzkin]
   features: [general-ux]
   label: enhancement
   started: 2026-12-14
-  due: 2026-12-14
-  moved: 2026-12-14
+  due: 2026-12-27
+  moved: 2026-12-16
+  commits: [a6ae821, 4e83df6]
+  tests: [{suite: LabellingMenuEntriesWithTheirKeysTests, test: 'Every entry of the expanded side menu ends with its key in brackets, letters only: + New work item [ne], sort by [so], Settings [se]'}, {suite: LabellingMenuEntriesWithTheirKeysTests, test: "Typing a key presses its entry when the cursor is not in a field: n is New work item, se is Settings, so is the sort by field's button"}, {suite: LabellingMenuEntriesWithTheirKeysTests, test: Typing in a text box does not press any entry}, {suite: LabellingMenuEntriesWithTheirKeysTests, test: 'With Menu letter labels off the keys press nothing, and they work again when it is switched on'}, {suite: LabellingMenuEntriesWithTheirKeysTests, test: A labelled entry inside a pane that is not the active one makes that pane active before it acts}, {suite: LabellingMenuEntriesWithTheirKeysTests, test: "Folding a menu section or opening another one never changes another entry's key: the keys are worked out over every entry of the menu"}, {suite: LabellingMenuEntriesWithTheirKeysTests, test: "Every labelled entry the side menu draws has its text in the book's list, so its key is worked out with all of the others"}, {suite: LabellingMenuEntriesWithTheirKeysTests, test: "The side menu's keys avoid digits: none of its entries' keys holds one, and a digit comes in only where a number alone tells entries apart"}, {suite: PickingMenuEntriesByTheirLettersTests, test: 'A model list like Opus 5, Opus 5.5, Sonnet 5, Sonnet 5.5, Fable 5 gives every entry a key, and every key picks its own entry'}, {suite: PickingMenuEntriesByTheirLettersTests, test: 'Keys avoid digits: letters when they tell the entries apart, a digit only when nothing else does'}, {suite: GivingEveryMenuControlAKeyTests, test: "Every field of the work item's Details with a control ends its label with its key (feature [fe], contributors, status, priority, label, dates), and the read-only lines have none"}, {suite: GivingEveryMenuControlAKeyTests, test: 'A Details key sits on the label of a row whose first control is the dropdown, picker or date button it opens'}, {suite: GivingEveryMenuControlAKeyTests, test: "The worklog's kind pills, who and the outline entries Description and Days end with their keys, from the fixed texts of the book"}, {suite: GivingEveryMenuControlAKeyTests, test: "Every key the side menu can draw has its text in the book's list for its page, and each list gives every entry its own letters-only key"}, {suite: GivingEveryMenuControlAKeyTests, test: "The side menu reads its keys from the list of the page it tracks: the board's, a work item's, an examined item's, a chat's or the settings pages'"}, {suite: GivingEveryMenuControlAKeyTests, test: "The settings pages' outline entries end with their keys, for the General tab's groups and the chat settings' sections"}, {suite: GivingEveryMenuControlAKeyTests, test: 'The chat menus end with keys: each event type, the search box and New chat'}, {suite: GivingEveryMenuControlAKeyTests, test: Typing a Details key presses the row's dropdown and the search key puts the cursor in the box}, {suite: GivingEveryMenuControlAKeyTests, test: 'A key takes the text colour of the control it sits on, so on a red pill it is as black as the text'}, {suite: GivingEveryMenuControlAKeyTests, test: 'Red fills only ever carry black text: the text on --alert-fill is the dark on-fill colour in every theme, and nothing red is filled with white text'}]
+  agentBy: Claude wi284 builder2
+  agentAt: 2026-12-16T02:45:34

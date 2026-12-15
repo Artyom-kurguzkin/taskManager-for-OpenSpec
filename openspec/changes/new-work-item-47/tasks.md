@@ -43,6 +43,7 @@
 - [x] 1.39 modify the new item menu. it should have context shortcuts with labels like in the attached screenshot. these shortcuts only valid when the menu is open #n1101
 - [x] 1.40 Give the day menu (Shift-click on a date) the Add entry letters (n d b q p s l t c); the entry menus stay without letters: their choices all start 'Make it a', first letters would clash <!-- agent: Claude dec8 -->
 - [x] 1.41 Similarly to how you added letter promts to the new item in the feed menu (new item), add similar promots to ALL popup menus. If menu is not a reusable element by now, it should be. #n1115
-- [ ] 1.42 move the icons to the left upper corner #n1139
-- [ ] 1.43 feed width is broken #n1150
-- [ ] 1.44 add some more space btw filter items, who, and add entry #n1152
+- [x] 1.42 move the icons to the left upper corner #n1139
+- [x] 1.43 feed width is broken #n1150
+- [x] 1.44 add some more space btw filter items, who, and add entry #n1152
+- [x] 1.45 for wider layout, lines/rows should continue to cover entire width #n1162

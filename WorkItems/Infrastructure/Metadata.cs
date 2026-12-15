@@ -28,6 +28,8 @@ internal sealed class Rtm
     public string? Plan { get; set; }
     /// <summary>"Deleted" in the app: hidden from the board, folder kept. Null (omitted) when visible.</summary>
     public bool? Hidden { get; set; }
+    /// <summary>A milestone (#wi274): an item that marks its due day, drawn as a diamond on the calendar. Null (omitted) when it is an ordinary item.</summary>
+    public bool? Milestone { get; set; }
     public List<string>? Commits { get; set; }
     public List<RtmTest>? Tests { get; set; }
     /// <summary>Documents linked to this item: repo-relative paths with forward slashes.</summary>

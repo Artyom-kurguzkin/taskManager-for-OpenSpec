@@ -14,6 +14,7 @@
        or while a section is being dragged, so there is somewhere to drop it. It shows its sections whether the left menu is expanded or the icon rail. *@
     if (RightVisible)
     {
+        <CascadingValue Value="book" IsFixed="true">
         <nav class="side expanded side-right @(dragging ? "is-drop" : "")" aria-label="Right menu" @onclick="LetGo" @ondragover:preventDefault="true" @ondragover="() => { }" @ondrop="() => Drop(true)">
             @if (RightDays && Popups.WorklogOpen is { } rlog)
             {
@@ -27,6 +28,7 @@
             }
             @if (!RightShown) { <div class="nav-drop-hint muted">Drop a section here</div> }
         </nav>
+        </CascadingValue>
     }
     return;
 }
@@ -39,6 +41,7 @@
         </div>
     }
 }
+<CascadingValue Value="book" IsFixed="true">
 <nav class="side @(expanded ? "expanded" : "") @(dragging ? "is-drop" : "")" @onclick="LetGo" @ondragover:preventDefault="true" @ondragover="() => { }" @ondrop="() => Drop(false)">
     @* The collapse icon is the rail's first row; expanded, it shares the first visible row instead (the projects row, or the Worklog header). *@
     @if (!ToggleInRow) { @Toggle(false) }
@@ -55,7 +58,7 @@
         <Menu Label="Switch repository">
             <Activator>
                 <button class="nav-btn tabs-btn" aria-label="Open repositories" data-hint="Switch repository" aria-haspopup="menu">
-                    @Ui.Icon("swap")<span class="nav-l">@Workspace.OpenRepos.Count open</span>
+                    @Ui.Icon("swap")<span class="nav-l">@Workspace.OpenRepos.Count open<MenuKey Text="Switch repository" /></span>
                 </button>
             </Activator>
             <Items>
@@ -82,7 +85,7 @@
         <Menu Label="Board, list or calendar">
             <Activator>
                 <button class="nav-btn" aria-label="Layout" data-hint="Board, list or calendar" aria-haspopup="menu">
-                    @Ui.Icon(ViewIcon)<span class="nav-l">@BoardPage.Views.First(v => v.Item1 == o.View).Item2</span><span class="nav-l nav-caret">@Ui.Icon("caret")</span>
+                    @Ui.Icon(ViewIcon)<span class="nav-l">@BoardPage.Views.First(v => v.Item1 == o.View).Item2<MenuKey Text="Layout" /></span><span class="nav-l nav-caret">@Ui.Icon("caret")</span>
                 </button>
             </Activator>
             <Items>
@@ -93,7 +96,7 @@
             </Items>
         </Menu>
         @if (!OnSettingsPage) {
-            <button class="nav-btn nav-new" aria-label="New work item" data-hint="@($"New work item ({Settings.Chord("new-entry")})")" data-ctrl-n="item" @onclick="NewItem">@Ui.Icon("plus")<span class="nav-l">New work item</span></button> }
+            <button class="nav-btn nav-new" aria-label="New work item" data-hint="@($"New work item ({Settings.Chord("new-entry")})")" data-ctrl-n="item" @onclick="NewItem">@Ui.Icon("plus")<span class="nav-l">New work item<MenuKey Text="New work item" /></span></button> }
         }
         @if (!expanded)
         {
@@ -117,7 +120,7 @@
             <div class="nav-view nav-item-meta" role="group" aria-label="Details">
                 <div class="nav-sec-row">
                     <button type="button" class="nav-h nav-sec-h @(detailsOpen ? "is-open" : "")" data-sec="@DetailsSection" aria-expanded="@(detailsOpen ? "true" : "false")" aria-controls="sec-details-body"
-                            @onclick="ToggleDetails"><span class="nav-sec-chev" aria-hidden="true">@Ui.Icon("caret")</span><span class="nav-sec-t">Details</span></button>
+                            @onclick="ToggleDetails"><span class="nav-sec-chev" aria-hidden="true">@Ui.Icon("caret")</span><span class="nav-sec-t">Details</span><MenuKey Text="Details" /></button>
                     @if (ItemFillsWindow) { @Toggle(true) }
                 </div>
                 <div class="nav-sec-body" id="sec-details-body" hidden="@(!detailsOpen)">
@@ -133,10 +136,10 @@
                 <div class="nav-h"><span>Worklog</span>@if (ItemFillsWindow && Popups.ItemMeta is null) { @Toggle(true) }</div>
                 <div class="nav-pills">
                     @* with every kind on a click shows only that kind; then clicks add or remove kinds (never none); "all" brings every kind back *@
-                    @foreach (string kind in WorklogFilters.Kinds) { @Pill(kind, wf.Has(kind), _ => Popups.ClickWorklogKind(kind), cls: "wk-chip kind-" + kind.ToLowerInvariant()) }   @* each in its kind's feed colour (#wi215 1.21) *@
+                    @foreach (string kind in WorklogFilters.Kinds) { @Pill(kind, wf.Has(kind), _ => Popups.ClickWorklogKind(kind), cls: "wk-chip kind-" + kind.ToLowerInvariant(), labelled: true) }   @* each in its kind's feed colour (#wi215 1.21) *@
                     @if (!wf.AllKinds) { <button type="button" class="nav-feed-all" data-hint="Show every kind of entry" @onclick="() => Popups.FilterWorklog(wf.ShowAllKinds())">all</button> }
                 </div>
-                <div class="field"><label>who</label><Dropdown Label="who" Class="@SideNavOptions.Look(wf.Who, "all")" Options="WorklogPeople" Value="@wf.Who" ValueChanged="v => Popups.FilterWorklog(wf with { Who = v })" /></div>
+                <div class="field"><label>who<MenuKey Text="who" /></label><Dropdown Label="who" Class="@SideNavOptions.Look(wf.Who, "all")" Options="WorklogPeople" Value="@wf.Who" ValueChanged="v => Popups.FilterWorklog(wf with { Who = v })" /></div>
                 @* one button instead of a list of actions: a menu of what the entry is *@
                 @AddEntryMenu(worklog, false)
                 @{
@@ -149,7 +152,7 @@
                        outside the Days fold (and stays in this menu when Days is dragged to the right one), so it stays reachable while Days is folded (#wi215). The unresolved bugs have
                        no row: the Bugs pill above is their way in. *@
                     <div class="nav-feed-outline" role="group" aria-label="Feed outline">
-                        @if (descr is not null) { <button type="button" class="nav-day nav-day-@descr.Special" data-hint="Jump to the description" @onclick="() => worklog.JumpToDescription?.Invoke()">@descr.Label</button> }
+                        @if (descr is not null) { <button type="button" class="nav-day nav-day-@descr.Special" data-hint="Jump to the description" @onclick="() => worklog.JumpToDescription?.Invoke()">@descr.Label<MenuKey Text="Description" /></button> }
                         @if (daysHere) { @DaysSection(worklog) }
                     </div>
                 }
@@ -161,7 +164,7 @@
             <div class="nav-view nav-outline nav-settings-outline" role="navigation" aria-label="@(OnSettings ? "Settings" : "Chat settings")">
                 <div class="nav-h"><span>@(OnSettings ? "Settings" : "Chat settings")</span></div>
                 <div class="nav-acts">
-                    @foreach (OutlineEntry h in sections) { <button type="button" class="nav-out" data-id="@h.Id" data-hint="@h.Text" @onclick="() => JumpToHeading(h)">@h.Text</button> }
+                    @foreach (OutlineEntry h in sections) { <button type="button" class="nav-out" data-id="@h.Id" data-hint="@h.Text" @onclick="() => JumpToHeading(h)">@h.Text<MenuKey Text="@h.Text" /></button> }
                 </div>
             </div>
         }
@@ -184,8 +187,9 @@
         }
     }
     <span class="spacer"></span>
-    @if (!OnSettingsPage) { <button class="nav-btn" aria-label="Settings" data-hint="Settings" @onclick='() => Nav.NavigateTo("settings")'>@Ui.Icon("gear")<span class="nav-l">Settings</span></button> }
+    @if (!OnSettingsPage) { <button class="nav-btn" aria-label="Settings" data-hint="Settings" @onclick='() => Nav.NavigateTo("settings")'>@Ui.Icon("gear")<span class="nav-l">Settings<MenuKey Text="Settings" /></span></button> }
 </nav>
+</CascadingValue>
 
 @code {
     /// <summary>The menu section that holds the open work item's fields (#wi252).</summary>
@@ -248,7 +252,7 @@
                 <button type="button" class="nav-day @(picked ? "is-sel" : "")" aria-pressed="@(picked ? "true" : "false")" data-hint="Click to jump · Shift-click to show only the picked days"
                         @onclick="e => DayClick(e, day.Date, worklog)">@day.Label<span class="count">@day.Count</span></button>
             }
-            @if (Popups.WorklogSelectedDays.Count > 0) { <button type="button" class="nav-days-all" @onclick="Popups.ClearWorklogDays">Show all days</button> }
+            @if (Popups.WorklogSelectedDays.Count > 0) { <button type="button" class="nav-days-all" @onclick="Popups.ClearWorklogDays">Show all days<MenuKey Text="Show all days" /></button> }
         </div>
         }
     };
@@ -310,7 +314,7 @@
         @<Menu Label="Add entry" Class="nav-add-menu">
             <Activator>
                 @if (icon) { <button type="button" class="nav-btn nav-new nav-add-icon" aria-label="Add entry" data-hint="@($"Add entry ({Settings.Chord("new-entry")})")" data-ctrl-n="entry" aria-haspopup="menu">@Ui.Icon("plus")</button> }
-                else { <button type="button" class="nav-btn nav-new nav-add" data-hint="@($"Add entry ({Settings.Chord("new-entry")})")" data-ctrl-n="entry" aria-haspopup="menu">@Ui.Icon("plus") Add entry</button> }
+                else { <button type="button" class="nav-btn nav-new nav-add" data-hint="@($"Add entry ({Settings.Chord("new-entry")})")" data-ctrl-n="entry" aria-haspopup="menu">@Ui.Icon("plus") Add entry<MenuKey Text="Add entry" /></button> }
             </Activator>
             <Items>
                 <MenuItem OnClick="worklog.AddNote" Letter="n">Note</MenuItem>
@@ -337,7 +341,7 @@
                 <button type="button" class="nav-btn nav-details-icon" aria-label="Details" data-hint="Details" aria-haspopup="menu">@Ui.Icon("doc")</button>
             </Activator>
             <Items>
-                <div class="nav-item-meta">@fields</div>
+                <div class="nav-item-meta"><CascadingValue Value="@((MenuKeyBook?)null)" IsFixed="true">@fields</CascadingValue></div>   @* a popup list has its own keys (MenuList): the Details section's side-menu keys are not drawn in it *@
             </Items>
         </Menu>;
 
@@ -355,8 +359,8 @@
     /// <summary>The active pane's number while the window is split (the menu acts on that tab); null with one pane.</summary>
     private int? PaneNumber => Popups.Panes.All.Count > 1 ? Popups.Panes.Number(Popups.Panes.Active) : null;
     /// <summary>An on/off option: a pill, filled when on and plain underlined text when off; a real button, so the keyboard reaches it.</summary>
-    private RenderFragment Pill(string label, bool on, Action<bool> set, string? id = null, string? opt = null, string? cls = null) =>
-        @<button type="button" class="nav-pill @cls @(on ? "is-sel" : "")" id="@id" data-opt="@opt" aria-pressed="@(on ? "true" : "false")" @onclick="() => set(!on)">@label</button>;
+    private RenderFragment Pill(string label, bool on, Action<bool> set, string? id = null, string? opt = null, string? cls = null, bool labelled = false) =>
+        @<button type="button" class="nav-pill @cls @(on ? "is-sel" : "")" id="@id" data-opt="@opt" aria-pressed="@(on ? "true" : "false")" @onclick="() => set(!on)">@label@if (labelled) { <MenuKey Text="@label" /> }</button>;
     private string ListView => OnBoard ? o.View : "list";
     private IReadOnlyList<string>? peopleSeen;
     private IReadOnlyList<(string, string)> worklogPeople = [];
@@ -412,8 +416,16 @@
     /// <summary>The Outline block's headings, as text; empty when the menu is a rail, the section is folded or the text has too few headings (the page script then marks none).</summary>
     private string OutlineKey => (Right || expanded) && (outlineOpen || OnSettingsPage) && OutlineOnRight == Right ? string.Join('|', Popups.Outline.Select(h => $"{h.Level}:{h.Id}:{h.Text}")) : "";
 
+    /// <summary>#wi284 1.11: which list of entries the page the menu tracks draws (MenuKeyBook): the settings pages', a chat's, a work item's, an examined item's, else the board's.</summary>
+    private string KeyContext => OnSettingsPage ? MenuKeyBook.SettingsPage
+        : TrackedChat is not null ? MenuKeyBook.Chat
+        : ItemFillsWindow || Popups.WorklogOpen is not null || Popups.ItemMeta is not null ? MenuKeyBook.Item
+        : OnBoard && examining ? MenuKeyBook.Examine
+        : MenuKeyBook.Board;
+
     private NavKey MakeKey()
     {
+        book.Context = KeyContext;
         BoardOptions options = ViewOptions();
         bool open = expanded;
         IReadOnlyList<string> repos = Workspace.OpenRepos;
@@ -435,8 +447,12 @@
 
     private NavKey? requested;
 
+    /// <summary>#wi284: the keys of this menu's entries (MenuKey), shared by everything drawn inside it.</summary>
+    private MenuKeyBook book = default!;
+
     protected override void OnInitialized()
     {
+        book = new MenuKeyBook(Settings);
         o = ViewOptions();
         requested = MakeKey();
         Settings.Changed += Redraw;
@@ -555,6 +571,7 @@
 
     public void Dispose()
     {
+        book.Dispose();
         Settings.Changed -= Redraw;
         Workspace.Changed -= Redraw;
         Popups.WorklogChanged -= Redraw;

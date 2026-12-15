@@ -10,10 +10,10 @@
         @foreach ((string key, string label) in PromptFinder.Kinds)
         {
             bool on = Finder.Shown.Contains(key);
-            <button type="button" class="ov-kind ov-kind-@key @(on ? "on" : null)" aria-pressed="@(on ? "true" : "false")" @onclick="() => Kind(key)">@label</button>
+            <button type="button" class="ov-kind ov-kind-@key @(on ? "on" : null)" aria-pressed="@(on ? "true" : "false")" @onclick="() => Kind(key)">@label<MenuKey Text="@label" /></button>
         }
     </div>
-    <input type="search" class="ov-search" placeholder="search" aria-label="Search words in prompts and replies" value="@Finder.Words" @oninput="Search" />
+    <div class="ov-search-row"><input type="search" class="ov-search" placeholder="search" aria-label="Search words in prompts and replies" value="@Finder.Words" @oninput="Search" /><MenuKey Text="find" /></div>   @* its key focuses the box (#wi284) *@
     <p class="ov-hint">@(Finder.Selected.Count == 0 ? "Nothing selected: every prompt is searched." : $"{Finder.Selected.Count} selected.")</p>
 </div>
 

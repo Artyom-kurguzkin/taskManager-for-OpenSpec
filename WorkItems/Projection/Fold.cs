@@ -84,7 +84,7 @@ internal static class Fold
                 }
                 else { s.CreatedAt ??= c; Carry(s, f, c); }
                 break;
-            case "title" or "priority" or "label" or "dates" or "feature":
+            case "title" or "priority" or "label" or "dates" or "feature" or "milestone":
                 foreach (KeyValuePair<string, JsonNode?> p in f) Rules.Put(s.Fields, p.Key, p.Value, c);
                 break;
             case "archived":
@@ -474,6 +474,9 @@ internal static class Fold
             case "attachments-dir-set":
                 p.AttachmentsDir = Newer(p.AttachmentsDir, Rules.Get(f, "to", "path"), c);
                 break;
+            case "sprints-set":
+                p.Sprints = Newer(p.Sprints, Rules.Sprints(f), c);
+                break;
             case "test-globs-set":
                 p.TestGlobs = Newer(p.TestGlobs, Rules.Get(f, "globs"), c);
                 break;
@@ -518,6 +521,9 @@ internal static class Fold
                 break;
             case "attachmentsDir":
                 p.AttachmentsDir = Newer(p.AttachmentsDir, value, c);
+                break;
+            case "sprints" when value is JsonObject:
+                p.Sprints = Newer(p.Sprints, Rules.Sprints((JsonObject)value), c);
                 break;
             case "testGlobs" or "globs":
                 p.TestGlobs = Newer(p.TestGlobs, value, c);

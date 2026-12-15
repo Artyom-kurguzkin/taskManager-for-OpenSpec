@@ -505,7 +505,11 @@ public sealed partial class SandboxLauncher(ISandboxRunner runner, Func<ChatSett
         {
             string file = MountsFile(name);
             string? have = File.Exists(file) ? File.ReadAllText(file).Trim() : null;   // none: made before it was remembered, taken as right
-            if (have is null || have == want) return;   // mounts are fixed at creation
+            if (have is null || have == want)   // mounts are fixed at creation
+            {
+                await ApplyNetworkRulesAsync(name, ct);   // #wi280 L: a sandbox made before the current rules gets them without a Rebuild
+                return;
+            }
             log.LogInformation("The sandbox {Name} is made again: it was created for {Have}, the chat works in {Want} now", name, have, want);
             await Must(["rm", "--force", name], ct);
         }
@@ -540,7 +544,7 @@ public sealed partial class SandboxLauncher(ISandboxRunner runner, Func<ChatSett
     }
 
     /// <summary>
-    /// sbx create, then what every sandbox gets (#wi280 L: at each create, because the rules go with the sandbox): the login host allowed, git's line endings, and the network policy for the git hosts.
+    /// sbx create, then what every sandbox gets (#wi280 L: at each create, because the rules go with the sandbox): the network rules, and git's line endings.
     /// A step that fails removes the half-made sandbox, so the next ensure does not take it as complete.
     /// </summary>
     private async Task CreateSandboxAsync(string name, string repo, string template, string workspace, IReadOnlyList<string> mounts, CancellationToken ct)
@@ -549,13 +553,12 @@ public sealed partial class SandboxLauncher(ISandboxRunner runner, Func<ChatSett
         log.LogInformation("Created the sandbox {Name}", name);
         try
         {
-            await Must(["policy", "allow", "network", "--sandbox", name, "claude.ai"], ct);   // the login host; the kit allows the rest of Anthropic's
+            await ApplyNetworkRulesAsync(name, ct);
             // git inside follows the host's line endings; the mount has no usable file modes (as agent-sandbox does). From / : --system needs no repository, and in a git worktree
             // (.git is a file) git run in the project folder fails to find one.
             (int found, string crlf) = await Run("git", ["-C", repo, "config", "--get", "core.autocrlf"], ct, "git is not installed.");
             await Must(["exec", "-u", "root", "-w", "/", name, "git", "config", "--system", "core.autocrlf", found == 0 && crlf.Trim().Length > 0 ? crlf.Trim() : "false"], ct);
             await Must(["exec", "-u", "root", "-w", "/", name, "git", "config", "--system", "core.fileMode", "false"], ct);
-            foreach (string host in settings().AllowedGitHosts) await DenyPushesAsync(name, host, ct);
         }
         catch (InvalidOperationException)
         {   // a sandbox that exists is taken as complete by the next ensure: do not leave a half-made one behind
@@ -566,14 +569,16 @@ public sealed partial class SandboxLauncher(ISandboxRunner runner, Func<ChatSett
     }
 
     /// <summary>
-    /// #wi280 L: a git host the sandbox may fetch from, with its pushes refused by the network policy itself, whatever Claude Code does (decision #n1141): the smart-HTTP receive-pack
-    /// (POST, and any method to be safe) and the advertisement a push starts with. Deny beats allow, so approving the host later keeps pushes refused. Never ssh: port 22 is not allowed.
+    /// #wi280 L (decisions #n1141, #n1167): nothing stops the agent's work, so the sandbox may reach every host ("**"), and its git pushes are refused by the network policy itself, whatever Claude Code does:
+    /// the smart-HTTP receive-pack (any method) and the advertisement a push starts with, on any host, and port 22 (ssh). Deny beats allow. Run at each create and each ensure of an existing sandbox;
+    /// sbx answers "already covered" (exit 0) to a rule it holds, so it is idempotent.
     /// </summary>
-    private async Task DenyPushesAsync(string name, string host, CancellationToken ct)
+    private async Task ApplyNetworkRulesAsync(string name, CancellationToken ct)
     {
-        await Must(["policy", "allow", "network", "--sandbox", name, host], ct);
-        await Must(["policy", "deny", "network", "--sandbox", name, host, "--method", "ANY", "--path", "/**/git-receive-pack"], ct);
-        await Must(["policy", "deny", "network", "--sandbox", name, host, "--method", "ANY", "--path", "/**/info/refs", "--query", "service=git-receive-pack"], ct);
+        await Must(["policy", "allow", "network", "--sandbox", name, "**"], ct);
+        await Must(["policy", "deny", "network", "--sandbox", name, "**", "--method", "ANY", "--path", "/**/git-receive-pack"], ct);
+        await Must(["policy", "deny", "network", "--sandbox", name, "**", "--method", "ANY", "--path", "/**/info/refs", "--query", "service=git-receive-pack"], ct);
+        await Must(["policy", "deny", "network", "--sandbox", name, "**:22"], ct);
     }
 
     /// <summary>The memory a chat's sandbox may use (sbx's default is half of the computer's, for every sandbox at once).</summary>

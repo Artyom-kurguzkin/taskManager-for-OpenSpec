@@ -102,11 +102,7 @@
 
     <section class="chat-set-group chat-set-sandbox" aria-labelledby="chat-set-sandbox">
         <h3 id="chat-set-sandbox">Sandbox</h3>
-        <label class="chat-set-row">
-            <span>Git hosts the sandbox may reach</span>
-            <input class="chat-set-githosts mono" value="@string.Join(' ', settings.AllowedGitHosts)" disabled="@ReadOnly" aria-label="Git hosts the sandbox may reach" @onchange="SetGitHosts" />
-        </label>
-        <p class="chat-set-note">Fetch and clone work from these hosts. A push to any of them is refused by the sandbox's network policy (<span class="mono">/**/git-receive-pack</span> and <span class="mono">/**/info/refs?service=git-receive-pack</span>), whatever Claude Code does. Port 22 (ssh) is never allowed. Separate hosts with spaces; a change applies to sandboxes created after it (Rebuild removes the project's sandboxes; each chat makes its own again).</p>
+        <p class="chat-set-note">Sandboxes may reach any host. Git pushes are refused (HTTPS receive-pack and ssh port 22), whatever the agent does.</p>
     </section>
 
     <section class="chat-set-group" aria-labelledby="chat-set-keep">
@@ -175,13 +171,6 @@
     {
         string command = (e.Value?.ToString() ?? "").Trim();
         return Save(settings with { AgentCommand = command.Length > 0 ? command : ChatSettings.DefaultCommand });
-    }
-
-    /// <summary>#wi280 L: the hosts as typed (spaces or commas); what is not a plain host name (a port, a wildcard, an ssh address) is left out.</summary>
-    private Task SetGitHosts(ChangeEventArgs e)
-    {
-        string[] typed = (e.Value?.ToString() ?? "").Split([' ', ',', ';', '\n', '\t'], StringSplitOptions.RemoveEmptyEntries);
-        return Save(settings with { GitHosts = new ChatSettings { GitHosts = typed }.AllowedGitHosts });
     }
 
     private Task SaveProject(ProjectChatSettings next) => Root is null ? Task.CompletedTask : Save(settings.With(Root, next));

@@ -1,0 +1,12 @@
+@using WorkItems.PublicDTOs
+@* #wi274: the small diamond before the title of a milestone, on the board's cards, the list's rows and the calendar's items: one rule for the three views. Nothing is drawn for an ordinary item. *@
+@if (Item.Milestone)
+{
+    <i class="ms-mark" data-hint="Milestone" aria-label="Milestone"></i>
+}
+
+@code {
+    [Parameter, EditorRequired] public WorkItem Item { get; set; } = default!;
+
+    protected override object? RenderKey => Item.Milestone;
+}

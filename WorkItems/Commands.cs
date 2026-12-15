@@ -1209,6 +1209,60 @@ internal static partial class Commands
         return (ok, message);
     }
 
+    // ── The project's colour overrides (x-rtm.colours in openspec/config.yaml) ──
+
+    /// <summary>Gives a value of a colour field (<paramref name="field"/>: status, label, priority, feature or contributor) a palette token (a CSS variable name such as --rose), or with a null or empty <paramref name="token"/> takes the override away.</summary>
+    internal static (bool Success, string Message) SetColour(string field, string value, string? token)
+    {
+        if (OpenSpecStoreApi.RepoRoot is null) return (false, "No repository is open");
+        field = (field ?? "").Trim(); value = (value ?? "").Trim(); token = string.IsNullOrWhiteSpace(token) ? null : token.Trim();
+        if (field.Length == 0 || value.Length == 0) return (false, "Say which value to colour");
+        if (token is not null && !System.Text.RegularExpressions.Regex.IsMatch(token, "^--[a-z]+$")) return (false, "A colour is one of the palette's names");
+        ConfigSection<Dictionary<string, Dictionary<string, string>>> read = OpenSpecStoreApi.ReadConfigSection<Dictionary<string, Dictionary<string, string>>>("colours");
+        if (read.Problem is not null) return (false, read.Problem);   // not written over
+        Dictionary<string, Dictionary<string, string>> all = read.Value ?? [];
+        if (token is null)
+        {
+            if (all.TryGetValue(field, out Dictionary<string, string>? had) && had.Remove(value) && had.Count == 0) all.Remove(field);
+        }
+        else
+        {
+            if (!all.TryGetValue(field, out Dictionary<string, string>? own)) all[field] = own = [];
+            own[value] = token;
+        }
+        return OpenSpecStoreApi.WriteConfigSection("colours", all.Count == 0 ? null : all, flowLists: true);
+    }
+
+    // ── The project's sprints (x-rtm.sprints in openspec/config.yaml, #wi274) ──
+
+    /// <summary>Sets the project's sprints: <paramref name="length"/> (1w, 2w, 3w or month) from <paramref name="start"/>; with a null, empty or "none" length takes them away.</summary>
+    internal static (bool Success, string Message) SetSprints(string? length, DateOnly? start)
+    {
+        if (OpenSpecStoreApi.RepoRoot is null) return (false, "No repository is open");
+        length = (length ?? "").Trim();
+        JsonObject said = new() { ["length"] = length is "" ? "none" : length };
+        (bool ok, string message) written;
+        if (length is "" or "none")
+            written = OpenSpecStoreApi.WriteConfigSection<Dictionary<string, string>>("sprints", null, flowLists: true);
+        else
+        {
+            if (!SprintSetting.Lengths.Contains(length)) return (false, "A sprint is 1w, 2w, 3w or month long");
+            if (start is null && length != "month") return (false, "Say the day the first sprint starts");   // a month begins on the 1st: its start is not used
+            if (OpenSpecStoreApi.ReadConfigSection<Dictionary<string, string>>("sprints").Problem is { } problem) return (false, problem);   // not written over
+            Dictionary<string, string> value = new() { ["length"] = length };
+            if (start is not null) value["start"] = start.Value.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+            if (start is not null && length != "month") said["start"] = value["start"];
+            written = OpenSpecStoreApi.WriteConfigSection("sprints", value, flowLists: true);
+        }
+        // #wi274: the change is an event of the project's log, so the board sync carries it (last write wins) and another computer's replay writes it into its config.yaml
+        if (written.ok) ProjectLog.Append("sprints-set", "proj", said, length is "" or "none" ? "none" : length + (said["start"] is { } day ? " from " + day : ""), session: true);
+        return written;
+    }
+
+    /// <summary>Sets or clears the item's milestone flag (#wi274): a work item that marks a day, drawn as a diamond on the calendar.</summary>
+    internal static (bool Success, string Message) SetMilestone(int id, bool milestone) =>
+        UpdateLogged(id, "milestone", Queries.Get(id)?.Milestone == true ? "milestone" : null, milestone ? "milestone" : null, m => m.Milestone = milestone ? true : null, new JsonObject { ["milestone"] = milestone ? "true" : null });
+
     // ── The project's statuses (x-rtm.statuses in openspec/config.yaml) ──
 
     private const int MaxStatusLength = 40;
@@ -1308,6 +1362,13 @@ internal static partial class Commands
         {
             lanes[to] = mine;
             if (OpenSpecStoreApi.WriteConfigSection("lanes", lanes, flowLists: true) is { Success: false } laneFailed) return laneFailed;
+        }
+        // its own colour (#wi285) follows the name
+        if (OpenSpecStoreApi.ReadConfigSection<Dictionary<string, Dictionary<string, string>>>("colours") is { Problem: null, Value: { } colours }
+            && colours.TryGetValue("status", out Dictionary<string, string>? statusColours) && statusColours.Remove(from, out string? colour))
+        {
+            statusColours[to] = colour;
+            if (OpenSpecStoreApi.WriteConfigSection("colours", colours, flowLists: true) is { Success: false } colourFailed) return colourFailed;
         }
         LogStatus("renamed", from, to);
         return (true, "");

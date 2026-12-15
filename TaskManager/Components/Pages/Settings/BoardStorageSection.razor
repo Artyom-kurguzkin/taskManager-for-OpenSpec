@@ -60,8 +60,12 @@
                     <td>
                         <div class="bs-actions">
                             <button class="btn bs-signin" data-sk disabled="@(signingIn || !view.IsSet.Contains("site"))" @onclick="SignIn">@(signingIn ? "Signing in…" : "Sign in to SharePoint")</button>
+                            @if (SignedIn)
+                            {
+                                <button class="btn bs-signout" data-sk disabled="@signingIn" @onclick="SignOut">Sign out</button>
+                            }
                         </div>
-                        <p class="muted set-note">A window opens on your SharePoint. Sign in there (your account, MFA and all); the session stays on this computer. Sign in again if syncing says the sign-in has expired.</p>
+                        <p class="muted set-note">A window opens on your SharePoint. Sign in there (your account, MFA and all); the session stays on this computer and is used again after a restart, until SharePoint ends it. You are asked to sign in again only when syncing cannot reach SharePoint with it.</p>
                         @if (signInResult is not null) { <p class="bs-signin-result @(signInResult.Value.Success ? null : "bad")">@signInResult.Value.Message</p> }
                     </td>
                 </tr>
@@ -202,6 +206,18 @@
             signInResult = (false, e.Message);
         }
         finally { signingIn = false; }
+    }
+
+    /// <summary>True when this computer has a SharePoint session for the saved site (kept from an earlier sign-in or made in this run).</summary>
+    private bool SignedIn => SignInService is not null && view?.Values.GetValueOrDefault("site") is { Length: > 0 } site && SignInService.HasSession(site);
+
+    /// <summary>Drops the session for the saved site, here and on this computer; the next sync asks to sign in.</summary>
+    private void SignOut()
+    {
+        if (SignInService is null || view?.Values.GetValueOrDefault("site") is not { Length: > 0 } site) return;
+        SignInService.Forget(site);
+        signInResult = (true, "Signed out. The session is no longer kept on this computer.");
+        if (Sync is not null) _ = Sync.SyncNow(Root);   // the sync line says "not signed in" from now on
     }
 
     private FolderOpener? Opener => Services.GetService(typeof(FolderOpener)) as FolderOpener;

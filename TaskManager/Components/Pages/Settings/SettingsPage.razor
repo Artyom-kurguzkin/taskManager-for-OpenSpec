@@ -39,10 +39,10 @@
                         </td>
                     </tr>
                     <tr>
-                        <th scope="row">Keyboard hints</th>
+                        <th scope="row">Menu letter labels</th>
                         <td>
-                            <label class="check"><input type="checkbox" id="f-hints" checked="@Settings.Current.Hints" @onchange="e => Settings.Update(s => s with { Hints = (bool)e.Value! })" /> on</label>
-                            <p class="muted set-note">Press F to show a letter on every clickable element, then type it. Shift + the letter selects.</p>
+                            <label class="check"><input type="checkbox" id="f-menu-labels" checked="@Settings.Current.MenuLabels" @onchange="e => Settings.Update(s => s with { MenuLabels = (bool)e.Value! })" /> on</label>
+                            <p class="muted set-note">Every menu entry ends with its key, like + Add entry [ay]: type it, while the cursor is not in a field, to pick the entry. The keys come from the entries' text, so they stay the same between runs.</p>
                         </td>
                     </tr>
                     <tr>
@@ -212,6 +212,8 @@
             <table class="set-table"><BoardStorageSection Root="@repo" /></table>
             <h4 id="set-statuses">Statuses</h4>
             <table class="set-table"><StatusesSection Root="@repo" /></table>
+            <h4 id="set-sprints">Sprints</h4>
+            <table class="set-table"><SprintsSection Root="@repo" /></table>
         </div>
     }
 </div>
@@ -246,7 +248,7 @@
 
     private IReadOnlyList<OutlineEntry> Groups() => TabRepo() is null
         ? [new(4, "You & appearance", "set-you"), new(4, "Editor & repositories", "set-repos"), new(4, "Files & logs", "set-files"), new(4, "Agents & updates", "set-agents")]
-        : [new(4, "Folders", "set-folders"), new(4, "Storage & sync", "set-storage"), new(4, "Statuses", "set-statuses")];
+        : [new(4, "Folders", "set-folders"), new(4, "Storage & sync", "set-storage"), new(4, "Statuses", "set-statuses"), new(4, "Sprints", "set-sprints")];
 
     public void Dispose()
     {

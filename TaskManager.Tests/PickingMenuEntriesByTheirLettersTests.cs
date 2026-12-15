@@ -7,6 +7,7 @@ using Radzen;
 using TaskManager.AppState;
 using TaskManager.Components.Layout;
 using TaskManager.Components.Shared;
+using TaskManager.Helpers;
 using TaskManager.Tests.Fakes;
 
 namespace TaskManager.Tests;
@@ -202,6 +203,8 @@ public sealed class PickingMenuEntriesByTheirLettersTests : IDisposable
         Assert.All(Models, m => Assert.False(string.IsNullOrEmpty(keys[m]), m + " has no key"));
         Assert.Equal(5, keys.Values.Distinct().Count());
         Assert.Equal("f", keys["Fable 5"]);
+        Assert.Equal("o", keys["Opus 5"]);      // #wi284: letters where they tell the entries apart
+        Assert.Equal("s", keys["Sonnet 5"]);
 
         foreach (string model in Models.Where(m => m != "Opus 5" && m != "Sonnet 5"))
         {
@@ -217,6 +220,18 @@ public sealed class PickingMenuEntriesByTheirLettersTests : IDisposable
             await list.InvokeAsync(() => clock.Advance(TimeSpan.FromMilliseconds(1100)));
             Assert.Equal([model], picked);   // and is picked when the typing pauses
         }
+    }
+
+    [Fact(DisplayName = "Keys avoid digits: letters when they tell the entries apart, a digit only when nothing else does")]
+    public void KeysAvoidDigits()
+    {
+        using BunitContext ctx = new();
+        IRenderedComponent<MenuList> list = List(ctx, [], [new("Opus 5"), new("Sonnet 5"), new("Sonnet 6 mini")]);
+        Assert.Equal(new Dictionary<string, string?> { ["Opus 5"] = "o", ["Sonnet 5"] = "s", ["Sonnet 6 mini"] = "m" }, Keys(list));   // the letters tell them apart: no digit
+        string?[] keys = MenuKeys.Compute([new("Release 2", null, true), new("Release 3", null, true), new("Share", null, true)]);
+        Assert.All(keys, k => Assert.False(string.IsNullOrEmpty(k)));   // the numbers alone tell the releases apart: they get keys with them
+        Assert.Equal(3, keys.Distinct().Count());
+        Assert.Equal("s", keys[2]);   // the others keep their letters
     }
 
     [Fact(DisplayName = "More typing after a key that a longer key continues picks the longer entry, not the shorter one")]

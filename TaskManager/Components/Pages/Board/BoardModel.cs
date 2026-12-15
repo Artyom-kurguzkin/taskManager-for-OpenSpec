@@ -506,31 +506,43 @@ public static class BoardModel
         DateOnly now = today ?? Ui.Today();
         return field switch
         {
-            "status" => Ui.Colour("status", item.Status),
-            "label" => Ui.Colour("label", item.Label ?? ""),
-            "priority" => Ui.Colour("priority", item.Priority),
+            "status" => Ui.Colour("status", item.Status, map),
+            "label" => Ui.Colour("label", item.Label ?? "", map),
+            "priority" => Ui.Colour("priority", item.Priority, map),
             "due" => Ui.DueColor(Period(item.Due, now)),
             "started" => Ui.StartedColor(StartPeriod(item.Started, now)),
-            "feature" => item.Features.Count > 0 ? Ui.Pick(item.Features[0].Path, map) : "--stone",
-            "contributor" => item.Contributors.Count > 0 ? Ui.Pick(item.Contributors[0], map) : "--stone",
+            "feature" => item.Features.Count > 0 ? Pick("feature", item.Features[0].Path, map) : "--stone",
+            "contributor" => item.Contributors.Count > 0 ? Pick("contributor", item.Contributors[0], map) : "--stone",
             _ => "--stone",
         };
     }
 
+    /// <summary>A feature's or contributor's colour: the map's entry (which holds the project's override), the override, else a stable pick by name.</summary>
+    private static string Pick(string field, string key, IReadOnlyDictionary<string, string>? map) =>
+        map is not null && map.TryGetValue(key, out string? token) ? token : BoardConfigCache.ColourOverride(field, key) ?? Ui.Pick(key);
+
     /// <summary>
-    /// The colour of each value of a feature or contributor colour field: the palette entry at the value's place in the field's value list
-    /// (the board's feature list, the people list), cycling after twelve. Built from every item, so a filter never repaints a value.
-    /// Other fields have none.
+    /// The colour of each value of a colour field the project gave a colour of its own (#wi285), for every field; for a feature or contributor also the palette entry at the value's
+    /// place in the field's value list (the board's feature list, the people list), cycling after twelve, an override first. Built from every item, so a filter never repaints a value.
+    /// It is read inside the project's scope, and a change of an override changes it, so the cards that hold it draw again.
     /// </summary>
     public static IReadOnlyDictionary<string, string> ColourMap(string field, IReadOnlyList<WorkItem> all, IReadOnlyList<Feature> features)
     {
+        IReadOnlyDictionary<string, string> own = BoardConfigCache.ColoursOf(field);
+        // a status, label or priority: every value the items have, with the colour of the project in scope (its override or the built-in one), so a card of this project
+        // never falls back to the colours of another project the window has in scope (a multi-project board)
+        if (field is "status" or "label" or "priority")
+            return all.Select(i => field switch { "status" => i.Status, "label" => i.Label ?? "", _ => i.Priority }).Concat(own.Keys).Distinct().ToDictionary(v => v, v => Ui.Colour(field, v));
         if (field is not ("feature" or "contributor")) return new Dictionary<string, string>();
         string[] keys = [.. Values(field, all, all, features, Ui.Today()).Where(v => v.Key != Unassigned).Select(v => v.Key)];
-        return keys.Select((k, n) => (k, n)).ToDictionary(x => x.k, x => Palette[x.n % Palette.Count]);
+        return keys.Select((k, n) => (k, n)).ToDictionary(x => x.k, x => own.TryGetValue(x.k, out string? token) ? token : Palette[x.n % Palette.Count]);
     }
 
-    /// <summary>What the colours mean: each value of the colour field that some shown item has, with its colour (the side menu's legend).</summary>
-    public static IReadOnlyList<(string Label, string Colour)> Legend(IReadOnlyList<WorkItem> items, IReadOnlyList<Feature> features, BoardOptions o, DateOnly? today = null)
+    /// <summary>The fields whose values the project can give a colour of its own (#wi285); the period fields have their fixed colours.</summary>
+    public static bool Recolourable(string field) => field is "status" or "label" or "priority" or "feature" or "contributor";
+
+    /// <summary>What the colours mean: each value of the colour field that some shown item has, with its colour and its key (the side menu's legend).</summary>
+    public static IReadOnlyList<(string Label, string Colour, string Key)> Legend(IReadOnlyList<WorkItem> items, IReadOnlyList<Feature> features, BoardOptions o, DateOnly? today = null)
     {
         if (!Fields.Contains(o.ColorBy)) return [];
         DateOnly now = today ?? Ui.Today();
@@ -539,9 +551,9 @@ public static class BoardModel
         string? Primary(WorkItem i) => o.ColorBy switch { "feature" => i.Features.FirstOrDefault()?.Path, "contributor" => i.Contributors.FirstOrDefault(), _ => null };
         bool Has(FieldValue v, WorkItem i) => o.ColorBy is "feature" or "contributor" ? (Primary(i) ?? Unassigned) == v.Key : v.Match(i);
         IReadOnlyDictionary<string, string> map = ColourMap(o.ColorBy, items, features);
-        List<(string Label, string Colour)> legend = [];
+        List<(string Label, string Colour, string Key)> legend = [];
         foreach (FieldValue v in Values(o.ColorBy, items, visible, features, now))
-            if (visible.FirstOrDefault(i => Has(v, i)) is { } first) legend.Add((v.Label, ColourOf(first, o.ColorBy, now, map)));
+            if (visible.FirstOrDefault(i => Has(v, i)) is { } first) legend.Add((v.Label, ColourOf(first, o.ColorBy, now, map), v.Key));
         return legend;
     }
 

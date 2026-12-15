@@ -1,13 +1,16 @@
 schema: spec-driven
-skip_specs: true
 created: 2026-12-14
 x-rtm:
   id: 285
   title: setting to change set color-coding
-  status: Planning
+  status: In Review
   contributors: [Artyom-kurguzkin]
   features: [general-ux]
   label: enhancement
   started: 2026-12-14
   due: 2026-12-14
-  moved: 2026-12-14
+  moved: 2026-12-16
+  commits: [877d4e8]
+  tests: [{suite: ChoosingAGroupingValuesColourTests, test: 'A colour chosen for a status, a label or a feature is the colour the board gives its items'}, {suite: ChoosingAGroupingValuesColourTests, test: Choosing Default takes a value's colour override away and it has its own colour again}, {suite: ChoosingAGroupingValuesColourTests, test: "A colour override belongs to its project: another project keeps the built-in colour, and the choice is in the project's config.yaml"}, {suite: ChoosingAGroupingValuesColourTests, test: 'A swatch on a status in Settings saves the picked palette colour for the project, and Default takes it away'}, {suite: ChoosingAGroupingValuesColourTests, test: Renaming a status carries its colour to the new name}, {suite: ChoosingAGroupingValuesColourTests, test: "On a board of several projects a card wears its own project's colours, band and label tag, not those of the project in scope"}, {suite: ChoosingAGroupingValuesColourTests, test: "The side menu's legend names each value by its key so a swatch can recolour it, and shows its override"}, {suite: ChoosingAGroupingValuesColourTests, test: A colour that is not a palette token is refused and nothing is written}]
+  agentBy: Claude integrator
+  agentAt: 2026-12-15T20:41:27

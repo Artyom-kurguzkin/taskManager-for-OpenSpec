@@ -265,9 +265,9 @@ public sealed class OpeningPanesTests : IDisposable
         await layout.InvokeAsync(() => layout.Instance.TrackPane(-1));
         await ChooseView(layout, "Board");
         Assert.Equal(["board", "list"], Views(ctx));   // the second pane stays on the list
-        Assert.Equal("Board", layout.Find("button[aria-label=Layout] .nav-l").TextContent.Trim());
+        Assert.Equal("Board", layout.Find("button[aria-label=Layout] .nav-l").ChildNodes[0].TextContent.Trim());   // its text; the key follows it (#wi284)
         await layout.InvokeAsync(() => layout.Instance.TrackPane(1));
-        Assert.Equal("List", layout.Find("button[aria-label=Layout] .nav-l").TextContent.Trim());   // the menu shows the tracked pane's view
+        Assert.Equal("List", layout.Find("button[aria-label=Layout] .nav-l").ChildNodes[0].TextContent.Trim());   // the menu shows the tracked pane's view
     }
 
     [Fact(DisplayName = "A new browser view opens on the board, whatever view the tracked pane shows")]
@@ -281,7 +281,7 @@ public sealed class OpeningPanesTests : IDisposable
         await ChooseView(layout, "Calendar");
         await Pick(layout, "Browser view");
         Assert.Equal("board", PanesOf(ctx).Active.Options?.View);
-        Assert.Equal("Board", layout.Find("button[aria-label=Layout] .nav-l").TextContent.Trim());
+        Assert.Equal("Board", layout.Find("button[aria-label=Layout] .nav-l").ChildNodes[0].TextContent.Trim());   // its text; the key follows it (#wi284)
     }
 
     [Fact(DisplayName = "A new browser view opens on the board even when the tracked pane has no options of its own yet")]
@@ -533,7 +533,7 @@ public sealed class OpeningPanesTests : IDisposable
             Assert.NotNull(layout.Find("nav.side #sec-chats-body .ov-chats"));
         }, Wait);
         ChatSession tracked = ctx.Services.GetRequiredService<ChatSessions>().For(ui.Panes.Active);
-        await layout.InvokeAsync(() => layout.FindAll("nav.side .ov-kinds button").Single(b => b.TextContent.Trim() == "replies").Click());
+        await layout.InvokeAsync(() => layout.FindAll("nav.side .ov-kinds button").Single(b => System.Text.RegularExpressions.Regex.Replace(b.TextContent, @"\[[a-z]+\]$", "").Trim() == "replies").Click());
         Assert.Contains("reply", tracked.Finder.Shown);
 
         // a click on the strip opens the prompts browser over the pane, and only it
@@ -565,7 +565,7 @@ public sealed class OpeningPanesTests : IDisposable
         IRenderedComponent<TaskManager.Components.Chat.ChatFilters> filters = layout.FindComponents<TaskManager.Components.Chat.ChatFilters>().Single();
         IRenderedComponent<TaskManager.Components.Chat.ChatList> chats = layout.FindComponents<TaskManager.Components.Chat.ChatList>().Single();
         (int filtersDrawn, int chatsDrawn, AngleSharp.Dom.IElement replies) = await layout.InvokeAsync(() =>
-            (filters.RenderCount, chats.RenderCount, layout.FindAll("nav.side .ov-kinds button").Single(b => b.TextContent.Trim() == "replies")));
+            (filters.RenderCount, chats.RenderCount, layout.FindAll("nav.side .ov-kinds button").Single(b => System.Text.RegularExpressions.Regex.Replace(b.TextContent, @"\[[a-z]+\]$", "").Trim() == "replies")));
 
         TaskCompletionSource opened = new(TaskCreationOptions.RunContinuationsAsynchronously);
         chat.Changed += () => { if (chat.AgentLine is null && agent.Received.Any(m => (string?)m["method"] == "session/new")) opened.TrySetResult(); };

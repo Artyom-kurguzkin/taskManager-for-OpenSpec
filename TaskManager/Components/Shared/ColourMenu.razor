@@ -1,0 +1,29 @@
+@* The colour of one value of a colour field (a status, a label, a feature...): the swatch is the activator, the menu lists the palette's tokens and "Default",
+   which takes the project's override away (#wi285). One component for the Settings rows and the side menu's legend. *@
+<Menu Label="@Label" Class="colour-menu">
+    <Activator><button type="button" class="sw-btn" data-sk data-colour-swatch="@Value" aria-haspopup="menu" aria-label="@Label" data-hint="Change colour"><i style="--sw:var(@Current)"></i>@ChildContent</button></Activator>
+    <Items>
+        @foreach (string token in Ui.Palette)
+        {
+            string t = token;
+            <MenuItem Class="@(t == Overridden ? "cur" : "")" data-colour-token="@t" OnClick="() => Pick(t)"><i class="sw-dot" style="background:var(@t)"></i><span>@t.TrimStart('-')</span></MenuItem>
+        }
+        <MenuItem Class="@(Overridden is null ? "cur" : "")" data-colour-token="default" OnClick="() => Pick(null)"><span>Default</span></MenuItem>
+    </Items>
+</Menu>
+
+@code {
+    /// <summary>What is coloured, for the label: "Blocked", "bug".</summary>
+    [Parameter, EditorRequired] public string Value { get; set; } = "";
+    /// <summary>The token it is drawn with now (the override or the built-in one).</summary>
+    [Parameter, EditorRequired] public string Current { get; set; } = "--stone";
+    /// <summary>The project's override of it, null when it has none.</summary>
+    [Parameter] public string? Overridden { get; set; }
+    /// <summary>A palette token picked, or null for "Default".</summary>
+    [Parameter] public EventCallback<string?> Picked { get; set; }
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+
+    private string Label => $"Colour of {Value}";
+
+    private Task Pick(string? token) => Picked.InvokeAsync(token);
+}

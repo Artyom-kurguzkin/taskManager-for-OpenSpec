@@ -9,10 +9,10 @@ window.rtm = {
     try { localStorage.setItem("rtm.theme", theme); } catch (e) { }   // js/theme.js reads it before the next start's first frame
   },
 
-  // Keyboard hints (F) are a setting; off, F is just a letter and any open hints close.
-  setHints(enabled) {
-    _hints.enabled = !!enabled;
-    if (!_hints.enabled && _hints.active) _hints.hide();
+  // #wi284: "Menu letter labels" is a setting. The side menu draws its labels only while it is on (MenuKey); the popup lists' own [key] suffix hides by this attribute (app.css).
+  setMenuLabels(enabled) {
+    document.documentElement.dataset.menuLabels = enabled ? "on" : "off";
+    if (!enabled) _menuReset();
   },
 
   // #wi257 1.3: the shortcuts as set (action id -> chord, every action; MainLayout sends the map on start and on every change). The keydown handlers below match against it.
@@ -167,7 +167,7 @@ let _shortcuts = {
   "open-palette": "Alt+\\", "open-window": "Alt+Win+\\", "close-pane": "Ctrl+W",
   "swap-pane-left": "Ctrl+Alt+Left", "swap-pane-right": "Ctrl+Alt+Right", "track-pane-left": "Ctrl+Shift+Left", "track-pane-right": "Ctrl+Shift+Right",
   "toggle-menu": "Ctrl+Shift+,", "toggle-right-menu": "Ctrl+Shift+.", "new-entry": "Ctrl+N", "next-tab": "Ctrl+Tab", "previous-tab": "Ctrl+Shift+Tab",
-  "grow-panel": "Alt+]", "shrink-panel": "Alt+[", "hints": "F",
+  "grow-panel": "Alt+]", "shrink-panel": "Alt+[",
   "zoom-in": "Ctrl+=", "zoom-out": "Ctrl+-", "zoom-reset": "Ctrl+0",
 };
 let _actions = {};   // chord -> action id
@@ -401,7 +401,6 @@ document.addEventListener("keydown", (e) => {
   // A menu's arrow keys are MenuList's (#wi255 1.17, rtm.focusFirst below).
   const pop = document.querySelector(".menu-pop");
   if (e.key !== "Escape") return;
-  if (_hints.active) { _hints.hide(); return; }
   if (pop) { document.querySelector(".menu-backdrop")?.click(); return; }                     // close the open menu
   if (e.target.closest?.(".menu-list")) return;                                               // the palette, the chat's tray: their MenuList takes Esc
   const cancel = document.querySelector(".dialog .dialog-cancel");
@@ -414,127 +413,55 @@ document.addEventListener("keydown", (e) => {
   else back();
 });
 
-// ── Hint mode (a setting, off by default): press F (outside text fields) to show keyboard shortcuts for every clickable
-//    element, F again (or Esc) to hide ──
-const _hints = {
-  enabled: false,
-  active: false,
-  overlay: null,   // container div
-  map: new Map(),  // label → element
-  typed: "",
-
-  show() {
-    if (this.active) return;
-    this.active = true;
-    this.typed = "";
-    this.overlay = document.createElement("div");
-    this.overlay.className = "hint-overlay";
-    document.body.appendChild(this.overlay);
-
-    const matches = [...document.querySelectorAll(
-      "button, a[href], input:not([type=hidden]), select, textarea, " +
-      "[onclick], .menu-item, .chip.x, .nav-btn, .row-title, .log-e, .card, " +
-      "header.col-h, .seg-o, label.check input, .sub .s-t"
-    )].filter(el => this._spot(el));   // only what's on screen: not scrolled out of a board column or hidden under the side menu
-    // The side nav's own buttons go first, in their fixed markup order, so they always land on the same
-    // letters regardless of how much page content (cards, rows, …) is hinted alongside them.
-    const nav = matches.filter(el => el.closest("nav.side"));
-    const page = matches.filter(el => !el.closest("nav.side"));
-    const els = [...nav, ...page];
-
-    const labels = this._labels(els.length);
-    this.map.clear();
-    els.forEach((el, i) => {
-      const label = labels[i];
-      this.map.set(label, el);
-      const badge = document.createElement("span");
-      badge.className = "hint-badge";
-      badge.textContent = label;
-      badge.dataset.hint = label;
-      const [x, y] = this._spot(el);
-      badge.style.left = `${x + scrollX}px`;
-      badge.style.top = `${y + scrollY}px`;
-      this.overlay.appendChild(badge);
-    });
-  },
-
-  // A point where the element is actually visible (bottom-right corner preferred, for the badge), or null when
-  // it's clipped by a scroll area, covered by something else, or off screen.
-  _spot(el) {
-    const r = el.getBoundingClientRect();
-    if (r.width <= 0 || r.height <= 0) return null;
-    const corner = [[r.right - 4, r.bottom - 4], [r.right - 14, r.bottom - 14]];   // the second clears rounded corners
-    const inside = [[.5, .5], [.1, .5], [.9, .5], [.5, .1], [.5, .9]].map(([fx, fy]) => [r.left + r.width * fx, r.top + r.height * fy]);
-    for (const [i, [x, y]] of [...corner, ...inside].entries()) {
-      if (x < 0 || y < 0 || x >= innerWidth || y >= innerHeight) continue;
-      const hit = document.elementFromPoint(x, y);
-      if (hit && (hit === el || el.contains(hit))) return i < corner.length ? [r.right - 6, r.bottom - 6] : [x, y];
-    }
-    return null;
-  },
-
-  hide() {
-    this.active = false;
-    this.typed = "";
-    this.overlay?.remove();
-    this.overlay = null;
-    this.map.clear();
-  },
-
-  // shift: Shift held on the key that completes the label. That Ctrl-clicks a selectable item (a board card, list row or calendar bar: adds one to the selection, as a Ctrl-click with
-  // the mouse does; a Shift-click selects a range, #wi253) and Shift-clicks anything else (the worklog's menus, the side menu's day toggle, ...), and keeps the badges up, so several can be picked in a row.
-  type(ch, shift) {
-    this.typed += ch.toLowerCase();
-    // dim non-matching badges
-    for (const badge of this.overlay?.children ?? []) {
-      badge.classList.toggle("dim", !badge.dataset.hint.startsWith(this.typed));
-    }
-    const el = this.map.get(this.typed);
-    if (el && shift) {
-      const item = el.closest(".card[data-id], tr[data-id], .rm-lrow[data-id], .rm-bar[data-id]");
-      el.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, ctrlKey: !!item, shiftKey: !item, view: window }));
-      this.typed = "";
-      for (const badge of this.overlay?.children ?? []) badge.classList.remove("dim");
-      return;
-    }
-    if (el) { this.hide(); el.click(); el.focus?.(); return; }
-    // if nothing can match, reset
-    if (![...this.map.keys()].some(k => k.startsWith(this.typed))) {
-      this.typed = "";
-      for (const badge of this.overlay?.children ?? []) badge.classList.remove("dim");
-    }
-  },
-
-  _labels(n) {
-    const chars = "asdghjklqwertyuiopzxcvbnm";   // no f: F toggles hint mode
-    if (n <= chars.length) return [...chars.slice(0, n)];
-    const out = [];
-    for (let i = 0; i < n; i++) {
-      out.push(chars[Math.floor(i / chars.length) % chars.length] + chars[i % chars.length]);
-    }
-    return out;
-  },
-};
-
-/** True while the cursor is in something you type into: F (and badge letters) must reach it untouched. */
+/** True while the cursor is in something you type into: a menu key (and any plain letter) must reach it untouched. */
 function _typing(el) {
   if (!el?.closest) return false;
   if (el.closest("textarea, select, [contenteditable]:not([contenteditable=false])")) return true;
   return el.matches("input") && !["checkbox", "radio", "button", "submit", "reset", "range", "color", "file"].includes(el.type);
 }
 
+// ── Menu letter labels (#wi284): every entry of the side menu ends with its key, [ay] (MenuKey draws it, from MenuKeys over the menu's entry texts, so it is the same on every run).
+//    Typing the letters of a key, while the cursor is not in a field and no popup list or dialog is open (those have their own keys, MenuList), presses the entry. The typed letters
+//    add up as in MenuList: they grow while they still start a key, start over from the last letter when none does, and a key that a longer key continues waits one second.
+//    An entry inside a pane that is not the active one (yellow dot) makes that pane active first. ──
+let _menuTyped = "", _menuTimer = 0;
+function _menuReset() {
+  clearTimeout(_menuTimer); _menuTyped = "";
+  for (const k of document.querySelectorAll("[data-menu-key]")) k.classList.remove("key-miss");
+}
+/** The labelled entries on screen: [{ key, el (the span), target (what a press clicks) }]. */
+function _menuKeys() {
+  const out = [];
+  for (const el of document.querySelectorAll("[data-menu-key]")) {
+    if (!el.getClientRects().length) continue;   // the folded rail hides its labels: they are not there to type
+    const target = el.closest("button, a[href], [role=button]") ?? el.closest(".field, .nav-cat-head, .kv, .ov-search-row")?.querySelector("button, input, select");
+    if (target && !target.disabled) out.push({ key: el.dataset.menuKey.toLowerCase(), el, target });
+  }
+  return out;
+}
+async function _menuPick(entry) {
+  _menuReset();
+  const pane = entry.el.closest("section.pane");
+  if (pane && !pane.classList.contains("active") && _panes) await _panes.invokeMethodAsync("ActivatePane", +pane.dataset.pane);
+  if (_typing(entry.target)) entry.target.focus();   // a text box (the chat search) takes the cursor; anything else is pressed (a dropdown, a picker, a button, a segment)
+  else entry.target.click();
+}
 document.addEventListener("keydown", (e) => {
-  // F (the "hints" shortcut) toggles the hints (never a badge letter, see _labels); in a text field it types as usual.
-  if (_hints.enabled && _action(e) === "hints" && (_hints.active || !_typing(e.target))) {
-    e.preventDefault();
-    if (e.repeat) return;   // ignore OS auto-repeat while F is held down
-    if (_hints.active) _hints.hide(); else _hints.show();
-    return;
-  }
-  if (_hints.active && e.key.length === 1 && !e.ctrlKey && !e.metaKey) {
-    e.preventDefault();
-    _hints.type(e.key, e.shiftKey);
-  }
+  if (e.defaultPrevented || e.ctrlKey || e.altKey || e.metaKey || !/^[a-z]$/i.test(e.key)) return;
+  if (document.documentElement.dataset.menuLabels === "off" || _typing(e.target) || e.target.closest?.(".menu-list, [data-capture-key]")) return;
+  if (document.querySelector(".menu-backdrop, .dialog-backdrop")) return;   // a popup list or a dialog is open: its own keys
+  const entries = _menuKeys();
+  if (!entries.length) return;
+  const c = e.key.toLowerCase(), grown = _menuTyped + c, starts = (t) => entries.some(n => n.key.startsWith(t));
+  const typed = starts(grown) ? grown : starts(c) ? c : "";
+  clearTimeout(_menuTimer);
+  _menuTyped = typed;
+  if (!typed) { _menuReset(); return; }
+  e.preventDefault();
+  const hit = entries.find(n => n.key === typed);
+  if (hit && !entries.some(n => n.key.length > typed.length && n.key.startsWith(typed))) { _menuPick(hit); return; }
+  for (const n of entries) n.el.classList.toggle("key-miss", !n.key.startsWith(typed));
+  _menuTimer = setTimeout(() => { const waiting = _menuKeys().find(n => n.key === _menuTyped); if (waiting) _menuPick(waiting); else _menuReset(); }, 1000);
 }, true);
 
 // Edge fades on scroll areas (.scx): on only while content continues past the right / bottom edge.
@@ -1309,9 +1236,9 @@ function _rmPlace(d, n) {
 }
 document.addEventListener("pointerdown", (e) => {
   if (e.button !== 0 || e.shiftKey || e.ctrlKey || e.metaKey || e.altKey) return;   // a modified click is the bar's select click (#wi253)
-  const bar = e.target.closest?.(".rm-bar[data-id]"), scroller = bar?.closest(".rm-scroll");
+  const bar = e.target.closest?.(".rm-bar[data-id], .rm-ms[data-id]"), scroller = bar?.closest(".rm-scroll");   // #wi274: a milestone's diamond moves as a bar's middle does
   if (!bar || !scroller?._rm) return;
-  _rmDrag = { bar, scroller, edge: e.target.closest(".rm-grip")?.dataset.edge ?? "move", x: e.clientX, pd: (parseFloat(bar.closest(".rm-grid").dataset.pd) || 1) * _zoomOf(bar),   // #wi264: a day in window px
+  _rmDrag = { bar, scroller, edge: (bar.classList.contains("rm-bar") && e.target.closest(".rm-grip")?.dataset.edge) || "move", x: e.clientX, pd: (parseFloat(bar.closest(".rm-grid").dataset.pd) || 1) * _zoomOf(bar),   // #wi264: a day in window px
     x0: +bar.dataset.x, d0: +bar.dataset.d, days: 0, moved: false, pointer: e.pointerId };
 });
 document.addEventListener("pointermove", (e) => {

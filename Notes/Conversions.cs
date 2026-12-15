@@ -81,11 +81,14 @@ internal static partial class Conversions
         return [.. last.Where(p => numbers.Contains(p.Value)).Select(p => p.Key).Concat(referred).Distinct().Order()];
     }
 
+    /// <summary>The title a note is made with and keeps until someone writes another ("New note", "Decision", "Bug").</summary>
+    internal static bool IsDefaultTitle(string title) => title.Trim() is var t && (t.Equals("New note", StringComparison.OrdinalIgnoreCase) || t.Equals("Decision", StringComparison.OrdinalIgnoreCase) || t.Equals("Bug", StringComparison.OrdinalIgnoreCase));
+
     /// <summary>The subtask's text: the note's title, or when that is still the default the first line of its text without its markdown lead.</summary>
     internal static string? SubtaskText(Note note)
     {
         string title = note.Title.Trim();
-        if (title.Length > 0 && !title.Equals("New note", StringComparison.OrdinalIgnoreCase) && !title.Equals("Decision", StringComparison.OrdinalIgnoreCase) && !title.Equals("Bug", StringComparison.OrdinalIgnoreCase)) return title;
+        if (title.Length > 0 && !IsDefaultTitle(title)) return title;
         foreach (string raw in note.Body.Split('\n'))
         {
             string line = raw.Trim();
@@ -101,9 +104,14 @@ internal static partial class Conversions
     {
         if (NotesApi.Get(id) is not Note note) return (false, NotFound, "");
         // what is being saved: never a plain note (#wi215 1.27). With no title the text's first line is the subtask's title (the text stays, as its description);
-        // with nothing written the entry goes, as an empty note does.
+        // with nothing written the draft goes, unless it holds an attachment (#wi283): a pasted image is something written, so the draft stays as a plain note.
         Note saved = note with { Title = title?.Trim() is { Length: > 0 } t ? t : note.Title, Body = body?.Replace("\r\n", "\n") ?? note.Body };
-        if (SubtaskText(saved) is not string text) { (bool gone, string why) = Delete(id); return (gone, why, ""); }
+        if (SubtaskText(saved) is not string text)
+        {
+            if (saved.Attachments.Count > 0) { (bool kept, string why, _) = Commands.SaveEdit(id, body, title); return (kept, why, ""); }
+            (bool gone, string whyNot) = Delete(id);
+            return (gone, whyNot, "");
+        }
         if (title?.Trim() is not { Length: > 0 } && text != saved.Title) (title, saved) = (text, saved with { Title = text });
         (bool ok, string message, _) = Commands.SaveEdit(id, body, title);
         if (!ok) return (false, message, "");

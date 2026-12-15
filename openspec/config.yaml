@@ -30,3 +30,10 @@ x-rtm:
     - TaskManager.Tests/TestResults/*.trx
   statuses:
     [Backlog, Planning, In Progress, Blocked, In Review, Research, Completed]
+  colours:
+    status:
+      Research: --sky
+      Planning: --lilac
+  sprints:
+    length: 2w
+    start: 2026-12-14

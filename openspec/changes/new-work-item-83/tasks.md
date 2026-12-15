@@ -15,3 +15,5 @@
 - [x] 1.11 K. Worktree per work item on branch wi<N>, behind a setting in the chat settings bar (shape follows the spike) <!-- agent: Claude wi280 -->
 - [x] 1.12 L. Rules at harness and sandbox level shown apart in the settings; push to the origin refused by the sandbox <!-- agent: Claude wi280 -->
 - [x] 1.13 M. Delta specs for work-feed and the chat capabilities, the whole suite green, the check in the running app <!-- agent: Claude wi280 -->
+- [x] 1.14 Sandboxes reach every host; only git pushes are refused (#n1167) <!-- agent: Claude sandbox builder -->
+- [x] 1.15 Chat settings tray no longer overlaps the feed (owner, 16 Dec) <!-- agent: Claude tray builder -->

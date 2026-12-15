@@ -9,7 +9,7 @@
 <article class="card @(Options.Compact ? "collapsed" : "") @(Selected ? "selected" : "") @Examine" data-sk data-id="@Item.Id" data-examined="@(Examine == "ex-on" ? "" : null)"
          @ondragstart="() => OnDragStart.InvokeAsync(Item)" @onclick="OnClick"
          @ondrop="() => OnDrop.InvokeAsync(Item)" @ondrop:stopPropagation="true">
-    <span class="band" style="--band:var(@BoardModel.ColourOf(Item, Options.ColorBy, Day, Colours))">@if (Uncommitted) { <i class="dirty-dot" data-hint="Uncommitted changes"></i> }@Item.Title</span>
+    <span class="band" style="--band:var(@BoardModel.ColourOf(Item, Options.ColorBy, Day, Colours))">@if (Uncommitted) { <i class="dirty-dot" data-hint="Uncommitted changes"></i> }<MilestoneMark Item="Item" />@Item.Title</span>
     @if (!Options.Compact)
     {
         @* features as chips (when the view arranges by feature the status goes there; when it arranges by both, the line is empty). A field the view arranges by is left out: the column, row or colour already says it. *@
@@ -27,7 +27,7 @@
             @if (Shows("subtasks") && SubtaskTally.Of(Item, OpenBugs) is (var done, > 0 and var total)) { @if (Shows("contributor") && Item.Contributors.Count > 0) { <text> · </text> }<span class="subs" data-hint="@done of @total subtasks done">@done/@total <span class="cap">subtasks</span></span> }
         </span>
         <span class="tags">
-            @if (Item.Label is not null && Shows("label")) { <span class="tag lbl" style="--fill:var(@Ui.LabelColor(Item.Label))">@Item.Label</span> }
+            @if (Item.Label is not null && Shows("label")) { <span class="tag lbl" style="--fill:var(@Ui.LabelColor(Item.Label, Overrides))">@Item.Label</span> }
             @if (ShownStart is not null || ShownDue is not null)
             {
                 @* started and due as one period (the one the view arranges by is left out); it wears the due colour once the due day is past *@
@@ -85,18 +85,20 @@
     [Parameter] public IReadOnlyDictionary<string, string>? Names { get; set; }
     /// <summary>The colour of each feature or contributor in the card's own project (<see cref="BoardModel.ColourMap"/>); a value missing from it gets a stable pick.</summary>
     [Parameter] public IReadOnlyDictionary<string, string>? Colours { get; set; }
+    /// <summary>The colour overrides of the card's own project (#wi285; its x-rtm.colours), by identity: its label tag wears them (not the window's project's, on a multi-project board), and a change draws the card again. Null: the project in scope.</summary>
+    [Parameter] public IReadOnlyDictionary<string, IReadOnlyDictionary<string, string>>? Overrides { get; set; }
     /// <summary>The ids that changed in the board's changed period; the others show neutral. Null = no period set.</summary>
 
     // A draw by itself only changes the card's own look: the board's click handlers are the board's (EventCallbacks to it), so no event draws the card.
     protected override bool Strict => true;
 
     /// <summary>Everything the card shows, and the load its handlers are of. A parameter set that leaves it equal draws nothing; the board's fresh lambdas do not count, the cached ones do not change.</summary>
-    protected override object? RenderKey => Environment.GetEnvironmentVariable("RTM_NOKEY") is not null ? null : new Shown(Version, Item, Options, Names, Colours, Selected, Uncommitted, Examine, TestsFailing, Today, OpenBugs);
+    protected override object? RenderKey => Environment.GetEnvironmentVariable("RTM_NOKEY") is not null ? null : new Shown(Version, Item, Options, Names, Colours, Overrides, Selected, Uncommitted, Examine, TestsFailing, Today, OpenBugs);
 
-    private readonly record struct Shown(long Version, object Item, object Options, object? Names, object? Colours, bool Selected, bool Uncommitted, string? Examine, bool? TestsFailing, DateOnly? Today, int OpenBugs)
+    private readonly record struct Shown(long Version, object Item, object Options, object? Names, object? Colours, object? Overrides, bool Selected, bool Uncommitted, string? Examine, bool? TestsFailing, DateOnly? Today, int OpenBugs)
     {
         // the objects by identity: a reload makes new ones, and a record's value equality would walk them
-        public bool Equals(Shown o) => Version == o.Version && ReferenceEquals(Item, o.Item) && ReferenceEquals(Options, o.Options) && ReferenceEquals(Names, o.Names) && ReferenceEquals(Colours, o.Colours)
+        public bool Equals(Shown o) => Version == o.Version && ReferenceEquals(Item, o.Item) && ReferenceEquals(Options, o.Options) && ReferenceEquals(Names, o.Names) && ReferenceEquals(Colours, o.Colours) && ReferenceEquals(Overrides, o.Overrides)
             && Selected == o.Selected && Uncommitted == o.Uncommitted && Examine == o.Examine && TestsFailing == o.TestsFailing && Today == o.Today && OpenBugs == o.OpenBugs;
         public override int GetHashCode() => HashCode.Combine(Version, Selected, Uncommitted, Examine);
     }

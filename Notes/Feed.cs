@@ -13,7 +13,7 @@ internal static class Feed
     {
         IReadOnlyList<WorkItemEvent> events = WorkItemsApi.GetEvents(id);
         // a note's own add and edits are events for the replay; the worklog shows the note itself, once
-        List<WorklogEntry> feed = [.. events.Select((e, i) => new WorklogEntry(e.At, e.By, e.Kind, e.Text, null, i, 0)).Where(e => e.Kind is not ("note-added" or "note-edited"))];
+        List<WorklogEntry> feed = [.. events.Select((e, i) => new WorklogEntry(e.At, e.By, e.Kind, e.Text, null, i, 0)).Where(e => e.Kind is not ("note-added" or "note-edited") && !IsDiscardedDraft(e))];
         // #wi215 1.37: a note whose text or title was edited on a later day than it was written shows at its last such edit; its writing stays on its own day as its note-added event
         Dictionary<int, DateTime> edited = [];
         Dictionary<int, int> added = [];
@@ -35,6 +35,9 @@ internal static class Feed
         }
         return [.. feed.Select((f, i) => f with { Order = i }).OrderByDescending(f => f.At).ThenByDescending(f => f.Order)];
     }
+
+    /// <summary>#wi283: a draft that was left with nothing written is deleted again (its tombstone stays in the log for the sync); it never shows in the feed. It is told by the default title it still has.</summary>
+    private static bool IsDiscardedDraft(WorklogEntry e) => e.Kind == "note-deleted" && NoteOf(e.Text) is (_, string title) && Conversions.IsDefaultTitle(title);
 
     /// <summary>A note event's text, <c>n7: text edited</c>, as the note and what it says (<c>text edited</c>, <c>titled "…"</c>, <c>edited</c> for a file edited elsewhere, a link, a stamp...).</summary>
     private static (int Note, string What)? NoteOf(string say)

@@ -97,6 +97,20 @@ public sealed class Panes
     /// <summary>The view a new browser view opens on.</summary>
     public const string BoardView = "board";
 
+    /// <summary>The view a pane that was opened on a work item from the browser ("Open in new pane") goes back to (#wi289 1.2).</summary>
+    public const string ListView = "list";
+
+    /// <summary>
+    /// "Open in new pane" on an item of the browser (#wi289 1.2): a NEW pane beside the tracked one (<see cref="Open"/>) on <paramref name="path"/>, whose own browser layout is the list view
+    /// of the options the browser had (<paramref name="options"/>, the repository's <paramref name="repo"/>), so Esc on the item leaves it showing the list.
+    /// </summary>
+    public Pane OpenItemFromBrowser(string path, BoardOptions? options, string? repo)
+    {
+        Pane added = Open(path);
+        if (options is not null) (added.Options, added.OptionsRepo) = (options with { View = ListView }, repo is null ? null : SettingsStore.Key(repo));
+        return added;
+    }
+
     /// <summary>#wi267: the pane's options as they are now (a write by the page or the side menu); the other panes keep theirs. Silent: whoever writes saves the layout with it (<see cref="Layout"/>).</summary>
     public void SetOptions(Pane pane, string repo, BoardOptions options) => (pane.Options, pane.OptionsRepo) = (options, SettingsStore.Key(repo));
 
@@ -224,11 +238,19 @@ public sealed class Panes
 
     /// <summary>
     /// Back in <paramref name="pane"/> (#wi259 n1007): the address it showed before; with none, a browser view off the board goes to the board. False when there is nowhere to go
-    /// (a chat, or the board with no way back).
+    /// (a chat, or the board with no way back). #wi289 1.2: on a work item's page it is always the browser (the board address, drawn in the layout the pane last showed: its own options),
+    /// never another item or a chat the pane showed before; the pane's trail is forgotten with it.
     /// </summary>
     public bool Back(Pane pane)
     {
         if (!all.Contains(pane) || pane.IsChat) return false;
+        if (pane.Path.StartsWith("item/", StringComparison.Ordinal))
+        {
+            pane.Trail.Clear();
+            (pane.Path, pane.Thread) = (BrowserHome, null);
+            Changed?.Invoke();
+            return true;
+        }
         string to;
         if (pane.Trail.Count > 0) { to = pane.Trail[^1]; pane.Trail.RemoveAt(pane.Trail.Count - 1); }
         else if (pane.Path != BrowserHome) to = BrowserHome;

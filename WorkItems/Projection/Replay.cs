@@ -34,7 +34,7 @@ internal sealed class Outcome
 /// </summary>
 internal static class Replay
 {
-    internal static readonly string[] Scalars = ["title", "status", "priority", "label", "started", "due", "plan", "agentBy", "agentAt", "reviewedAt"];   // the stamps (agent-stamped, reviewed) too: the sync no longer carries the yaml's (C8)
+    internal static readonly string[] Scalars = ["title", "status", "priority", "label", "started", "due", "plan", "agentBy", "agentAt", "reviewedAt", "milestone"];   // milestone: "true" or none (#wi274)   // the stamps (agent-stamped, reviewed) too: the sync no longer carries the yaml's (C8)
     internal static readonly string[] Lists = ["features", "unlinked"];
     internal static readonly string[] Sets = ["contributors", "dependsOn", "commits", "docs", "tests"];
     internal static readonly string[] Folders = ["plansDir", "attachmentsDir"];
@@ -216,7 +216,7 @@ internal static class Replay
         {
             ["title"] = Str(m.Title), ["status"] = Str(m.Status), ["priority"] = Str(m.Priority), ["label"] = Str(m.Label),
             ["started"] = Str(m.Started), ["due"] = Str(m.Due), ["plan"] = Str(m.Plan), ["hidden"] = JsonValue.Create(m.Hidden == true),
-            ["agentBy"] = Str(m.AgentBy), ["agentAt"] = Str(m.AgentAt), ["reviewedAt"] = Str(m.ReviewedAt),
+            ["agentBy"] = Str(m.AgentBy), ["agentAt"] = Str(m.AgentAt), ["reviewedAt"] = Str(m.ReviewedAt), ["milestone"] = Str(m.Milestone == true ? "true" : null),
             ["features"] = StringList(m.Features ?? []), ["unlinked"] = StringList(m.UnlinkedFeatures ?? []),
             ["contributors"] = Sorted((m.Contributors ?? []).Select(c => (JsonNode)JsonValue.Create(c))),
             ["dependsOn"] = Sorted((m.DependsOn ?? []).Select(d => (JsonNode)JsonValue.Create(d))),
@@ -356,6 +356,7 @@ internal static class Replay
             case "agentBy": m.AgentBy = text; break;
             case "agentAt": m.AgentAt = text; break;
             case "reviewedAt": m.ReviewedAt = text; break;
+            case "milestone": m.Milestone = text == "true" ? true : null; break;
             case "hidden": m.Hidden = value is JsonValue h && h.TryGetValue(out bool hidden) && hidden ? true : null; break;
             case "features": m.Features = strings.Count == 0 && m.Features is null ? null : strings; break;
             case "unlinked": m.UnlinkedFeatures = strings.Count == 0 && m.UnlinkedFeatures is null ? null : strings; break;
@@ -432,6 +433,7 @@ internal static class Replay
                 {
                     "features" => WriteFeatures(p),
                     "lanes" => WriteLanes(p),
+                    "sprints" => WriteSprints(proj.GetValueOrDefault("sprints")),
                     _ => proj.GetValueOrDefault(key) is JsonValue v && v.TryGetValue(out string? dir) && (hooks.WriteFolder?.Invoke(key, dir) ?? false),
                 };
                 if (ok) { next[key] = Rules.Canon(ProjectFromFiles(hooks).GetValueOrDefault(key)); o.Written.Add($"{target} {key}"); }
@@ -452,6 +454,7 @@ internal static class Replay
         Dictionary<string, JsonNode?> v = new(StringComparer.Ordinal);
         if (p.FeatureSet.Known) v["features"] = Sorted(p.Features.Select(f => (JsonNode)JsonValue.Create(f)));
         if (p.LaneSet.Known) v["lanes"] = LanesView(p.Lanes);
+        if (p.Sprints is not null) v["sprints"] = p.Sprints.Value.Value?.DeepClone();   // null where they were taken away
         if (hooks.ReadFolder is not null)
         {
             if (p.PlansDir is not null) v["plansDir"] = Str(p.PlansDirValue);
@@ -466,6 +469,7 @@ internal static class Replay
         {
             ["features"] = Sorted(Features.FeaturesApi.GetAll().Select(f => (JsonNode)JsonValue.Create(f.Path))),
             ["lanes"] = LanesView(Queries.GetLanes().SelectMany(c => c.Value.Select(l => (c.Key, l)))),
+            ["sprints"] = SprintsView(Queries.GetSprints()),
         };
         if (hooks.ReadFolder is not null)
             foreach (string k in Folders) v[k] = Str(hooks.ReadFolder(k));
@@ -480,6 +484,16 @@ internal static class Replay
             o[c.Key] = StringList(c.Distinct().Order(StringComparer.Ordinal));
         return o;
     }
+
+    /// <summary>The sprints in the shape the log's fold gives them (<see cref="Rules.Sprints"/>), null for none.</summary>
+    internal static JsonNode? SprintsView(SprintSetting? s) =>
+        s is null ? null : Rules.Sprints(new JsonObject { ["length"] = s.Length, ["start"] = s.Start.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) });
+
+    /// <summary>Writes the sprints the log says into config.yaml (no sprints removes the line); the log is muted by the caller.</summary>
+    private static bool WriteSprints(JsonNode? view) =>
+        view is JsonObject o
+            ? Commands.SetSprints(Rules.Str(o, "length"), Rules.Str(o, "start") is { } start ? DateOnly.ParseExact(start, "yyyy-MM-dd", CultureInfo.InvariantCulture) : null).Success
+            : Commands.SetSprints(null, null).Success;
 
     private static bool WriteFeatures(ProjectState p)
     {

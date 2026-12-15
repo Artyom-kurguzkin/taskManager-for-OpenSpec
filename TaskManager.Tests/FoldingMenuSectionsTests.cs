@@ -155,7 +155,7 @@ public sealed class FoldingMenuSectionsTests : IDisposable
         IRenderedComponent<SideNav> nav = ctx.Render<SideNav>();
 
         nav.WaitForAssertion(() => Assert.Equal("false", nav.Find(".nav-sec-h[data-sec=days]").GetAttribute("aria-expanded")), Wait);
-        Assert.Equal("Description", nav.Find(".nav-day-description").TextContent);   // outside the fold
+        Assert.Equal("Description", nav.Find(".nav-day-description").ChildNodes[0].TextContent);   // its text (the key [de] follows it, #wi284)   // outside the fold
         Assert.Empty(nav.FindAll(".nav-day:not(.nav-day-description)"));   // the days themselves stay folded
     }
 
@@ -198,7 +198,7 @@ public sealed class FoldingMenuSectionsTests : IDisposable
 
         foreach (string kind in WorklogFilters.Kinds)
         {
-            AngleSharp.Dom.IElement chip = nav.FindAll(".nav-worklog .nav-pills .nav-pill").Single(p => p.TextContent.Trim() == kind);
+            AngleSharp.Dom.IElement chip = nav.FindAll(".nav-worklog .nav-pills .nav-pill").Single(p => System.Text.RegularExpressions.Regex.Replace(p.TextContent, @"\[[a-z]+\]$", "").Trim() == kind);
             Assert.Contains("kind-" + kind.ToLowerInvariant(), chip.ClassList);
             Assert.Contains("wk-chip", chip.ClassList);
         }

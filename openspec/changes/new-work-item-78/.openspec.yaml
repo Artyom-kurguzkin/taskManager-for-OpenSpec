@@ -4,14 +4,16 @@ created: 2026-12-06
 x-rtm:
   id: 272
   title: SharePoint storage
-  status: In Progress
+  status: In Review
   priority: high
   contributors: [Artyom-kurguzkin]
   features: [multiplay]
   label: feature
   started: 2026-12-06
   due: 2026-12-06
-  moved: 2026-12-15
+  moved: 2026-12-16
   plan: DevResources/plans/sharepoint-via-webview2-session-2026-12-14.md
-  agentBy: Claude dec14
-  agentAt: 2026-12-14T12:22:00
+  commits: [12bcfc1]
+  tests: [{suite: PromptingSharePointSignInTests, test: 'The Sign in toast never times out, and its x closes it without signing in'}, {suite: PromptingSharePointSignInTests, test: 'The Sign in toast draws its Sign in button and a close x, and the x removes it'}, {suite: KeepingTheSharePointSignInTests, test: 'A sign-in survives a restart: the next run syncs with the kept session and opens no window'}, {suite: KeepingTheSharePointSignInTests, test: 'With no sign-in kept, a restart has no session, so the app asks to sign in'}, {suite: KeepingTheSharePointSignInTests, test: "Kept sessions are per tenant host: one tenant's sign-in never opens another's"}, {suite: KeepingTheSharePointSignInTests, test: "Only the site host's cookies are kept: another tenant's cookies from the same window are not written"}, {suite: KeepingTheSharePointSignInTests, test: 'Forget (sign out, or SharePoint refused the session) drops the kept session too, so the next run asks to sign in'}, {suite: KeepingTheSharePointSignInTests, test: A kept session whose cookies have all reached their end date counts as none; cookies with no end date are kept}, {suite: KeepingTheSharePointSignInTests, test: A kept-sessions file that cannot be read counts as no session and never throws}, {suite: KeepingTheSharePointSignInTests, test: The kept session is not stored as plain text on Windows}, {suite: AskingToSignInOnlyWhenSyncCannotTests, test: A kept session that SharePoint takes syncs at start with no Sign in toast}, {suite: AskingToSignInOnlyWhenSyncCannotTests, test: 'A kept session that SharePoint refuses is dropped and the Sign in toast replaces the sync-failed one, once'}, {suite: AskingToSignInOnlyWhenSyncCannotTests, test: 'After a refused session works again, a later refusal asks to sign in again'}, {suite: AskingToSignInOnlyWhenSyncCannotTests, test: 'SharePoint out of reach is a failed sync, not a reason to ask for a sign-in'}]
+  agentBy: Claude wi272 finisher
+  agentAt: 2026-12-16T01:42:32

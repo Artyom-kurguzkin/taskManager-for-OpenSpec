@@ -436,7 +436,7 @@ internal sealed class SharePointStorage : IBoardStorage, IDisposable
                 continue;
             }
             if ((int)reply.Status is >= 300 and < 400)
-                throw new BoardStorageException($"SharePoint sent the request to another address ({(int)reply.Status}) when trying to {what} \"{subject}\", which is what an expired sign-in does. Sign in to {_site} again, and check that the site address is the site's own.");
+                throw new BoardStorageException($"SharePoint sent the request to another address ({(int)reply.Status}) when trying to {what} \"{subject}\", which is what an expired sign-in does. Sign in to {_site} again, and check that the site address is the site's own.") { SignInExpired = true };
             if (reply.Status is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden || (int)reply.Status >= 500) throw Unexpected(reply, what, subject);
             return reply;
         }
@@ -523,7 +523,7 @@ internal sealed class SharePointStorage : IBoardStorage, IDisposable
     private static JsonDocument Parse(Reply r, string what, string subject)
     {
         try { return JsonDocument.Parse(r.Body.Length == 0 ? "{}"u8.ToArray() : r.Body); }
-        catch (JsonException e) { throw new BoardStorageException($"SharePoint answered with a page instead of data when trying to {what} \"{subject}\". The sign-in has probably expired: sign in to the site again.", e); }
+        catch (JsonException e) { throw new BoardStorageException($"SharePoint answered with a page instead of data when trying to {what} \"{subject}\". The sign-in has probably expired: sign in to the site again.", e) { SignInExpired = true }; }
     }
 
     /// <summary>The entity of a verbose answer (inside "d"), or the element itself when it is one already.</summary>
@@ -548,7 +548,7 @@ internal sealed class SharePointStorage : IBoardStorage, IDisposable
         int code = (int)r.Status;
         string detail = ErrorMessage(r) is { } m ? $" (\"{m}\")" : "";
         if (r.Status is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
-            return new BoardStorageException($"SharePoint refused the request ({code}){detail} when trying to {what} \"{subject}\". Sign in to {_site} again, and check that your account may read and write the folder \"{_folder}\".");
+            return new BoardStorageException($"SharePoint refused the request ({code}){detail} when trying to {what} \"{subject}\". Sign in to {_site} again, and check that your account may read and write the folder \"{_folder}\".") { SignInExpired = true };
         if (code >= 500)
             return new BoardStorageException($"SharePoint had a problem ({code}){detail} when trying to {what} \"{subject}\". Try again in a moment.");
         return new BoardStorageException($"SharePoint answered {code}{detail} when trying to {what} \"{subject}\", which was not expected. Check the site address, the folder \"{_folder}\" and your permissions.");

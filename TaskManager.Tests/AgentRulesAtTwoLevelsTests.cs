@@ -20,60 +20,38 @@ public sealed class AgentRulesAtTwoLevelsTests : IDisposable
 
     public void Dispose() => sbx.Dispose();
 
-    /// <summary>The allow and the two push-deny rules of a host, as sbx is given them.</summary>
-    private static string[] Rules(string sandbox, string host) =>
+    /// <summary>The network rules every sandbox gets (#n1167): every host allowed, and git pushes denied on any host (HTTPS receive-pack, its advertisement, ssh port 22).</summary>
+    private static string[] Rules(string sandbox) =>
     [
-        $"sbx policy allow network --sandbox {sandbox} {host}",
-        $"sbx policy deny network --sandbox {sandbox} {host} --method ANY --path /**/git-receive-pack",
-        $"sbx policy deny network --sandbox {sandbox} {host} --method ANY --path /**/info/refs --query service=git-receive-pack",
+        $"sbx policy allow network --sandbox {sandbox} **",
+        $"sbx policy deny network --sandbox {sandbox} ** --method ANY --path /**/git-receive-pack",
+        $"sbx policy deny network --sandbox {sandbox} ** --method ANY --path /**/info/refs --query service=git-receive-pack",
+        $"sbx policy deny network --sandbox {sandbox} **:22",
     ];
 
     private string[] PolicyCalls() => [.. sbx.Calls.Where(c => c.StartsWith("sbx policy"))];
 
-    [Fact(DisplayName = "A new project sandbox gets the git host allowed and its two push-deny rules right after it is created")]
+    [Fact(DisplayName = "A new project sandbox gets every host allowed and the git push denies right after it is created")]
     public async Task ProjectSandboxGetsThePushDenyRules()
     {
         string name = SandboxLauncher.SandboxName(sbx.Repo, "k1");
 
         await sbx.Launcher().Keep(sbx.Repo, "k1").WaitAsync(Wait);
 
-        Assert.Equal([$"sbx policy allow network --sandbox {name} claude.ai", .. Rules(name, "github.com")], PolicyCalls());
+        Assert.Equal(Rules(name), PolicyCalls());
         int created = sbx.Calls.ToList().FindIndex(c => c.StartsWith("sbx create "));
         Assert.True(created >= 0 && sbx.Calls.ToList().FindIndex(c => c.StartsWith("sbx policy deny")) > created);   // sandbox-scoped rules need the sandbox
         Assert.DoesNotContain(PolicyCalls(), c => !c.Contains($"--sandbox {name} "));   // never account-wide
     }
 
-    [Fact(DisplayName = "A new item sandbox gets the same git host rules as the project's")]
+    [Fact(DisplayName = "A new item sandbox gets the same network rules as the project's")]
     public async Task ItemSandboxGetsThePushDenyRules()
     {
         string name = ItemSandboxes.Name(sbx.Repo, 5);
 
         await sbx.Launcher().EnsureItemAsync(sbx.Repo, 5, CancellationToken.None).WaitAsync(Wait);
 
-        Assert.Equal([$"sbx policy allow network --sandbox {name} claude.ai", .. Rules(name, "github.com")], PolicyCalls());
-    }
-
-    [Fact(DisplayName = "Each git host the owner allows gets its own allow and two push-deny rules, and a port or an ssh address is never allowed")]
-    public async Task EveryHostGetsItsRulesAndPort22IsNeverAllowed()
-    {
-        new ChatSettings { GitHosts = ["GitLab.com", "github.com", "gitlab.com", " dev.azure.com ", "git.example.org:22", "ssh://github.com", "git@github.com", "-x", "*.corp.com", "localhost", ""] }.Save(sbx.SettingsFile);
-        string name = SandboxLauncher.SandboxName(sbx.Repo, "k1");
-
-        await sbx.Launcher().Keep(sbx.Repo, "k1").WaitAsync(Wait);
-
-        Assert.Equal([$"sbx policy allow network --sandbox {name} claude.ai", .. Rules(name, "gitlab.com"), .. Rules(name, "github.com"), .. Rules(name, "dev.azure.com")], PolicyCalls());
-        Assert.DoesNotContain(sbx.Calls, c => c.Contains(":22") || c.Contains("ssh"));
-    }
-
-    [Fact(DisplayName = "With no git host allowed no git rule is made and only the login host is allowed")]
-    public async Task NoHostNoGitRules()
-    {
-        new ChatSettings { GitHosts = [] }.Save(sbx.SettingsFile);
-        string name = SandboxLauncher.SandboxName(sbx.Repo, "k1");
-
-        await sbx.Launcher().Keep(sbx.Repo, "k1").WaitAsync(Wait);
-
-        Assert.Equal([$"sbx policy allow network --sandbox {name} claude.ai"], PolicyCalls());
+        Assert.Equal(Rules(name), PolicyCalls());
     }
 
     [Fact(DisplayName = "A policy command that fails removes the half-made sandbox, project or item")]
@@ -93,17 +71,19 @@ public sealed class AgentRulesAtTwoLevelsTests : IDisposable
         Assert.Empty(sbx.Sandboxes);   // not left for the next ensure to take as complete, and refusing no push
     }
 
-    [Fact(DisplayName = "A sandbox that exists is not given the rules again, they went with the one they were made for")]
-    public async Task AnExistingSandboxIsLeftAlone()
+    [Fact(DisplayName = "A sandbox that exists gets the same rules again when it is ensured, so one made before them is fixed without a Rebuild")]
+    public async Task AnExistingSandboxGetsTheRulesOnEnsure()
     {
         SandboxLauncher launcher = sbx.Launcher();
+        string name = SandboxLauncher.SandboxName(sbx.Repo, "k1");
         await launcher.Keep(sbx.Repo, "k1").WaitAsync(Wait);
-        int before = PolicyCalls().Length;
+        int before = sbx.Calls.Count(c => c.StartsWith("sbx create "));
 
         await launcher.Keep(sbx.Repo, "k1").WaitAsync(Wait);
 
-        Assert.Equal(4, before);
-        Assert.Equal(before, PolicyCalls().Length);
+        Assert.Equal(1, before);
+        Assert.Equal(1, sbx.Calls.Count(c => c.StartsWith("sbx create ")));   // not made again
+        Assert.Equal([.. Rules(name), .. Rules(name)], PolicyCalls());
     }
 
     // ── the settings page: two blocks ──
@@ -139,23 +119,19 @@ public sealed class AgentRulesAtTwoLevelsTests : IDisposable
         Assert.Equal(["Bash(git push *)", "Bash(git * push *)", "PowerShell(git push *)", "PowerShell(git * push *)"], shipped.Where(r => r.Kind == "Denied").Select(r => r.Rule));
     }
 
-    [Fact(DisplayName = "The settings show a Sandbox block with the git hosts allowed, github.com by default, each refused for pushes, and an edit is saved")]
-    public async Task TheSandboxBlockHasTheGitHosts()
+    [Fact(DisplayName = "The settings show a Sandbox block with one line: any host may be reached, git pushes are refused, and an old settings file with git hosts still loads")]
+    public async Task TheSandboxBlockSaysAnyHostAndNoPushes()
     {
+        Directory.CreateDirectory(Path.GetDirectoryName(sbx.SettingsFile)!);
+        File.WriteAllText(sbx.SettingsFile, "{ \"gitHosts\": [\"gitlab.com\"], \"retentionDays\": 30 }");
         await using BunitContext ctx = FormContext(out ChatSession chat);
         await using ChatSession _ = chat;
         IRenderedComponent<ChatSettingsForm> form = ctx.Render<ChatSettingsForm>(p => p.Add(c => c.Root, sbx.Repo));
         IElement block = form.Find("section.chat-set-sandbox");
 
         Assert.Equal("Sandbox", block.QuerySelector("h3")!.TextContent.Trim());
-        Assert.Equal("github.com", form.Find("input.chat-set-githosts").GetAttribute("value"));
-        Assert.Contains("git-receive-pack", block.TextContent);   // the rule the owner can read: pushes are refused
-        Assert.Contains("22", block.QuerySelector(".chat-set-note")!.TextContent + block.TextContent);   // port 22 is said to be never allowed
-        Assert.Contains("never", block.TextContent);
-
-        await form.InvokeAsync(() => form.Find("input.chat-set-githosts").Change("github.com, gitlab.com git.example.org:22"));
-
-        Assert.Equal(["github.com", "gitlab.com"], ChatSettings.LoadFile(sbx.SettingsFile).GitHosts);   // the address with a port is not a host: left out
-        Assert.Equal("github.com gitlab.com", form.Find("input.chat-set-githosts").GetAttribute("value"));
+        Assert.Equal("Sandboxes may reach any host. Git pushes are refused (HTTPS receive-pack and ssh port 22), whatever the agent does.", block.QuerySelector("p")!.TextContent.Trim());
+        Assert.Empty(block.QuerySelectorAll("input, button, select, textarea"));
+        Assert.Equal(30, ChatSettings.LoadFile(sbx.SettingsFile).RetentionDays);   // the unknown key did not break the file
     }
 }

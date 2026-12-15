@@ -1,0 +1,38 @@
+@implements IDisposable
+@* #wi284: the key of a side menu entry, drawn at the end of its text: [ay]. The key comes from the text of every entry the side menus can show (MenuKeyBook, MenuKeys), so it is
+   the same on every run and whatever is folded; app.js presses the entry's button (or its row's) when the letters are typed while the cursor is not in a field. Nothing is drawn while the
+   setting "Menu letter labels" is off, or outside a side menu (no book). *@
+@if (shown && key is not null)
+{
+    <span class="menu-key" data-menu-key="@key" aria-hidden="true">[@key]</span>
+}
+
+@code {
+    [CascadingParameter] private MenuKeyBook? Book { get; set; }
+    /// <summary>What the entry says: its key is worked out from it. Give a text that stays the same (not a count or a date), listed in the lists of MenuKeyBook.</summary>
+    [Parameter, EditorRequired] public string Text { get; set; } = "";
+
+    private string? key;
+    private bool shown;
+
+    protected override object? RenderKey => Text;
+
+    protected override void OnInitialized() => Book?.Register(this);
+
+    protected override void OnParametersSet() => Read();
+
+    private void Read()
+    {
+        shown = Book?.Enabled ?? false;
+        key = Book?.KeyOf(Text);
+    }
+
+    internal void Refresh()
+    {
+        (bool was, string? before) = (shown, key);
+        Read();
+        if (was != shown || before != key) Invalidate();
+    }
+
+    public void Dispose() => Book?.Unregister(this);
+}

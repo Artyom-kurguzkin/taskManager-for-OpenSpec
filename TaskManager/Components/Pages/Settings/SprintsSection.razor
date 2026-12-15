@@ -1,0 +1,67 @@
+@namespace TaskManager.Components.Pages
+@* Settings: the sprints of one project (#wi274): a length (none, 1 week, 2 weeks, 3 weeks, month) and, for the weekly lengths, the day the first one starts. Saved in the project's openspec/config.yaml
+   (x-rtm.sprints) and carried by the board sync like the statuses, so every computer and pane showing the project draws the same lines on its calendar. *@
+@implements IDisposable
+@using WorkItems
+@using WorkItems.PublicDTOs
+@{
+    string project = System.IO.Path.GetFileName(Root.TrimEnd('\\', '/'));
+}
+<tbody data-sprints="@project">
+    <tr>
+        <th scope="row">Sprints</th>
+        <td class="sp">
+            <div class="sp-row">
+                <Dropdown Label="Sprint length" Class="@(sprints is null ? "" : "is-sel")" Options="Lengths" Value="@(sprints?.Length ?? "none")" ValueChanged="v => Set(v, null)" />
+                @if (sprints is { Days: > 0 })
+                {
+                    <input type="date" class="box text-in sprint-start" data-sk aria-label="Sprint start for @project" data-hint="The day the first sprint starts" value="@sprints.Start.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture)" @onchange="StartPicked" />
+                }
+            </div>
+            <p class="muted set-note">The calendar draws a line where each sprint begins; click one to add a milestone on that day. A month sprint begins on the 1st of every month.</p>
+        </td>
+    </tr>
+</tbody>
+
+@code {
+    [Parameter, EditorRequired] public string Root { get; set; } = "";
+
+    [Inject] private Workspace Workspace { get; set; } = default!;
+    [Inject] private UiService Popups { get; set; } = default!;
+
+    private static readonly IReadOnlyList<(string, string)> Lengths = [("none", "none"), ("1w", "1 week"), ("2w", "2 weeks"), ("3w", "3 weeks"), ("month", "month")];
+    private SprintSetting? sprints;
+
+    protected override void OnInitialized() => Workspace.Changed += OnChanged;
+
+    /// <summary>The sprints from the board configuration's published snapshot: no file is read on the window's thread.</summary>
+    protected override void OnParametersSet() => sprints = Workspace.In(Root, () => BoardConfigCache.Snapshot().Sprints);
+
+    private void OnChanged() => _ = InvokeAsync(() =>
+    {
+        try { OnParametersSet(); StateHasChanged(); } catch (ObjectDisposedException) { }
+    });
+
+    public void Dispose() => Workspace.Changed -= OnChanged;
+
+    /// <summary>Switching sprints on starts the first on the Monday of this week; a start the user picked is kept when only the length changes.</summary>
+    private Task Set(string length, DateOnly? start) => Write(length, start ?? sprints?.Start ?? RoadmapModel.DefaultSprintStart(Ui.Today(Ui.ClockOf(Services))));
+
+    [Inject] private IServiceProvider Services { get; set; } = default!;
+
+    private Task StartPicked(ChangeEventArgs e) =>
+        DateOnly.TryParseExact(e.Value?.ToString(), "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out DateOnly day) && sprints is { } now ? Write(now.Length, day) : Task.CompletedTask;
+
+    private async Task Write(string length, DateOnly start)
+    {
+        string root = Root;
+        CommandResult result = await Workspace.Writer(root).Do("SetSprints", () =>
+        {
+            (bool Success, string Message) done = WorkItemsApi.SetSprints(length, start);
+            if (done.Success) BoardConfigCache.Current();
+            return done;
+        });
+        if (result.Success) { Workspace.Notify(); UiLog.Action("Sprints", "SetSprints", root); Popups.Saved(); }
+        else Popups.Toast(result.Message, ToastKind.Warning);
+    }
+}

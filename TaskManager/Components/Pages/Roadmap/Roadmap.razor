@@ -26,9 +26,14 @@
                     <button type="button" class="ic rm-fold" aria-label="Items" aria-expanded="@(itemsShut ? "false" : "true")" data-hint="@(itemsShut ? "Show the items column" : "Fold the items column")" @onclick="Fold" @onclick:stopPropagation="true">@Ui.Icon("menu")</button>
                 </div>
                 @{ rowNo = 0; }
-                @foreach (RoadmapGroup g in Groups)
+                @for (int gi = 0; gi < Groups.Count; gi++)
                 {
+                    RoadmapGroup g = Groups[gi];
                     bool shut = Shut(g.Key, g.Subgroups is null ? g.Column : null);
+                    @if (ProjectRow(gi) is { } proj)
+                    {
+                        <div class="rm-lrow rm-proj"><span class="rm-pname" data-hint="@proj.Name">@proj.Name</span><ProjectSummary Items="proj.Items!" Today="Today" /></div>
+                    }
                     <div class="rm-lgroup">
                         <div class="rm-lrow rm-group">
                             <button type="button" class="rm-chev @(shut ? "shut" : "")" aria-expanded="@(shut ? "false" : "true")" aria-label="@ToggleLabel(g.Name, shut)" @onclick="() => Toggle(g.Key, g.Subgroups is null ? g.Column : null)" @onclick:stopPropagation="true">▾</button>
@@ -96,12 +101,36 @@
                         <i style="--x:@Window.DayOf(day)"></i>
                     }
                 </div>
+                @if (RoadmapModel.SprintsOf(Projects) is { } sprints)
+                {
+                    @* #wi274: a thin quiet line where each sprint begins, over every row, drawn for the first open project that has sprints *@
+                    <div class="rm-sprints" aria-hidden="true">
+                        @foreach (DateOnly day in RoadmapModel.SprintLines(sprints, Window.Start, Window.End, Window.Pd))
+                        {
+                            DateOnly line = day;
+                            @* a click on a line offers a milestone on its day; the strip around the line is the hit area, hovering says the day *@
+                            <i data-sprint="@day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)" style="--x:@Window.DayOf(day)" data-hint="@Ui.DayWithYear(day) · sprint start" @onclick="e => SprintClicked(line, e)" @onclick:stopPropagation="true"></i>
+                        }
+                    </div>
+                    @if (picked is { } at)
+                    {
+                        @* the menu's place: the point of the line that was clicked *@
+                        <div class="rm-sprint-at" style="--x:@Window.DayOf(at.Day); top:calc(var(--hh) + @(Num(at.Y))px)">
+                            <Menu @key="at.Seq" Label="Sprint line" OpenAtOnce="true" OnClosed="SprintMenuClosed">
+                                <Activator><span class="rm-sprint-anchor"></span></Activator>
+                                <Items><MenuItem OnClick="() => NewMilestone(at.Day)">New milestone on @Ui.DayWithYear(at.Day)</MenuItem></Items>
+                            </Menu>
+                        </div>
+                    }
+                }
                 @if (Window.Holds(Today))
                 {
                     <div class="rm-today" style="--x:@(Num(Window.DayOf(Today) + 0.5))" data-hint="Today"></div>
                 }
-                @foreach (RoadmapGroup g in Groups)
+                @for (int gi = 0; gi < Groups.Count; gi++)
                 {
+                    RoadmapGroup g = Groups[gi];
+                    @if (ProjectRow(gi) is not null) { <div class="rm-trow rm-prow"></div> }   @* the project's row, in line with the left one *@
                     <div class="rm-tgroup">
                         @GroupRow(g.Rows, "rm-grow")
                         @if (!collapsed.Contains(g.Key))
@@ -124,6 +153,10 @@
 </div>
 
 @code {
+    /// <summary>The project's summary row (#wi282) in front of group <paramref name="i"/>: with several projects open, at the first group of each project (the same summary as the board's and the list's project headings).</summary>
+    private RoadmapSource? ProjectRow(int i) =>
+        Multi && (i == 0 || Groups[i - 1].Root != Groups[i].Root) ? Projects.FirstOrDefault(p => p.Root == Groups[i].Root && p.Items is not null) : null;
+
     private int rowNo;   // the running number in front of each item row of the left pane
 
     private RenderFragment LeftRows(IReadOnlyList<RoadmapRow> rows, bool deep) => __builder =>
@@ -132,9 +165,10 @@
         {
             RoadmapRow row = r;
             <button type="button" class="rm-lrow rm-row @(deep ? "deep" : "") @ExamineOf?.Invoke(r.Root, r.Item.Id) @(SelectedOf?.Invoke(r.Root, r.Item.Id) == true ? "selected" : "")" data-id="@r.Item.Id" data-hint="@Describe(r.Item)" style="--band:var(@Colour(r))" @onclick="e => OnOpen.InvokeAsync((row.Root, row.Item.Id, e))">
+                @if (r.Uncommitted) { <i class="dirty-dot" data-hint="Uncommitted changes"></i> }   @* #wi281: as the board's card marks it *@
                 <span class="rm-n">@(++rowNo)</span>
                 <span class="rm-dot"></span>
-                <span class="rm-t">@r.Item.Title</span>
+                <span class="rm-t"><MilestoneMark Item="r.Item" />@r.Item.Title</span>
                 <span class="rm-id">#wi@(r.Item.Id)</span>
             </button>
         }
@@ -157,7 +191,13 @@
         {
             RoadmapRow row = r;
             <div class="rm-trow">
-                @if (RoadmapModel.Bar(r.Item, Window) is { } b)
+                @if (RoadmapModel.MilestoneX(r.Item, Window) is int mx)
+                {
+                    @* #wi274: a milestone is a diamond on its due day, with its title beside it; dragged sideways it moves to another day as a bar's middle does (data-x, data-d for the script) *@
+                    <button type="button" class="rm-ms @ExamineOf?.Invoke(r.Root, r.Item.Id) @(SelectedOf?.Invoke(r.Root, r.Item.Id) == true ? "selected" : "")" data-id="@r.Item.Id" data-root="@r.Root" data-x="@mx" data-d="1" style="--x:@mx; --band:var(@Colour(r))" data-hint="@Describe(r.Item)"
+                            @onclick="e => OnOpen.InvokeAsync((row.Root, row.Item.Id, e))"><span class="rm-bt">@r.Item.Title</span></button>
+                }
+                else if (RoadmapModel.Bar(r.Item, Window) is { } b)
                 {
                     <button type="button" class="rm-bar @(b.StartsBefore ? "from" : "") @(b.EndsAfter ? "to" : "") @(b.Days * Window.Pd < 150 ? "short" : "") @ExamineOf?.Invoke(r.Root, r.Item.Id) @(SelectedOf?.Invoke(r.Root, r.Item.Id) == true ? "selected" : "")"
                             data-id="@r.Item.Id" data-root="@r.Root" data-x="@b.X" data-d="@b.Days" style="--x:@b.X; --d:@b.Days; --band:var(@Colour(r))" data-hint="@Describe(r.Item)"

@@ -955,7 +955,7 @@ public sealed partial class Workspace : IDisposable
     /// Creates "New work item" (assigned to me unless <paramref name="who"/> says otherwise) and refreshes every view. The number is handed out by the project's board writer, on the pool:
     /// it waits for the id lock other processes share, which the window's thread must not (#wi247 1.39).
     /// </summary>
-    public async Task<(bool Ok, string Message, int Id)> CreateItem(string status = "Backlog", string[]? features = null, string[]? who = null, string? project = null)
+    public async Task<(bool Ok, string Message, int Id)> CreateItem(string status = "Backlog", string[]? features = null, string[]? who = null, string? project = null, DateOnly? milestoneOn = null)
     {
         string[] people = who ?? [Me];
         int id = 0;
@@ -964,7 +964,10 @@ public sealed partial class Workspace : IDisposable
         {
             (bool made, string why, int madeId) = WorkItemsApi.CreateNew(status, features, people);
             id = madeId;
-            return (made, why);
+            if (!made || milestoneOn is not DateOnly day) return (made, why);
+            // #wi274: a milestone marks one day (a sprint's boundary): due that day, no start, flagged, in the same command as the item's creation
+            (bool dated, string datedWhy) = WorkItemsApi.SetDates(madeId, null, day);
+            return dated ? WorkItemsApi.SetMilestone(madeId, true) is { Success: true } ? (true, "") : (false, $"#wi{madeId} was created but could not be made a milestone") : (false, $"#wi{madeId} was created but could not be dated: {datedWhy}");
         });
         if (ok) Notify();
         return (ok, message, id);

@@ -1,13 +1,15 @@
 schema: spec-driven
-skip_specs: true
 created: 2026-12-14
 x-rtm:
   id: 281
   title: Browser UI patches
-  status: Planning
+  status: In Review
   contributors: [Artyom-kurguzkin]
   features: [general-ux]
   label: enhancement
   started: 2026-12-14
   due: 2026-12-14
-  moved: 2026-12-14
+  moved: 2026-12-16
+  tests: [{suite: MarkingUncommittedItemsInEveryViewTests, test: "The list's row of an item with uncommitted changes has the board's dot with the same hint, and a committed item's row has none"}, {suite: MarkingUncommittedItemsInEveryViewTests, test: "The calendar's item row of an item with uncommitted changes has the board's dot before its number, and a committed item's row has none"}, {suite: MarkingUncommittedItemsInEveryViewTests, test: A calendar item row marked uncommitted by its project's set wears the dot and the others do not}]
+  agentBy: Claude integrator
+  agentAt: 2026-12-15T20:41:32

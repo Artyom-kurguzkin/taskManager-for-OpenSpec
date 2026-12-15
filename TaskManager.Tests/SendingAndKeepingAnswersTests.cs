@@ -294,7 +294,7 @@ public sealed class SendingAndKeepingAnswersTests : IDisposable
         await Options("default");
         bar.WaitForAssertion(() => Assert.Equal("Sonnet 5.5 (default)", bar.Find("button.chat-model").TextContent.Trim()), Wait);
         Dictionary<string, string?> before = await Keys();
-        Assert.All(before, k => Assert.False(string.IsNullOrEmpty(k.Value), $"{k.Key} has no key"));
+        Assert.All(before, k => Assert.False(string.IsNullOrEmpty(k.Value), $"{k.Key} has no key"));   // #wi284: letters where they can, a digit only where a number alone tells models apart
 
         // seen in the running app (14 Dec): with Opus 5 current, its " (current)" was read as a word, and "o" picked Opus 5.5
         await Options("claude-opus-5");

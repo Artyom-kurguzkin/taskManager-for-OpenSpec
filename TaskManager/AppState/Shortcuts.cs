@@ -25,7 +25,6 @@ public static class Shortcuts
         ("previous-tab", "Previous tab of the page", "Ctrl+Shift+Tab"),
         ("grow-panel", "Widen the panel holding the focus", "Alt+]"),
         ("shrink-panel", "Narrow the panel holding the focus", "Alt+["),
-        ("hints", "Show keyboard hints", "F"),
         ("zoom-in", "Zoom in the pane or menu under the mouse", "Ctrl+="),
         ("zoom-out", "Zoom out the pane or menu under the mouse", "Ctrl+-"),
         ("zoom-reset", "Reset the zoom of the pane or menu under the mouse", "Ctrl+0"),
